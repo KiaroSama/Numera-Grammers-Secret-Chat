@@ -16,6 +16,7 @@ pub(super) const EMBEDDED_LOGO_PNG: &[u8] =
 const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat <SUBCOMMAND> [ARGS]
        Numera-Grammers-Secret-Chat --help | -h | help
        Numera-Grammers-Secret-Chat --version | -V
+       Numera-Grammers-Secret-Chat --logo
 
 Subcommands:
   prepare-sdk        Prepare the SDK from a verified source checkout
@@ -40,6 +41,13 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         }
         Some("--version" | "-V") => {
             println!("Numera-Grammers-Secret-Chat {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("--logo") => {
+            println!(
+                "Numera-Grammers-Secret-Chat logo-png {} bytes",
+                EMBEDDED_LOGO_PNG.len()
+            );
             ExitCode::SUCCESS
         }
         _ => {
@@ -107,7 +115,7 @@ mod tests {
 
     #[test]
     fn top_level_options_and_usage_errors_have_distinct_exit_codes() {
-        for option in ["--help", "-h", "help", "--version", "-V"] {
+        for option in ["--help", "-h", "help", "--version", "-V", "--logo"] {
             assert_eq!(
                 run(std::iter::once(OsString::from(option))),
                 ExitCode::SUCCESS
