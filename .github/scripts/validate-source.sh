@@ -44,7 +44,7 @@ while IFS= read -r -d '' path; do
 done < "$inventory"
 
 required=(
-  Cargo.toml Cargo.lock build.rs LICENSE NOTICE README.md schema/end-to-end.tl
+  Cargo.toml Cargo.lock build.rs LICENSE README.md schema/end-to-end.tl
   migration/019-rust-anything-receipt.json docs/signing/publisher.json
   vendor/grammers/upstream-hashes.json vendor/grammers/local-patches.json
   vendor/grammers/grammers-client/Cargo.toml

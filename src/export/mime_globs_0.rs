@@ -1,4 +1,4 @@
-//! Generated data from Qt5.15.19 Tika MIME definitions. Apache-2.0; see NOTICE.
+//! Generated data from Qt5.15.19 Tika MIME definitions. Apache-2.0.
 pub fn lookup(mime: &str) -> Option<&'static str> {
     GLOBS
         .binary_search_by_key(&mime, |row| row.0)

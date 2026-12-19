@@ -74,7 +74,6 @@ mod source_inventory {
             "Cargo.lock",
             "build.rs",
             "LICENSE",
-            "NOTICE",
             "README.md",
             "schema/end-to-end.tl",
             "migration/019-rust-anything-receipt.json",

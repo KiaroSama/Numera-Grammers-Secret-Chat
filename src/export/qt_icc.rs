@@ -1,5 +1,5 @@
 //! Exact float32 matrix/TRC path from Qt 5.15.19, without a Qt or native codec runtime.
-//! Copyright (C) 2016, 2018 The Qt Company Ltd. GPL-3.0 option; see NOTICE.
+//! Copyright (C) 2016, 2018 The Qt Company Ltd. GPL-3.0 option.
 use std::{borrow::Cow, collections::BTreeMap};
 type Matrix = [[f32; 3]; 3];
 #[derive(Clone)]

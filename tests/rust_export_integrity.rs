@@ -91,7 +91,7 @@ fn source_package_includes_native_assets_and_complete_legal_notices() {
         .0;
     let include: Vec<String> =
         serde_json::from_str(&format!("[{}]", include.trim().trim_end_matches(','))).unwrap();
-    for name in ["src/**", "NOTICE", "LICENSE"] {
+    for name in ["src/**", "LICENSE"] {
         assert!(
             include.iter().any(|v| v == name),
             "source package omits {name}"
@@ -102,18 +102,10 @@ fn source_package_includes_native_assets_and_complete_legal_notices() {
     for name in ASSET_NAMES {
         assert!(asset_bytes(name).is_some());
     }
-    let notice = fs::read_to_string(root.join("NOTICE")).unwrap();
-    for required in [
-        "TELEGRAM DESKTOP EXPORT",
-        "Copyright (C) 2004, 2005 Daniel M. Duley",
-        "src/export/qt_icc.rs",
-        "src/export/qt_scale.rs",
-        "src/export/qt_jpeg.rs",
-        "image-rs/jpeg-decoder",
-        "mozjpeg-rs",
-    ] {
-        assert!(notice.contains(required), "missing provenance {required}");
-    }
+    assert!(
+        !root.join("NOTICE").exists(),
+        "root NOTICE must remain removed"
+    );
     for license in [
         "src/export/jpeg_decoder/LICENSE-MIT",
         "src/export/jpeg_decoder/LICENSE-APACHE",

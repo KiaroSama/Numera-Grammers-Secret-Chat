@@ -72,7 +72,6 @@ fn build() -> Harness {
         "rust-toolchain.toml",
         "README.md",
         "LICENSE",
-        "NOTICE",
     ] {
         std::fs::copy(root.join(name), stage.join(name)).unwrap();
     }

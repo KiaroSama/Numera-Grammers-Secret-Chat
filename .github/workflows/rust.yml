@@ -276,13 +276,13 @@ jobs:
           chmod 755 "$stage/bin/Numera-Grammers-Secret-Chat"
           cp assets/logo.png "$stage/assets/logo.png"
           cmp -s assets/logo.png "$stage/assets/logo.png"
-          cp README.md LICENSE NOTICE "$stage/"
+          cp README.md LICENSE "$stage/"
           cp schema/end-to-end.tl "$stage/schema/"
           "$stage/bin/Numera-Grammers-Secret-Chat" generate-schema --schema "$stage/schema/end-to-end.tl" --out "$stage/schema/secret_tl.generated.json"
           compiler=$(rustc --version)
           printf '{"target":"%s","toolchain":"%s","compiler":"%s","commit":"%s"}\n' \
             "$NATIVE_TARGET" "$RUSTUP_TOOLCHAIN" "$compiler" "$GITHUB_SHA" > "$stage/build-info.json"
-          (cd "$stage" && sha256sum bin/Numera-Grammers-Secret-Chat assets/logo.png README.md LICENSE NOTICE build-info.json schema/end-to-end.tl schema/secret_tl.generated.json > SHA256SUMS)
+          (cd "$stage" && sha256sum bin/Numera-Grammers-Secret-Chat assets/logo.png README.md LICENSE build-info.json schema/end-to-end.tl schema/secret_tl.generated.json > SHA256SUMS)
           staged_logs=$(find "$stage" \( -type d -iname logs -o -type f -iname '*.log' \) -print -quit)
           if [[ -n "$staged_logs" ]]; then
             log ERROR 'Native package staging contains logs'
@@ -346,7 +346,7 @@ jobs:
           if (($types -notcontains 3) -or ($types -notcontains 14)) { throw "Missing RT_ICON(3) or RT_GROUP_ICON(14) in PE resources: $($types -join ',')" }
           Write-CiLog INFO 'Verified PE embedded logo icon resources (RT_ICON=3, RT_GROUP_ICON=14)'
           Copy-Item assets/logo.png (Join-Path $stage 'assets/logo.png')
-          Copy-Item README.md, LICENSE, NOTICE $stage
+          Copy-Item README.md, LICENSE $stage
           Copy-Item schema/end-to-end.tl (Join-Path $stage 'schema/end-to-end.tl')
           & $stagedExe generate-schema --schema (Join-Path $stage 'schema/end-to-end.tl') --out (Join-Path $stage 'schema/secret_tl.generated.json')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

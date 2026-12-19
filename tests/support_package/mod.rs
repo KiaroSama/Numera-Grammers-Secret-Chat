@@ -10,7 +10,8 @@ use std::{
 };
 pub struct Installed {
     pub license: String,
-    pub notice: String,
+    pub has_notice_file: bool,
+    pub third_party_licenses_present: bool,
     pub version: String,
     pub declared_version: String,
     pub source: String,
@@ -58,7 +59,6 @@ fn copy_tree(source: &Path, target: &Path) {
                     | "ico"
                     | "svg"
             ) || name == "LICENSE"
-                || name == "NOTICE"
                 || name.starts_with("LICENSE-")
             {
                 std::fs::copy(path, destination).unwrap();
@@ -168,7 +168,6 @@ fn build() -> Installed {
         "rust-toolchain.toml",
         "README.md",
         "LICENSE",
-        "NOTICE",
     ] {
         std::fs::copy(root.join(name), stage.join(name)).unwrap();
     }
@@ -247,7 +246,15 @@ fn build() -> Installed {
         .parent()
         .unwrap();
     let license = std::fs::read_to_string(cached.join("LICENSE")).unwrap();
-    let notice = std::fs::read_to_string(cached.join("NOTICE")).unwrap();
+    let has_notice_file = cached.join("NOTICE").exists();
+    let third_party_licenses_present = [
+        "vendor/grammers/grammers-client/LICENSE-MIT",
+        "vendor/grammers/grammers-client/LICENSE-APACHE",
+        "src/export/jpeg_decoder/LICENSE-MIT",
+        "src/export/jpeg_decoder/LICENSE-APACHE",
+    ]
+    .iter()
+    .all(|rel| cached.join(rel).is_file());
     assert_eq!(
         std::fs::read(cached.join("Cargo.lock")).unwrap(),
         original_lock
@@ -312,7 +319,8 @@ fn build() -> Installed {
     let standalone_tools = tools::verify(&stage, &target, &empty, &upstream);
     Installed {
         license,
-        notice,
+        has_notice_file,
+        third_party_licenses_present,
         version,
         declared_version: package["version"].as_str().unwrap().to_owned(),
         source: actual_source,

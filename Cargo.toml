@@ -22,7 +22,6 @@ include = [
     "Cargo.lock",
     "README.md",
     "LICENSE",
-    "NOTICE",
     "docs/rust-*.md",
     "docs/signing/publisher.json",
     "vendor/grammers/*/src/**",

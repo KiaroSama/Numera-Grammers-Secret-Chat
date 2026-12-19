@@ -1,5 +1,5 @@
 //! Exact integer port of Qt 5.15.19 qSmoothScaleImage (Imlib2-derived).
-//! Copyright Qt Company / Daniel M. Duley; GPL-3.0 option and retained NOTICE apply.
+//! Copyright Qt Company / Daniel M. Duley; GPL-3.0 option.
 use super::error::{ExportError, Result};
 pub type Taps = Vec<(usize, Vec<i64>)>;
 pub fn down_taps(source: usize, target: usize) -> Result<Taps> {

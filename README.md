@@ -120,7 +120,7 @@ Created and maintained by [KiaroSama](https://github.com/KiaroSama) (`Kiaro.Sama
 
 ## License
 
-Copyright (C) 2026 KiaroSama. Licensed under the GNU General Public License v3.0 or later; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Copyright (C) 2026 KiaroSama. Licensed under the GNU General Public License v3.0 or later; see [LICENSE](LICENSE).
 
 ## Donate
 

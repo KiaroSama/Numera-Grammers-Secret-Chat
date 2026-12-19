@@ -17,18 +17,11 @@ fn gpl_license_is_shipped_in_actual_git_source() {
 #[test]
 fn inherited_notices_travel_with_git_dependency() {
     let p = package::installed();
-    for marker in [
-        "MIT License",
-        "Copyright (c) 2020 painor",
-        "Boost Software License",
-        "core.telegram.org/api/end-to-end",
-    ] {
-        assert!(
-            p.notice.contains(marker),
-            "missing inherited notice {marker}"
-        );
-    }
-    assert!(p.notice.contains("grammers"));
+    assert!(!p.has_notice_file, "root NOTICE must remain removed");
+    assert!(
+        p.third_party_licenses_present,
+        "third-party LICENSE-* files must travel with git dependency"
+    );
     assert!(p.lock_unchanged);
 }
 #[test]

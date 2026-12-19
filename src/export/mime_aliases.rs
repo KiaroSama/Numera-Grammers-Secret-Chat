@@ -1,4 +1,4 @@
-//! Generated data table from Qt5.15.19 Apache Tika MIME definitions. Apache-2.0; see NOTICE.
+//! Generated data table from Qt5.15.19 Apache Tika MIME definitions. Apache-2.0.
 pub fn alias(mime: &str) -> &str {
     ALIASES
         .binary_search_by_key(&mime, |row| row.0)

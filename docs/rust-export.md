@@ -58,7 +58,7 @@ The driver requests the self user and countries list, opens a takeout with the D
 
 ## Image compatibility and provenance
 
-The thumbnail path reproduces Qt 5.15.19 smooth scaling, matrix/TRC ICC transforms, libjpeg's integer IDCT, chroma upsampling and color conversion. JPEG encoding uses the `mozjpeg` and `mozjpeg-sys` versions pinned in `Cargo.toml`; independent image fixtures check resulting output, including the Adobe RGB JPEG case. The safe private decoder adapts `image-rs/jpeg-decoder` 0.3.2; its complete MIT and Apache licenses remain in `src/export/jpeg_decoder/`. `NOTICE` retains Telegram Desktop, Qt and Imlib2 attribution.
+The thumbnail path reproduces Qt 5.15.19 smooth scaling, matrix/TRC ICC transforms, libjpeg's integer IDCT, chroma upsampling and color conversion. JPEG encoding uses the `mozjpeg` and `mozjpeg-sys` versions pinned in `Cargo.toml`; independent image fixtures check resulting output, including the Adobe RGB JPEG case. The safe private decoder adapts `image-rs/jpeg-decoder` 0.3.2; its complete MIT and Apache licenses remain in `src/export/jpeg_decoder/`.
 
 `tests/fixtures/tdexport-source-rust.json` distinguishes hashes of rewritten/adapted native files from the **emitted asset bytes**. Native source hashes are project integrity records, not a claim that Rust files are unchanged upstream Python or C++ files. Source-bundle packaging includes `src/**`, embedded assets and legal notices. This project currently distributes its patched SDK graph from Git/source bundles; it does not claim a crates.io publication.
 
