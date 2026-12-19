@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{Serializable, enums, types};
+use numera_grammers_secret_chat::{Serializable, enums, types};
 use proptest::prelude::*;
 pub fn check() {
     let config = proptest::test_runner::Config {
@@ -10,7 +10,7 @@ pub fn check() {
     let mut runner = proptest::test_runner::TestRunner::new(config);
     runner
         .run(&proptest::collection::vec(any::<u8>(), 0..4096), |bytes| {
-            let _ = grammers_secret_chat::framing::unwrap(&bytes);
+            let _ = numera_grammers_secret_chat::framing::unwrap(&bytes);
             Ok(())
         })
         .unwrap();
@@ -59,7 +59,7 @@ pub fn check() {
     );
     runner
         .run(&structured, |(bytes, mutation)| {
-            let parsed = grammers_secret_chat::framing::unwrap(&bytes);
+            let parsed = numera_grammers_secret_chat::framing::unwrap(&bytes);
             if mutation == 0 {
                 prop_assert!(
                     parsed.is_ok(),

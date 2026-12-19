@@ -3,8 +3,8 @@ mod dh;
 
 #[test]
 fn dh_constant_time_modexp_matches_vectors_and_left_pads_256_bytes() {
-    use grammers_secret_chat::dh::{DhConfig, SecretExponent};
     use num_bigint::BigUint;
+    use numera_grammers_secret_chat::dh::{DhConfig, SecretExponent};
 
     let prime = dh::prime();
     let config = DhConfig::new(2, &prime.to_bytes_be()).unwrap();

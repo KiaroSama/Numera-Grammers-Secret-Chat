@@ -26,13 +26,16 @@ pub fn verify(stage: &Path, target: &Path, empty: &Path, upstream: &Path) -> boo
         "--features",
         "tools",
         "--bin",
-        "grammers-secret-chat",
+        "Numera-Grammers-Secret-Chat",
         "-j",
         "1",
     ]));
     let bin = empty.join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let filename = format!("grammers-secret-chat{}", std::env::consts::EXE_SUFFIX);
+    let filename = format!(
+        "Numera-Grammers-Secret-Chat{}",
+        std::env::consts::EXE_SUFFIX
+    );
     let executable = bin.join(&filename);
     std::fs::rename(target.join("debug").join(&filename), &executable).unwrap();
     std::fs::remove_dir_all(stage).unwrap();

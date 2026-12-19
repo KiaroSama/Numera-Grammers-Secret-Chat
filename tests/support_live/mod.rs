@@ -1,5 +1,5 @@
 //! Bounded native interop observation and acceptance cleanup. No account is opened here.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{ChatSnapshot, ChatState},
     manager::{Event, SecretChatManager, Transport, transport::BoxFuture},
@@ -227,17 +227,17 @@ pub trait LiveManager: Clone + Send + Sync + 'static {
     fn create(
         &self,
         peer: grammers_tl_types::enums::InputUser,
-    ) -> BoxFuture<'_, grammers_secret_chat::error::Result<ChatSnapshot>>;
-    fn close(&self, id: i32) -> BoxFuture<'_, grammers_secret_chat::error::Result<()>>;
+    ) -> BoxFuture<'_, numera_grammers_secret_chat::error::Result<ChatSnapshot>>;
+    fn close(&self, id: i32) -> BoxFuture<'_, numera_grammers_secret_chat::error::Result<()>>;
 }
 impl<S: Storage + 'static, T: Transport> LiveManager for SecretChatManager<S, T> {
     fn create(
         &self,
         peer: grammers_tl_types::enums::InputUser,
-    ) -> BoxFuture<'_, grammers_secret_chat::error::Result<ChatSnapshot>> {
+    ) -> BoxFuture<'_, numera_grammers_secret_chat::error::Result<ChatSnapshot>> {
         Box::pin(SecretChatManager::create(self, peer))
     }
-    fn close(&self, id: i32) -> BoxFuture<'_, grammers_secret_chat::error::Result<()>> {
+    fn close(&self, id: i32) -> BoxFuture<'_, numera_grammers_secret_chat::error::Result<()>> {
         Box::pin(SecretChatManager::close(self, id))
     }
 }

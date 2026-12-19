@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::manager::{BoxFuture, CoreSecretChatManager, SecretTransport};
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::manager::{BoxFuture, CoreSecretChatManager, SecretTransport};
+use numera_grammers_secret_chat::protocol::{
     ChatRole, check_dh_config, check_peer_value, describe_protocol_error, dh_public_value,
     dh_shared_key, generate_secret_bytes, key_fingerprint, rekey_collision,
     secret_entities_from_plain, verify_dh_fingerprint,

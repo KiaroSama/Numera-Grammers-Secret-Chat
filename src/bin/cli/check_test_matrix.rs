@@ -6,7 +6,7 @@ use serde_json::Map;
 
 use crate::common::{Level, diagnostic, log};
 
-const USAGE: &str = "Usage: grammers-secret-chat check-test-matrix RECORDS --expect-legs N LEG [LEG ...] [--debug]\n\nValidates archived Python-baseline JUnit evidence and its declared live-test skips.\nThe current Rust CI matrix uses Cargo tests and does not produce this legacy evidence.";
+const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat check-test-matrix RECORDS --expect-legs N LEG [LEG ...] [--debug]\n\nValidates archived Python-baseline JUnit evidence and its declared live-test skips.\nThe current Rust CI matrix uses Cargo tests and does not produce this legacy evidence.";
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let Some(records_arg) = args.next() else {
@@ -20,7 +20,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         }
         "--version" | "-V" => {
             println!(
-                "grammers-secret-chat check-test-matrix {}",
+                "Numera-Grammers-Secret-Chat check-test-matrix {}",
                 env!("CARGO_PKG_VERSION")
             );
             return ExitCode::SUCCESS;
@@ -128,7 +128,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         );
     }
 
-    match grammers_secret_chat::ported::tool_check_test_matrix::validate(
+    match numera_grammers_secret_chat::ported::tool_check_test_matrix::validate(
         serde_json::Value::Object(artifacts),
         legs,
         expected_count,

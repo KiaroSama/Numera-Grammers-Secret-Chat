@@ -1,5 +1,5 @@
 use super::server::Server;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     export::{
         fetch_client::{ExportClient, FetchError, RequestScope},
         fetch_files::LazyFile,

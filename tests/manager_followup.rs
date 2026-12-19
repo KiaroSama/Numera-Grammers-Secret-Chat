@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, SecretEvent, SecretTransport,
 };
-use grammers_secret_chat::protocol::{ChatRole, SecretChat};
+use numera_grammers_secret_chat::protocol::{ChatRole, SecretChat};
 use serde_json::json;
 use tokio::sync::{Mutex, Notify};
 

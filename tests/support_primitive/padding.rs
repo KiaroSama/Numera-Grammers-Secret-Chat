@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::crypto;
+use numera_grammers_secret_chat::crypto;
 pub fn run(case: &str, index: usize) {
     let name = case.split('[').next().unwrap();
     let lengths = [0, 1, 11, 12, 15, 16, 17, 31, 63, 100, 1000];

@@ -1,5 +1,5 @@
 use super::server::Server;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     files::{FileKey, decrypt_file, encrypt_file},
     grammers_tl_types::{self as tl, Identifiable},
     manager::Transport,
@@ -36,7 +36,7 @@ pub async fn run(transport: &GrammersTransport, model: &Arc<Mutex<Server>>) {
         assert_eq!(parts as usize, bytes.len().div_ceil(512 * 1024));
         assert_eq!(bytes.len(), size.div_ceil(16) * 16);
         if let Some(checksum) = checksum {
-            let expected = grammers_secret_chat::media::md5_digest(&bytes)
+            let expected = numera_grammers_secret_chat::media::md5_digest(&bytes)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();

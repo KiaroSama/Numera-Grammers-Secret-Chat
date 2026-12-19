@@ -1,5 +1,5 @@
 #![allow(dead_code, clippy::unwrap_used)] // Three targets reuse distinct regression families.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, DhRecord, Envelope},
     crypto::SharedKey,
@@ -55,7 +55,7 @@ fn envelope(raw: i32, peer_in: i32, layer: i32, outbound: bool) -> Envelope {
         grouped_id: None,
     });
     Envelope {
-        body: grammers_secret_chat::framing::wrap(
+        body: numera_grammers_secret_chat::framing::wrap(
             m,
             layer,
             2 * peer_in + i32::from(outbound),
@@ -134,7 +134,7 @@ pub fn two_sides_exchange_and_acknowledge_delivery() {
     b.receive(1, &notify.outgoing.frame, None, 1).unwrap();
     assert_eq!(b.pending_deliveries(1).unwrap(), vec![1]);
     let stored = b.delivery(1, 1).unwrap().unwrap();
-    assert!(grammers_secret_chat::framing::unwrap(&stored.body).is_ok());
+    assert!(numera_grammers_secret_chat::framing::unwrap(&stored.body).is_ok());
     b.acknowledge_delivery(1, 1).unwrap();
     assert!(b.pending_deliveries(1).unwrap().is_empty());
 }
@@ -221,7 +221,7 @@ pub fn key_visualization_survives_rekey() {
 }
 
 fn service_envelope(raw: i32, peer_in: i32, action: enums::DecryptedMessageAction) -> Vec<u8> {
-    grammers_secret_chat::framing::wrap(
+    numera_grammers_secret_chat::framing::wrap(
         types::DecryptedMessageService {
             random_id: 1000 + i64::from(raw),
             action,
@@ -235,10 +235,10 @@ fn service_envelope(raw: i32, peer_in: i32, action: enums::DecryptedMessageActio
     .to_bytes()
 }
 fn peer_frame(body: &[u8], byte: u8) -> Vec<u8> {
-    grammers_secret_chat::crypto::encrypt_frame(
+    numera_grammers_secret_chat::crypto::encrypt_frame(
         &SharedKey::from_slice(&[byte; 256]).unwrap(),
         body,
-        grammers_secret_chat::crypto::Direction::Responder,
+        numera_grammers_secret_chat::crypto::Direction::Responder,
     )
     .unwrap()
 }
@@ -341,7 +341,7 @@ pub fn fallback_adoption_queues_new_key_confirmation_with_an_open_gap() {
     let mut p = protocol(true);
     p.mutate_chat(1, |chat| {
         chat.state = ChatState::Rekeying;
-        chat.exchange = Some(grammers_secret_chat::chat::Exchange::Accepted {
+        chat.exchange = Some(numera_grammers_secret_chat::chat::Exchange::Accepted {
             id: 123,
             key: SharedKey::from_slice(&[8; 256]).unwrap(),
         });
@@ -357,8 +357,8 @@ pub fn fallback_adoption_queues_new_key_confirmation_with_an_open_gap() {
     let new_key = SharedKey::from_slice(&[8; 256]).unwrap();
     assert!(effects.sends.iter().any(|effect|{
         if effect.outgoing.frame[..8]!=new_key.fingerprint().to_le_bytes(){return false;}
-        let body=grammers_secret_chat::crypto::decrypt_frame(&new_key,&effect.outgoing.frame,grammers_secret_chat::crypto::Direction::Initiator).unwrap();
-        matches!(grammers_secret_chat::framing::unwrap(&body).unwrap().message,enums::DecryptedMessage::Service(service) if matches!(service.action,enums::DecryptedMessageAction::Noop))
+        let body=numera_grammers_secret_chat::crypto::decrypt_frame(&new_key,&effect.outgoing.frame,numera_grammers_secret_chat::crypto::Direction::Initiator).unwrap();
+        matches!(numera_grammers_secret_chat::framing::unwrap(&body).unwrap().message,enums::DecryptedMessage::Service(service) if matches!(service.action,enums::DecryptedMessageAction::Noop))
     }));
     let chat = p.chat_record(1).unwrap();
     assert!(chat.previous_key.is_some());

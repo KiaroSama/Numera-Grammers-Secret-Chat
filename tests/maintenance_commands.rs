@@ -73,7 +73,7 @@ fn valid_junit_xml(extra_skip: bool) -> String {
 
 #[test]
 fn check_test_matrix_binary_accepts_valid_matrix_and_rejects_drift_without_python() {
-    let bin = env!("CARGO_BIN_EXE_grammers-secret-chat");
+    let bin = env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat");
     let dir = tempfile::tempdir().expect("tempdir");
 
     let valid_xml = valid_junit_xml(false);
@@ -122,7 +122,7 @@ fn check_test_matrix_binary_accepts_valid_matrix_and_rejects_drift_without_pytho
 
 #[test]
 fn generate_schema_binary_generates_and_checks_tracked_tl_schema_without_python() {
-    let bin = env!("CARGO_BIN_EXE_grammers-secret-chat");
+    let bin = env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat");
     let root = repo_root();
     let schema = root.join("schema/end-to-end.tl");
     assert!(schema.exists(), "tracked schema/end-to-end.tl must exist");
@@ -185,7 +185,7 @@ fn generate_schema_binary_generates_and_checks_tracked_tl_schema_without_python(
 
 #[test]
 fn maintenance_commands_support_help_and_reject_unknown_options() {
-    let bin = env!("CARGO_BIN_EXE_grammers-secret-chat");
+    let bin = env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat");
     for subcommand in ["check-test-matrix", "generate-schema"] {
         let help = Command::new(bin)
             .args([subcommand, "--help"])
@@ -209,7 +209,7 @@ fn check_test_matrix_rejects_an_incomplete_extra_artifact() {
     std::fs::write(expected.join("junit.xml"), valid_junit_xml(false)).unwrap();
     std::fs::create_dir(dir.path().join("unexpected-leg")).unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("check-test-matrix")
         .arg(dir.path())
         .args(["--expect-legs", "1", "linux-x64"])
@@ -232,7 +232,7 @@ fn check_test_matrix_rejects_suite_failure_metadata_and_empty_case_names() {
         valid_junit_xml(false).replacen("name=\"test_kdf\"", "name=\"\"", 1),
     ] {
         std::fs::write(leg.join("junit.xml"), xml).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+        let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
             .arg("check-test-matrix")
             .arg(dir.path())
             .args(["--expect-legs", "1", "linux-x64"])
@@ -250,7 +250,7 @@ fn generate_schema_preserves_preexisting_temporary_files() {
     std::fs::write(&unrelated, b"unrelated caller-owned data").unwrap();
     std::fs::write(&output_path, b"previous manifest").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("generate-schema")
         .arg("--schema")
         .arg(repo_root().join("schema/end-to-end.tl"))
@@ -280,7 +280,7 @@ fn generate_schema_rejects_malformed_or_duplicate_constructor_ids_without_replac
     ] {
         std::fs::write(&schema, source).unwrap();
         std::fs::write(&output_path, b"previous manifest").unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+        let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
             .arg("generate-schema")
             .arg("--schema")
             .arg(&schema)

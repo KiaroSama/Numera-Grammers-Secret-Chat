@@ -89,7 +89,7 @@ fn fresh_source(root: &Path, receipt_time: SystemTime, expected: &str) -> Option
     Some(())
 }
 fn prebuilt_artifacts(root: &Path, profile: &Path, target: &OsString) -> Option<Artifacts> {
-    let graph = PathBuf::from(std::env::var_os("KIARO_COMPILE_ARTIFACTS")?);
+    let graph = PathBuf::from(std::env::var_os("NUMERA_COMPILE_ARTIFACTS")?);
     if !graph.is_absolute()
         || [
             "LLVM_PROFILE_FILE",
@@ -187,13 +187,13 @@ pub fn prebuilt_receipt_contract() {
         .ancestors()
         .find(|path| path.join("build").is_dir() || path.join("deps").is_dir())
         .unwrap();
-    let target = OsString::from(env!("KIARO_COMPILE_TARGET"));
+    let target = OsString::from(env!("NUMERA_COMPILE_TARGET"));
     let Some(accepted) = prebuilt_artifacts(root, profile, &target) else {
         // Non-receipt and instrumented cohorts retain the original real Cargo
         // build and the same positive/negative consumer assertions below.
         return;
     };
-    let original = PathBuf::from(std::env::var_os("KIARO_COMPILE_ARTIFACTS").unwrap());
+    let original = PathBuf::from(std::env::var_os("NUMERA_COMPILE_ARTIFACTS").unwrap());
     let bytes = fs::read(&original).unwrap();
     let mut sidecar = original.as_os_str().to_os_string();
     sidecar.push(".context.json");
@@ -291,7 +291,7 @@ pub fn prebuilt_receipt_contract() {
     );
     let mut test_only = records.clone();
     for record in &mut test_only {
-        if record["target"]["name"] == "grammers_secret_chat"
+        if record["target"]["name"] == "numera_grammers_secret_chat"
             && record["target"]["kind"] == serde_json::json!(["lib"])
         {
             record["profile"]["test"] = true.into();
@@ -358,7 +358,7 @@ fn build() -> Result<Artifacts, String> {
     let parent = profile
         .parent()
         .ok_or("the active target directory is unavailable")?;
-    let target = OsString::from(env!("KIARO_COMPILE_TARGET"));
+    let target = OsString::from(env!("NUMERA_COMPILE_TARGET"));
     if let Some(artifacts) = prebuilt_artifacts(root, &profile, &target) {
         return Ok(artifacts);
     }
@@ -381,7 +381,7 @@ fn build() -> Result<Artifacts, String> {
     }
     cargo
         .arg("--target")
-        .arg(env!("KIARO_COMPILE_TARGET"))
+        .arg(env!("NUMERA_COMPILE_TARGET"))
         .arg("--target-dir")
         .arg(parent.join("compile-boundary"));
     // Cargo releases its build lock before running test binaries. Build only the
@@ -438,7 +438,7 @@ fn collect_artifacts(
             test_executables.push(PathBuf::from(executable));
         }
         let root_library = root_package
-            && artifact["target"]["name"] == "grammers_secret_chat"
+            && artifact["target"]["name"] == "numera_grammers_secret_chat"
             && artifact["target"]["kind"]
                 .as_array()
                 .is_some_and(|kinds| kinds.iter().any(|kind| kind == "lib"))
@@ -509,7 +509,7 @@ fn compile(
         .arg(directory)
         .arg("--extern")
         .arg(format!(
-            "grammers_secret_chat={}",
+            "numera_grammers_secret_chat={}",
             dependencies
                 .join(artifacts.library.file_name().unwrap())
                 .display()
@@ -525,7 +525,7 @@ fn compile(
 pub fn refuses(expression: &str) {
     refuses_program(
         &format!(
-            "pub fn check() {{ let _ = grammers_secret_chat::visualization::key_visualization({expression}); }}"
+            "pub fn check() {{ let _ = numera_grammers_secret_chat::visualization::key_visualization({expression}); }}"
         ),
         "E0308",
     );
@@ -533,11 +533,11 @@ pub fn refuses(expression: &str) {
 pub fn refuses_program(program: &str, diagnostic: &str) {
     let valid = compile_program(
         r#"
-        pub fn check(hash: &[u8], value: grammers_secret_chat::enums::DecryptedMessage) {
-            let _ = grammers_secret_chat::visualization::key_visualization(hash);
-            let key = grammers_secret_chat::files::FileKey::new(&[0;32], &[0;32]).unwrap();
+        pub fn check(hash: &[u8], value: numera_grammers_secret_chat::enums::DecryptedMessage) {
+            let _ = numera_grammers_secret_chat::visualization::key_visualization(hash);
+            let key = numera_grammers_secret_chat::files::FileKey::new(&[0;32], &[0;32]).unwrap();
             let mut input: &[u8] = &[];
-            let _ = grammers_secret_chat::files::save_file(&mut input, std::path::Path::new("never-written.bin"), 0u64, &key, 0);
+            let _ = numera_grammers_secret_chat::files::save_file(&mut input, std::path::Path::new("never-written.bin"), 0u64, &key, 0);
             let _ = value;
         }
     "#,

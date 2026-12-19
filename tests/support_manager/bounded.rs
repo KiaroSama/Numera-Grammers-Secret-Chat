@@ -1,5 +1,5 @@
 use super::support::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     custody::{CustodyLimits, CustodyStorage},
     manager::{Options, SecretChatManager},
     storage::{MemoryStorage, Storage},

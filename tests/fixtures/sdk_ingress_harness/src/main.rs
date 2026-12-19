@@ -2,7 +2,7 @@
 mod adapter;
 mod review_export;
 mod review_manager;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     binding::AuthorizationBinding,
     custody::IngressLimits,
     grammers_client::Client,

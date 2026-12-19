@@ -90,7 +90,7 @@ pub fn matrix(root: &Path, policy: &gate::Policy, color: bool) {
 pub fn cli(root: &Path, policy: &gate::Policy, count: usize) -> std::process::Output {
     let manifest = root.join("manifest.json");
     fs::write(&manifest, serde_json::to_vec(&policy.expected).unwrap()).unwrap();
-    std::process::Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    std::process::Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .arg(root.join("records"))
         .arg("--manifest")

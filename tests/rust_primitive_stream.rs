@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     files::{FileKey, decrypt_file},
     media::EncryptingReader,
 };

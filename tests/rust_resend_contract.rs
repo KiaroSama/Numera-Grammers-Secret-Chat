@@ -7,7 +7,7 @@ mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
 mod support_protocol;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, Outgoing},
     error::Error,
@@ -183,7 +183,7 @@ fn exact_retention_survives_file_backend_reconstruction() {
 }
 fn resend(raw: i32, start: i32, end: i32) -> Vec<u8> {
     frame(
-        &grammers_secret_chat::framing::wrap(
+        &numera_grammers_secret_chat::framing::wrap(
             types::DecryptedMessageService {
                 random_id: 100 + i64::from(raw),
                 action: types::DecryptedMessageActionResend {

@@ -6,7 +6,7 @@
         "path": "src/lib.rs"
       },
       {
-        "path": "src/bin/grammers-secret-chat.rs"
+        "path": "src/bin/Numera-Grammers-Secret-Chat.rs"
       },
       {
         "path": "src/bin/cli/mod.rs"

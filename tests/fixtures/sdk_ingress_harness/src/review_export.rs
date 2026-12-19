@@ -1,5 +1,5 @@
 //! Public SDK runtime regression paths through the existing offline I/O fixture.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     export::{
         fetch_client::{ExportClient, FetchError},
         grammers_client::GrammersExportClient,

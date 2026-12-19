@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::qt_icc::convert_to_srgb;
+use numera_grammers_secret_chat::export::qt_icc::convert_to_srgb;
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 fn data(name: &str) -> Vec<u8> {
     std::fs::read(

@@ -3,13 +3,13 @@
 
 use std::{env, fmt::Display, fs, path::Path, process::Command};
 
-use grammers_secret_chat::{
+use mozjpeg::{ColorSpace, Compress, Decompress};
+use numera_grammers_secret_chat::{
     autosave::{SavedMediaRecord, SavedSecretMessage},
     export::qt_jpeg::desktop_thumb,
     export_archive::{ExportFormat, ExportMediaFilter, ExportOptions, export_saved_chat},
     media::SecretMediaKind,
 };
-use mozjpeg::{ColorSpace, Compress, Decompress};
 use tempfile::tempdir;
 
 const WIDTH: usize = 6000;
@@ -17,8 +17,8 @@ const HEIGHT: usize = 4000;
 const THUMB_WIDTH: usize = 320;
 const THUMB_HEIGHT: usize = 213;
 const SOURCE_LIMIT: u64 = 8 * 1024 * 1024;
-const CHILD_CASE: &str = "KIARO_THUMBNAIL_RESOURCE_CASE";
-const CHILD_ROOT: &str = "KIARO_THUMBNAIL_RESOURCE_ROOT";
+const CHILD_CASE: &str = "NUMERA_THUMBNAIL_RESOURCE_CASE";
+const CHILD_ROOT: &str = "NUMERA_THUMBNAIL_RESOURCE_ROOT";
 
 fn log(level: &str, message: impl Display) {
     assert!(matches!(level, "INFO" | "WARNING" | "ERROR" | "DEBUG"));
@@ -156,7 +156,7 @@ fn run_bounded(test_name: &str, case: &str) {
             }
             "archive" => exercise_archive(Path::new(&env::var_os(CHILD_ROOT).unwrap()), &jpeg),
             "rich" => {
-                let thumbnail = grammers_secret_chat::export::qt_jpeg::desktop_thumb(
+                let thumbnail = numera_grammers_secret_chat::export::qt_jpeg::desktop_thumb(
                     &jpeg,
                     (THUMB_WIDTH as u32, THUMB_HEIGHT as u32),
                     None,
@@ -229,7 +229,7 @@ fn rich_thumbnail_handles_a_normal_photo_with_bounded_memory() {
 
 #[test]
 fn opt_in_budget_limits_decoded_jpeg_without_skipping_the_original() {
-    use grammers_secret_chat::export_archive::{
+    use numera_grammers_secret_chat::export_archive::{
         DecodedImageBudget, export_saved_chat_with_image_budget,
     };
 

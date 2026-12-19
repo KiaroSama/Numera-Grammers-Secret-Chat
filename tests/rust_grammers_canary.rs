@@ -13,11 +13,11 @@ mod provenance;
 mod source_files;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::manager::{
+use grammers_tl_types as tl;
+use numera_grammers_secret_chat::manager::{
     RpcFailure,
     transport::{PermanentError, classify_invocation_error},
 };
-use grammers_tl_types as tl;
 use tl::{Deserializable, Identifiable};
 #[test]
 fn public_default_text_parser_exists() {
@@ -115,7 +115,7 @@ fn all_referenced_tl_requests_and_types_compile_on_one_graph() {
         "encryptedChatDiscarded"
     );
     let same: for<'a> fn(
-        &'a grammers_secret_chat::grammers_client::Client,
+        &'a numera_grammers_secret_chat::grammers_client::Client,
     ) -> &'a grammers_client::Client = |client| client;
     let _ = same;
     for name in [
@@ -163,8 +163,8 @@ fn independent_kdf_oracle_still_exists() {
 #[test]
 fn supported_grammers_version_and_revision_are_stated() {
     provenance::verify();
-    let root = compat::package("grammers-secret-chat");
-    assert_eq!(root["version"], grammers_secret_chat::VERSION);
+    let root = compat::package("numera-grammers-secret-chat");
+    assert_eq!(root["version"], numera_grammers_secret_chat::VERSION);
     for name in [
         "grammers-client",
         "grammers-session",

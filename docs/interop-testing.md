@@ -6,6 +6,6 @@ The [Rust workflow](../.github/workflows/rust.yml) automatically runs the offlin
 
 ## Live Telegram testing
 
-Run live server interoperability checks only through `Telegram-mcp`, using the owner's active Telegram client sessions. Keep those sessions out of GitHub Actions. Reusing an active authorization on a cloud runner can trigger Telegram's [`AUTH_KEY_DUPLICATED`](https://core.telegram.org/api/errors) error and revoke the session.
+Run live server interoperability checks only with a consenting caller-owned Telegram client, using the owner's active Telegram client sessions. Keep those sessions out of GitHub Actions. Reusing an active authorization on a cloud runner can trigger Telegram's [`AUTH_KEY_DUPLICATED`](https://core.telegram.org/api/errors) error and revoke the session.
 
 See [live Telegram tests](rust-live-tests.md) for scope and what to record.

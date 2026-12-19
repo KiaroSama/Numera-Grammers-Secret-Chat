@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     error::{ExportError, Result},
     format::DateContext,
     html_rich::{RichMediaCallbacks, render_rich_message},
@@ -130,21 +130,21 @@ fn rich_video_media_clears_escaping_or_symlink_thumbnail() {
     let make_doc = |thumb_rel: &str| Document {
         width: 160,
         height: 120,
-        file: grammers_secret_chat::export::model::File {
+        file: numera_grammers_secret_chat::export::model::File {
             relative_path: "videos/clip.mp4".into(),
             ..Default::default()
         },
-        thumb: grammers_secret_chat::export::model::Image {
+        thumb: numera_grammers_secret_chat::export::model::Image {
             width: 160,
             height: 120,
-            file: grammers_secret_chat::export::model::File {
+            file: numera_grammers_secret_chat::export::model::File {
                 relative_path: thumb_rel.into(),
                 ..Default::default()
             },
         },
         ..Default::default()
     };
-    let mut wrap = grammers_secret_chat::export::html_text::WrapBase::default();
+    let mut wrap = numera_grammers_secret_chat::export::html_text::WrapBase::default();
     let ok_html = wrap
         .push_rich_video_media(Some(&make_doc("thumbs/ok.png")), &base)
         .unwrap();

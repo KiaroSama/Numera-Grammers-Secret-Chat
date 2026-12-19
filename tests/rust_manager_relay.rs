@@ -4,7 +4,7 @@ mod bounded;
 #[path = "support_manager/mod.rs"]
 mod support;
 use bounded::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     custody::CustodyStorage,
     enums::{DecryptedMessage, DecryptedMessageAction},
     error::Error,
@@ -55,7 +55,7 @@ async fn failed_callback_keeps_original_receipt_through_file_reconstruction() {
     assert_eq!(called.load(Ordering::Acquire), 1);
     let held = a.pending_relay_deliveries(id).unwrap();
     assert_eq!(held.len(), 1);
-    let body = grammers_secret_chat::framing::unwrap(&held[0].message.body).unwrap();
+    let body = numera_grammers_secret_chat::framing::unwrap(&held[0].message.body).unwrap();
     assert_eq!(body.message.random_id(), random);
     assert!(a.acknowledge_delivery(id, -1).is_err());
     assert!(a.acknowledge_delivery(id, held[0].seq_no ^ 1).is_err());
@@ -68,7 +68,7 @@ async fn failed_callback_keeps_original_receipt_through_file_reconstruction() {
     resumed.acknowledge_delivery(id, held[0].seq_no).unwrap();
     assert!(resumed.pending_relay_deliveries(id).unwrap().is_empty());
     for effect in &w.lock().unwrap().sent {
-        let layer = grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap();
+        let layer = numera_grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap();
         assert!(
             !matches!(layer.message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::ReadMessages(_)))
         );

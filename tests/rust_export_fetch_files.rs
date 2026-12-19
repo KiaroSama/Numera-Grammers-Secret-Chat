@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 #[path = "rust_export_support/fetch_files.rs"]
 mod support;
-use grammers_secret_chat::export::model_rich::*;
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::model_rich::*;
+use numera_grammers_secret_chat::export::{
     self,
     model_actions::{Action, ActionChatEditPhoto},
     model_media::{Media, MediaContent, SharedContact},

@@ -5,7 +5,7 @@ mod logging;
 mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Deserializable, Serializable,
     chat::{ChatState, Exchange},
     crypto::{Direction, SharedKey, decrypt_frame, encrypt_frame},
@@ -40,7 +40,7 @@ fn message(text: &str) -> DecryptedMessage {
 fn frame(inner: DecryptedMessage, raw: i32) -> Vec<u8> {
     encrypt_frame(
         &SharedKey::from_slice(&[7; 256]).unwrap(),
-        &grammers_secret_chat::framing::wrap(inner, 144, 1, raw * 2)
+        &numera_grammers_secret_chat::framing::wrap(inner, 144, 1, raw * 2)
             .unwrap()
             .to_bytes(),
         Direction::Responder,
@@ -66,7 +66,7 @@ async fn resend(
     world: &Arc<Mutex<World>>,
     id: i32,
     seq: i32,
-) -> grammers_secret_chat::chat::Outgoing {
+) -> numera_grammers_secret_chat::chat::Outgoing {
     let service = types::DecryptedMessageService {
         random_id: 71,
         action: types::DecryptedMessageActionResend {
@@ -137,7 +137,7 @@ async fn outer_random_id_equals_authenticated_inner_id() {
     .unwrap();
     assert_eq!(outgoing.random_id, random);
     assert_eq!(
-        grammers_secret_chat::framing::unwrap(&body)
+        numera_grammers_secret_chat::framing::unwrap(&body)
             .unwrap()
             .message
             .random_id(),
@@ -153,7 +153,7 @@ async fn sequenced_service_selects_service_transport() {
     assert!(effect.outgoing.service);
     assert!(effect.outgoing.file.is_none());
     assert!(
-        matches!(grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap().message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::SetMessageTtl(_)))
+        matches!(numera_grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap().message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::SetMessageTtl(_)))
     );
     a.stop().await.unwrap();
 }
@@ -335,7 +335,7 @@ async fn rekey_commit_is_authenticated_with_previous_key() {
     for effect in &w.lock().unwrap().sent[start..] {
         for (is_old, key) in [(true, &old), (false, &new)] {
             if let Ok(body) = decrypt_frame(key, &effect.outgoing.frame, Direction::Initiator)
-                && let Ok(layer) = grammers_secret_chat::framing::unwrap(&body)
+                && let Ok(layer) = numera_grammers_secret_chat::framing::unwrap(&body)
                 && matches!(layer.message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::CommitKey(_)))
             {
                 commits.push(is_old);

@@ -5,6 +5,19 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.0 - 2026-12-19
+
+### Changed
+
+- Rebrand repository, Cargo package (`numera-grammers-secret-chat`), Rust library (`numera_grammers_secret_chat`), maintenance binary (`Numera-Grammers-Secret-Chat`), scanner crate (`numera-secret-scan`), and environment overrides (`NUMERA_LOG_DIR`, `NUMERA_PINNED_RUST`, `NUMERA_COMPILE_TARGET`) to **Numera Grammers Secret Chat** (`https://github.com/KiaroSama/Numera-Grammers-Secret-Chat`).
+- Embed the approved project logo into tracked brand assets (`assets/logo.png`, `assets/logo.svg`, multi-size `assets/logo.ico`), the Windows executable icon resources (`RT_ICON`/`RT_GROUP_ICON`) via a pure-Rust Win32 `.res` compiler in `build.rs`, and `src/bin/cli/mod.rs`.
+- Decouple documentation, templates, and release contracts from any external MCP server repository so the crate and CLI operate strictly standalone with any caller-owned `grammers` client.
+- Package the single maintenance executable under `bin/Numera-Grammers-Secret-Chat(.exe)` with `assets/logo.png`, verify embedded logo resources before signing, and add Windows Authenticode (`signtool.exe`, SHA-256 + RFC 3161 timestamp) plus one-byte tamper rejection checks in the protected `numera-signing` release workflow.
+
+### Security
+
+- Merge Dependabot lockfile updates (`tracing 0.1.45`, `tracing-attributes 0.1.32`, `tracing-subscriber 0.3.24`).
+
 ## 0.8.5 - 2026-12-18
 
 ### Added
@@ -66,14 +79,14 @@ package by commit and reads this file before moving its pin. The format follows
 
 ### Changed
 
-- Breaking: rename the Cargo package from `kiaro-secret-chat` to `grammers-secret-chat`. Update Rust imports from `kiaro_secret_chat` to `grammers_secret_chat`.
-- Replace five standalone maintenance tools with `bin/grammers-secret-chat.exe` on Windows and `bin/grammers-secret-chat` on Linux. Enable `tools` to build the CLI and use its `prepare-sdk`, `generate-schema`, `migration-audit`, `check-test-matrix`, and `matrix-evidence` subcommands.
+- Breaking: rename the Cargo package from `kiaro-secret-chat` to `numera-grammers-secret-chat`. Update Rust imports from `kiaro_secret_chat` to `numera_grammers_secret_chat`.
+- Replace five standalone maintenance tools with `bin/Numera-Grammers-Secret-Chat.exe` on Windows and `bin/Numera-Grammers-Secret-Chat` on Linux. Enable `tools` to build the CLI and use its `prepare-sdk`, `generate-schema`, `migration-audit`, `check-test-matrix`, and `matrix-evidence` subcommands.
 - Make Desktop export dependencies optional (Plan 072). `desktop-export` remains on by default. Setting `default-features = false` removes `mozjpeg`, `image`, and the other export dependencies, so the headless library builds without a C toolchain. The separate `tools` feature enables the CLI dependencies and the `bundle_sdk` step in `build.rs`.
 - Accept [ADR 0008](docs/adr/0008-single-canonical-core.md) (Plan 071). Use the canonical Rust core for frame crypto, Diffie-Hellman, rekeying, sequence handling, media, and HTML escaping.
 
 ### Removed
 
-- Remove `.github/workflows/live-interop.yml`. Live Telegram testing runs through `Telegram-mcp`; GitHub CI retains the offline protocol and transport tests.
+- Remove `.github/workflows/live-interop.yml`. Live Telegram testing runs with a consenting caller-owned Telegram client; GitHub CI retains the offline protocol and transport tests.
 
 ## 0.7.0 - 2026-11-30
 
@@ -263,7 +276,7 @@ package by commit and reads this file before moving its pin. The format follows
 
 ### Changed
 
-- Renamed repository and all project references to **Grammers Secret Chat** (`KiaroSama/Grammers-Secret-Chat`).
+- Renamed repository and all project references to **Numera Grammers Secret Chat** (`KiaroSama/Numera-Grammers-Secret-Chat`).
 - Ignored `.cargo/` completely in `.gitignore` (`/.cargo/` and `**/.cargo/`) and split oversized Rust modules below 700 lines.
 
 ## [0.3.2] - 2026-11-27

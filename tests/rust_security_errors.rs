@@ -8,7 +8,7 @@ mod refusals;
 
 #[test]
 fn authorization_binding_rejects_all_zero_auth_key_tag() {
-    use grammers_secret_chat::{binding::AuthorizationBinding, error::Error};
+    use numera_grammers_secret_chat::{binding::AuthorizationBinding, error::Error};
 
     assert!(matches!(
         AuthorizationBinding::v2(1, 2, [0; 32], "test"),

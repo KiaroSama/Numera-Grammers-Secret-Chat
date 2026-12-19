@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)]
 
-use grammers_secret_chat::{
+use grammers_tl_types as tl;
+use numera_grammers_secret_chat::{
     enums,
     error::Error,
     manager::{Event, Options, SendFileOptions, SendMessageOptions, StrongSecretChatManager},
     media::{FileSource, MediaReference},
 };
-use grammers_tl_types as tl;
 use std::{sync::mpsc, time::Duration};
 
 #[path = "support_manager/bounded.rs"]
@@ -73,7 +73,7 @@ async fn rich_text_and_reference_media_round_trip() {
             .unwrap();
         let outgoing = world.lock().unwrap().sent.last().unwrap().clone();
         let enums::DecryptedMessage::Message(body) =
-            grammers_secret_chat::framing::unwrap(&outgoing.outgoing.body)
+            numera_grammers_secret_chat::framing::unwrap(&outgoing.outgoing.body)
                 .unwrap()
                 .message
         else {
@@ -188,13 +188,13 @@ async fn bounded_pause_blocks_send_until_custody_resumes() {
 #[tokio::test]
 async fn strong_ingress_refuses_an_unproved_client_without_network() {
     use grammers_mtsender::SenderPool;
-    use grammers_secret_chat::{
+    use grammers_session::{Session, storages::MemorySession};
+    use numera_grammers_secret_chat::{
         binding::AuthorizationBinding,
         custody::IngressLimits,
         ingress::{DurableIngress, EncryptedIngressStorage},
         transport::GrammersTransport,
     };
-    use grammers_session::{Session, storages::MemorySession};
     use std::sync::Arc;
 
     let session = Arc::new(MemorySession::default());
@@ -233,12 +233,14 @@ async fn strong_ingress_refuses_an_unproved_client_without_network() {
 }
 
 #[allow(dead_code)]
-async fn strong_facade_has_the_typed_contract<T: grammers_secret_chat::manager::Transport>(
+async fn strong_facade_has_the_typed_contract<
+    T: numera_grammers_secret_chat::manager::Transport,
+>(
     manager: &StrongSecretChatManager<T>,
     update: &tl::enums::Update,
     reference: &MediaReference,
     path: &std::path::Path,
-) -> grammers_secret_chat::error::Result<()> {
+) -> numera_grammers_secret_chat::error::Result<()> {
     manager.on("ChatClosed", "fixture", |event: Event| {
         assert!(matches!(event, Event::ChatClosed { .. }));
         Ok(())

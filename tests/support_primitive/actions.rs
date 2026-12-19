@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Deserializable, Serializable,
     actions::{self, ActionGroup},
     enums, types,
@@ -96,7 +96,7 @@ pub fn run(case: &str) {
             for name in NAMES {
                 let a = action(name, false);
                 let id = u32::from_le_bytes(a.to_bytes()[..4].try_into().unwrap());
-                assert_eq!(grammers_secret_chat::name_for_id(id), name);
+                assert_eq!(numera_grammers_secret_chat::name_for_id(id), name);
             }
         }
         "test_every_action_round_trips_on_the_wire" => {
@@ -108,7 +108,7 @@ pub fn run(case: &str) {
             }
             .into();
             let bytes = service.to_bytes();
-            grammers_secret_chat::wire::validate(&bytes, "DecryptedMessage").unwrap();
+            numera_grammers_secret_chat::wire::validate(&bytes, "DecryptedMessage").unwrap();
             let enums::DecryptedMessage::Service(s) =
                 enums::DecryptedMessage::from_bytes(&bytes).unwrap()
             else {

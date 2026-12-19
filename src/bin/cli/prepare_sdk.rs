@@ -7,8 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-const USAGE: &str =
-    "Usage: grammers-secret-chat prepare-sdk --source OFFICIAL_CHECKOUT --output NEW_DIRECTORY";
+const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat prepare-sdk --source OFFICIAL_CHECKOUT --output NEW_DIRECTORY";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +77,7 @@ fn prepare(mut args: impl Iterator<Item = OsString>) -> Result<(), (&'static str
             }
             Some("--version" | "-V") if source.is_none() && output.is_none() => {
                 println!(
-                    "grammers-secret-chat prepare-sdk {}",
+                    "Numera-Grammers-Secret-Chat prepare-sdk {}",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());

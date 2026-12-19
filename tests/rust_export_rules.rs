@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     files::*,
     format::*,
     model::{Document, File, FileLocation, SkipReason},

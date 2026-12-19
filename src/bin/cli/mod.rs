@@ -10,9 +10,12 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: grammers-secret-chat <SUBCOMMAND> [ARGS]
-       grammers-secret-chat --help | -h | help
-       grammers-secret-chat --version | -V
+pub(super) const EMBEDDED_LOGO_PNG: &[u8] =
+    include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/logo.png"));
+
+const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat <SUBCOMMAND> [ARGS]
+       Numera-Grammers-Secret-Chat --help | -h | help
+       Numera-Grammers-Secret-Chat --version | -V
 
 Subcommands:
   prepare-sdk        Prepare the SDK from a verified source checkout
@@ -21,7 +24,7 @@ Subcommands:
   check-test-matrix  Check archived Python JUnit evidence
   matrix-evidence    Check Rust test, coverage, or doctest evidence
 
-Run grammers-secret-chat <SUBCOMMAND> --help for command options.";
+Run Numera-Grammers-Secret-Chat <SUBCOMMAND> --help for command options.";
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let command = args.next();
@@ -36,7 +39,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--version" | "-V") => {
-            println!("grammers-secret-chat {}", env!("CARGO_PKG_VERSION"));
+            println!("Numera-Grammers-Secret-Chat {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         _ => {
@@ -45,7 +48,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             } else {
                 "Unknown subcommand"
             };
-            eprintln!("{error}. Usage: grammers-secret-chat <SUBCOMMAND> [ARGS]. See --help.");
+            eprintln!(
+                "{error}. Usage: Numera-Grammers-Secret-Chat <SUBCOMMAND> [ARGS]. See --help."
+            );
             ExitCode::from(2)
         }
     }
@@ -61,7 +66,7 @@ fn run_matrix_evidence(args: impl Iterator<Item = OsString>) -> ExitCode {
             }
             "--version" | "-V" => {
                 println!(
-                    "grammers-secret-chat matrix-evidence {}",
+                    "Numera-Grammers-Secret-Chat matrix-evidence {}",
                     env!("CARGO_PKG_VERSION")
                 );
                 return ExitCode::SUCCESS;
@@ -89,6 +94,16 @@ fn run_matrix_evidence(args: impl Iterator<Item = OsString>) -> ExitCode {
 mod tests {
     use super::run;
     use std::{ffi::OsString, process::ExitCode};
+
+    #[test]
+    fn embedded_logo_png_has_valid_signature() {
+        assert!(super::EMBEDDED_LOGO_PNG.len() > 1024);
+        assert_eq!(
+            &super::EMBEDDED_LOGO_PNG[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "embedded logo must be a valid PNG image"
+        );
+    }
 
     #[test]
     fn top_level_options_and_usage_errors_have_distinct_exit_codes() {

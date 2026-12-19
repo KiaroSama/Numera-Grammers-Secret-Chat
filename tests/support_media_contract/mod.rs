@@ -1,4 +1,4 @@
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable, enums,
     manager::{Event, MessageReceived, SendFileOptions},
     media::{self, FileSource, MediaKind, MediaReference, Metadata},

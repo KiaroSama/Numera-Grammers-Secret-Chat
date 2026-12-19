@@ -6,7 +6,7 @@ mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
 use compile_boundary::compile_api;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     error::Error,
     manager::{Options, SecretChatManager},
     storage::MemoryStorage,
@@ -16,7 +16,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 use support::*;
 fn valid_api() {
     let output = compile_api(
-        "use grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport,storage::MemoryStorage};fn valid(client:GrammersTransport){let _=SecretChatManager::new(client,MemoryStorage::default(),\"11\".repeat(32),Options::default());}",
+        "use numera_grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport,storage::MemoryStorage};fn valid(client:GrammersTransport){let _=SecretChatManager::new(client,MemoryStorage::default(),\"11\".repeat(32),Options::default());}",
     );
     assert!(
         output.status.success(),
@@ -94,7 +94,8 @@ fn managed_module_exports_exact_native_contract() {
 #[test]
 fn low_level_key_material_has_no_hidden_root_alias() {
     valid_api();
-    let output = compile_api("use grammers_secret_chat::{SharedKey,SecretExponent,Protocol};");
+    let output =
+        compile_api("use numera_grammers_secret_chat::{SharedKey,SecretExponent,Protocol};");
     assert!(!output.status.success());
     let diagnostic = String::from_utf8(output.stderr).unwrap();
     assert!(diagnostic.contains("unresolved imports"));
@@ -142,7 +143,7 @@ fn managed_establishment_accepts_no_key_or_skip_override() {
         }
     }
     let output = compile_api(
-        "use grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport,storage::MemoryStorage,crypto::SharedKey};fn invalid(client:GrammersTransport,key:SharedKey){let _=SecretChatManager::new(client,MemoryStorage::default(),key,Options::default());}",
+        "use numera_grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport,storage::MemoryStorage,crypto::SharedKey};fn invalid(client:GrammersTransport,key:SharedKey){let _=SecretChatManager::new(client,MemoryStorage::default(),key,Options::default());}",
     );
     assert!(!output.status.success());
     assert!(String::from_utf8(output.stderr).unwrap().contains("E0308"));
@@ -173,7 +174,7 @@ async fn snapshots_are_detached_metadata_without_key_material() {
     valid_api();
     for field in ["key", "previous_key", "exchange_secret", "handshake_secret"] {
         let code = format!(
-            "use grammers_secret_chat::chat::ChatSnapshot;fn invalid(snapshot:ChatSnapshot){{let _=snapshot.{field};}}"
+            "use numera_grammers_secret_chat::chat::ChatSnapshot;fn invalid(snapshot:ChatSnapshot){{let _=snapshot.{field};}}"
         );
         let output = compile_api(&code);
         assert!(!output.status.success());
@@ -220,7 +221,7 @@ fn every_public_manager_method_has_rust_documentation() {
 fn history_type(value: &str) {
     valid_api();
     let source = format!(
-        "use grammers_secret_chat::{{manager::SecretChatManager,transport::GrammersTransport,storage::MemoryStorage}};fn invalid(manager:SecretChatManager<MemoryStorage,GrammersTransport>){{let _=manager.read_history(7,{value});}}"
+        "use numera_grammers_secret_chat::{{manager::SecretChatManager,transport::GrammersTransport,storage::MemoryStorage}};fn invalid(manager:SecretChatManager<MemoryStorage,GrammersTransport>){{let _=manager.read_history(7,{value});}}"
     );
     let output = compile_api(&source);
     assert!(!output.status.success());
@@ -242,7 +243,7 @@ fn history_refuses_float_count_at_rust_boundary() {
 fn explicit_backend_is_required_by_native_constructor() {
     valid_api();
     let output = compile_api(
-        "use grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport};fn invalid(client:GrammersTransport){let _=SecretChatManager::new(client,None,\"11\".repeat(32),Options::default());}",
+        "use numera_grammers_secret_chat::{manager::{Options,SecretChatManager},transport::GrammersTransport};fn invalid(client:GrammersTransport){let _=SecretChatManager::new(client,None,\"11\".repeat(32),Options::default());}",
     );
     assert!(!output.status.success());
     assert!(
@@ -279,7 +280,7 @@ async fn manager_preserves_original_client_fields_and_identity() {
 fn numeric_media_source_is_refused_by_native_type() {
     valid_api();
     let output = compile_api(
-        "use grammers_secret_chat::{manager::{SecretChatManager,SendFileOptions},transport::GrammersTransport,storage::MemoryStorage};async fn invalid(manager:SecretChatManager<MemoryStorage,GrammersTransport>){let _=manager.send_file(7,12345,SendFileOptions::default()).await;}",
+        "use numera_grammers_secret_chat::{manager::{SecretChatManager,SendFileOptions},transport::GrammersTransport,storage::MemoryStorage};async fn invalid(manager:SecretChatManager<MemoryStorage,GrammersTransport>){let _=manager.send_file(7,12345,SendFileOptions::default()).await;}",
     );
     assert!(!output.status.success());
     let diagnostic = String::from_utf8(output.stderr).unwrap();

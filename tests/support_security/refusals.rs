@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::manager_support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, DhRecord, Envelope},
     crypto::{self, Direction, SharedKey},

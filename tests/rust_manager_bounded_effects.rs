@@ -4,7 +4,7 @@ mod bounded;
 #[path = "support_manager/mod.rs"]
 mod support;
 use bounded::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     custody::CustodyStorage,
     error::Error,
     manager::{Options, RpcFailure, SecretChatManager, SendFileOptions},

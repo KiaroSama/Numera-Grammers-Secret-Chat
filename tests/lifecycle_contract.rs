@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::lifecycle::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::lifecycle::{
     build_service_action, check_lock_guard, ogg_looks_like_voice, receive_history_projection,
     remember_early_update, retained_outbox_content_ids, temporary_owned_roundtrip,
 };
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, SecretEvent, SecretTransport,
 };
-use grammers_secret_chat::protocol::{ChatRole, ChatState};
+use numera_grammers_secret_chat::protocol::{ChatRole, ChatState};
 use tokio::sync::Mutex;
 
 struct FakeTransport {

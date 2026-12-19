@@ -3,7 +3,7 @@
 mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Deserializable,
     enums::{DecryptedMessage, DecryptedMessageMedia},
     manager::{Event, Options, SecretChatManager, SendFileOptions},
@@ -34,13 +34,13 @@ async fn negotiated(layer: i32) {
         .outgoing
         .frame
         .clone();
-    let plain = grammers_secret_chat::crypto::decrypt_frame(
-        &grammers_secret_chat::crypto::SharedKey::from_slice(&[7; 256]).unwrap(),
+    let plain = numera_grammers_secret_chat::crypto::decrypt_frame(
+        &numera_grammers_secret_chat::crypto::SharedKey::from_slice(&[7; 256]).unwrap(),
         &wire,
-        grammers_secret_chat::crypto::Direction::Initiator,
+        numera_grammers_secret_chat::crypto::Direction::Initiator,
     )
     .unwrap();
-    let message = grammers_secret_chat::framing::unwrap(&plain)
+    let message = numera_grammers_secret_chat::framing::unwrap(&plain)
         .unwrap()
         .message;
     let media = match message {
@@ -144,7 +144,7 @@ async fn native_reference_passes_file_dc_and_rejects_bad_fingerprint_before_down
 }
 fn bad_voice_mime(mime: &str) {
     assert!(
-        grammers_secret_chat::media::resolve_kind(Some(MediaKind::VoiceNote), mime, "", &[])
+        numera_grammers_secret_chat::media::resolve_kind(Some(MediaKind::VoiceNote), mime, "", &[])
             .is_err()
     );
 }
@@ -207,7 +207,7 @@ fn service_event_debug_omits_action_representation() {
     let event = Event::ServiceActionReceived {
         chat_id: 1,
         action_name: "action".into(),
-        action: grammers_secret_chat::types::DecryptedMessageActionRequestKey {
+        action: numera_grammers_secret_chat::types::DecryptedMessageActionRequestKey {
             exchange_id: 7,
             g_a: sentinel.as_bytes().to_vec(),
         }

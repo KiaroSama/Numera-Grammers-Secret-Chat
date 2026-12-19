@@ -1,11 +1,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, ManagerLimits, SecretEvent, SecretTransport,
 };
-use grammers_secret_chat::protocol::{ChatRole, ChatState, SecretChat};
+use numera_grammers_secret_chat::protocol::{ChatRole, ChatState, SecretChat};
 use serde_json::json;
 use tokio::sync::Mutex;
 
@@ -334,7 +334,7 @@ async fn incoming_traffic_triggers_rekey_without_another_local_send() {
 #[tokio::test]
 async fn oversized_text_is_rejected_without_consuming_sequence() {
     let (_, alice) = manager(ChatRole::Initiator).await;
-    let text = "x".repeat(grammers_secret_chat::protocol::MAX_ENCRYPTED_FRAME_LEN);
+    let text = "x".repeat(numera_grammers_secret_chat::protocol::MAX_ENCRYPTED_FRAME_LEN);
     assert!(alice.send_text(7, 5, &text, 0).await.is_err());
     assert_eq!(alice.out_seq_no(7).await.unwrap(), 0);
 }

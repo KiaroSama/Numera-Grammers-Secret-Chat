@@ -3,7 +3,7 @@
 #[path = "support_manager/mod.rs"]
 mod support;
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::AutoSave,
     files::FileKey,
     manager::{Options, SecretChatManager},

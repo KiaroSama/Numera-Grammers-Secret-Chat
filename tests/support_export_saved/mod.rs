@@ -1,4 +1,4 @@
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     self, ExportWriter, Format, Result, Settings,
     model::User,
     model_dialogs::{DialogInfo, DialogsInfo},

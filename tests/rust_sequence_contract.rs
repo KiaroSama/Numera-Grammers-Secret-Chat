@@ -2,7 +2,7 @@
 #[path = "support_manager/mod.rs"]
 mod manager_support;
 mod support_protocol;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     manager::{Event, Options, SecretChatManager},
     sequence,
@@ -46,7 +46,7 @@ fn fatal_parity_originator() {
     let bad = frame(&from_wrapper(wrap(0, 0, 144)).body);
     assert!(matches!(
         p.receive(7, &bad, None, 1),
-        Err(grammers_secret_chat::error::Error::Sequence)
+        Err(numera_grammers_secret_chat::error::Error::Sequence)
     ));
 }
 #[test]
@@ -57,8 +57,8 @@ fn fatal_parity_recipient() {
 fn reflected_local_message_refused() {
     let c = chat(true, 0);
     let mine = wrap(
-        grammers_secret_chat::framing::transform_in_seq_no(0, c.is_outbound).unwrap(),
-        grammers_secret_chat::framing::transform_out_seq_no(0, c.is_outbound).unwrap(),
+        numera_grammers_secret_chat::framing::transform_in_seq_no(0, c.is_outbound).unwrap(),
+        numera_grammers_secret_chat::framing::transform_out_seq_no(0, c.is_outbound).unwrap(),
         144,
     );
     let mut c = c;

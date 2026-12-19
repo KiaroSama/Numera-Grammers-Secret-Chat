@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used)]
 //! Every media-card scenario, with filesystem and source-preservation checks.
-use grammers_secret_chat::export::{
+use image::GenericImageView;
+use numera_grammers_secret_chat::export::{
     format::DateContext,
     html_media, html_media_extra,
     html_rich_support::MediaData,
     html_text::{HtmlContext, WrapBase},
     model::{Document, Photo},
 };
-use image::GenericImageView;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};

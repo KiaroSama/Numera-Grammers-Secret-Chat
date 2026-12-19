@@ -888,55 +888,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grammers-secret-chat"
-version = "0.8.5"
-dependencies = [
- "aes",
- "aes-gcm",
- "base64",
- "crypto-bigint",
- "getrandom 0.4.4",
- "glass_pumpkin",
- "grammers-client",
- "grammers-crypto",
- "grammers-mtsender",
- "grammers-session",
- "grammers-tl-gen",
- "grammers-tl-parser",
- "grammers-tl-types",
- "hex",
- "image",
- "jiff 1.1.1",
- "libc",
- "md-5",
- "mime_guess",
- "mozjpeg",
- "mozjpeg-sys",
- "num-bigint",
- "num-traits",
- "proc-macro2",
- "proptest",
- "punycode",
- "quote",
- "roxmltree",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha1",
- "sha2",
- "stringprep",
- "subtle",
- "syn 2.0.119",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "unicode-general-category",
- "unicode-normalization",
- "zeroize",
-]
-
-[[package]]
 name = "grammers-session"
 version = "0.12.0"
 dependencies = [
@@ -1582,15 +1533,15 @@ dependencies = [
 
 [[package]]
 name = "linux-raw-sys"
-version = "0.4.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
-
-[[package]]
-name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "linux-raw-sys"
+version = "0.4.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
 name = "litemap"
@@ -1846,6 +1797,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "numera-grammers-secret-chat"
+version = "0.9.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "base64",
+ "crypto-bigint",
+ "getrandom 0.4.4",
+ "glass_pumpkin",
+ "grammers-client",
+ "grammers-crypto",
+ "grammers-mtsender",
+ "grammers-session",
+ "grammers-tl-gen",
+ "grammers-tl-parser",
+ "grammers-tl-types",
+ "hex",
+ "image",
+ "jiff 1.1.1",
+ "libc",
+ "md-5",
+ "mime_guess",
+ "mozjpeg",
+ "mozjpeg-sys",
+ "num-bigint",
+ "num-traits",
+ "proc-macro2",
+ "proptest",
+ "punycode",
+ "quote",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha1",
+ "sha2",
+ "stringprep",
+ "subtle",
+ "syn 2.0.119",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]

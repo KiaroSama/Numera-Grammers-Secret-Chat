@@ -12,15 +12,15 @@ async fn real_original_client_and_live_receiver_commit_before_deleting_server_ac
         .join("native-host-triple")
         .join("debug")
         .join(format!(
-            "kiaro-sdk-ingress-harness{}",
+            "numera-sdk-ingress-harness{}",
             std::env::consts::EXE_SUFFIX
         ));
-    let mut artifact = serde_json::json!({"reason":"compiler-artifact","target":{"name":"kiaro-sdk-ingress-harness","kind":["bin"]},"executable":path});
+    let mut artifact = serde_json::json!({"reason":"compiler-artifact","target":{"name":"numera-sdk-ingress-harness","kind":["bin"]},"executable":path});
     let valid = serde_json::to_vec(&artifact).unwrap();
     assert_eq!(support_sdk::compiler_executable(&valid), Some(path));
     artifact["target"]["name"] = "another-binary".into();
     assert!(support_sdk::compiler_executable(&serde_json::to_vec(&artifact).unwrap()).is_none());
-    artifact["target"]["name"] = "kiaro-sdk-ingress-harness".into();
+    artifact["target"]["name"] = "numera-sdk-ingress-harness".into();
     artifact["executable"] = serde_json::Value::Null;
     assert!(support_sdk::compiler_executable(&serde_json::to_vec(&artifact).unwrap()).is_none());
     assert!(support_sdk::compiler_executable(b"not Cargo JSON").is_none());

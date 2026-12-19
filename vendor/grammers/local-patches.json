@@ -5,7 +5,7 @@
   "description": "Project source distribution hashes; local corrections are not unchanged upstream captures.",
   "baseline_manifest_sha256": "ddfd9ba70127bd6f76524a44cb4d060d45cf6d20cec7bb4d1ce96ec4e8214a34",
   "native_files_sha256": {
-    "README.md": "014a54225af0c73ec3024c752bc12730016c3b9ccf341fe5c0c4df3bc6c39726",
+    "README.md": "271c8e5691623dec0ea3a3810683f0174806cacaa746c42d60801e6313b9d1ec",
     "grammers-client/Cargo.toml": "742ffc6099e32a0ae06c8cc86a48dd09778c03f50fccaf51e736c5feb4503f2a",
     "grammers-client/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "grammers-client/LICENSE-MIT": "3dfe4aab7aa5676496afeee00d802d84c2bc44dfb7f3ba2338a7a8b65dfc9d9a",

@@ -3,7 +3,7 @@
 mod support;
 #[path = "support_manager/transient.rs"]
 mod transient;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::Exchange,
     crypto::SharedKey,
     custody::{ProtectedFileStorage, TransientLimits, TransientStorage},

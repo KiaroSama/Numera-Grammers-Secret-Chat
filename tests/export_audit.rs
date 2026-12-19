@@ -1,5 +1,5 @@
-use grammers_secret_chat::export::serialize_json_string;
-use grammers_secret_chat::ported::tdexport_json_serialize::serialize_bytes;
+use numera_grammers_secret_chat::export::serialize_json_string;
+use numera_grammers_secret_chat::ported::tdexport_json_serialize::serialize_bytes;
 
 #[test]
 fn json_string_roundtrips_every_control_and_unicode_separator() {
@@ -24,7 +24,7 @@ fn binary_string_serialization_refuses_invalid_utf8_instead_of_emitting_broken_j
 
 #[test]
 fn html_safe_ported_wrappers_cover_validation_and_action_helpers() {
-    use grammers_secret_chat::ported::tdexport_html_safe as html;
+    use numera_grammers_secret_chat::ported::tdexport_html_safe as html;
 
     assert_eq!(html::utf8_size("سلام".into()), Ok(8));
     assert_eq!(
@@ -131,7 +131,7 @@ fn html_safe_ported_wrappers_cover_validation_and_action_helpers() {
 
 #[test]
 fn json_serialize_ported_wrappers_cover_numbers_dates_objects_and_text_parts() {
-    use grammers_secret_chat::ported::tdexport_json_serialize as js;
+    use numera_grammers_secret_chat::ported::tdexport_json_serialize as js;
     use serde_json::{Value, json};
 
     assert_eq!(js::utf8("hi".into()), Ok(b"hi".to_vec()));
@@ -245,7 +245,7 @@ fn json_serialize_ported_wrappers_cover_numbers_dates_objects_and_text_parts() {
 
 #[test]
 fn protected_fixture_ported_boundary_checks_binding_and_mutations() {
-    use grammers_secret_chat::ported::protected::{protected_fixture, validate_binding};
+    use numera_grammers_secret_chat::ported::protected::{protected_fixture, validate_binding};
     use serde_json::json;
 
     let valid = json!({"user_id": 1, "auth_key_id": 2, "dc_id": 4});
@@ -285,7 +285,7 @@ fn protected_fixture_ported_boundary_checks_binding_and_mutations() {
 
 #[test]
 fn qt_jpeg_ported_wrappers_cover_metadata_density_comments_and_bounds() {
-    use grammers_secret_chat::ported::tdexport_qt_jpeg as jpeg;
+    use numera_grammers_secret_chat::ported::tdexport_qt_jpeg as jpeg;
     use serde_json::json;
 
     fn push_segment(out: &mut Vec<u8>, marker: u8, payload: &[u8]) {

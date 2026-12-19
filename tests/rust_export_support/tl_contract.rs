@@ -1,6 +1,6 @@
 //! The public typed TL bridge must preserve every Serde value shape it accepts.
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::tl_value::{request_args, to_value};
+use numera_grammers_secret_chat::export::tl_value::{request_args, to_value};
 use serde::{Serialize, Serializer, de::DeserializeOwned, ser::SerializeMap};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

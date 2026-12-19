@@ -4,8 +4,8 @@ mod bounded;
 #[path = "support_manager/mod.rs"]
 mod support;
 use bounded::*;
-use grammers_secret_chat::Deserializable;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::Deserializable;
+use numera_grammers_secret_chat::{
     error::Error,
     manager::{Options, SecretChatManager, SendFileOptions},
     media::FileSource,
@@ -39,7 +39,7 @@ async fn explicit_pause_survives_file_reopen_until_resume() {
     };
     let resumed = SecretChatManager::new(
         transport,
-        grammers_secret_chat::custody::CustodyStorage::new(
+        numera_grammers_secret_chat::custody::CustodyStorage::new(
             FileStorage::open(&path).unwrap(),
             "11".repeat(32),
             limits(),
@@ -142,9 +142,9 @@ async fn paused_effect(operation: &str) {
     .unwrap();
     pump(&a, &b, &world).await;
     let reference = a.pending_relay_deliveries(id).unwrap()[0].message.clone();
-    let envelope = grammers_secret_chat::framing::unwrap(&reference.body).unwrap();
+    let envelope = numera_grammers_secret_chat::framing::unwrap(&reference.body).unwrap();
     let media = match envelope.message {
-        grammers_secret_chat::enums::DecryptedMessage::Message(m) => m.media.unwrap(),
+        numera_grammers_secret_chat::enums::DecryptedMessage::Message(m) => m.media.unwrap(),
         _ => panic!("expected media"),
     };
     let attached =
@@ -155,7 +155,7 @@ async fn paused_effect(operation: &str) {
         _ => panic!("expected attached file"),
     };
     let reference =
-        grammers_secret_chat::media::MediaReference::new(id, &attached, &media).unwrap();
+        numera_grammers_secret_chat::media::MediaReference::new(id, &attached, &media).unwrap();
     a.pause_chat(id).unwrap();
     let before = {
         let w = world.lock().unwrap();

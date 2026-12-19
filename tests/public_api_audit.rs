@@ -1,5 +1,5 @@
-use grammers_secret_chat::protocol::key_visualization;
-use grammers_secret_chat::public_api::{CAPTIONLESS_KINDS, MEDIA_KINDS, PALETTE};
+use numera_grammers_secret_chat::protocol::key_visualization;
+use numera_grammers_secret_chat::public_api::{CAPTIONLESS_KINDS, MEDIA_KINDS, PALETTE};
 
 #[test]
 fn official_key_picture_uses_blue_for_fourth_palette_index() {

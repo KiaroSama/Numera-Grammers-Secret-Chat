@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use md5::{Digest, Md5};
+use numera_grammers_secret_chat::{
     crypto,
     files::{self, FileKey},
 };
-use md5::{Digest, Md5};
 use sha1::Sha1;
 fn encrypt(data: &[u8], key: &FileKey) -> Vec<u8> {
     let mut out = Vec::new();

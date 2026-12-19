@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::{Chat, ChatState, Exchange},
     crypto::SharedKey,
     error::{CloseReason, Error},
@@ -87,7 +87,9 @@ pub fn run(case: &str) {
             assert_eq!(c.key.as_ref().unwrap().expose(), &key(5, 3));
             assert_eq!(
                 c.snapshot().key_fingerprint,
-                Some(grammers_secret_chat::crypto::key_fingerprint(&key(5, 3)))
+                Some(numera_grammers_secret_chat::crypto::key_fingerprint(&key(
+                    5, 3
+                )))
             );
             assert_eq!(c.state, ChatState::Ready);
         }
@@ -107,7 +109,9 @@ pub fn run(case: &str) {
             c.adopt_key_bytes(&key(9, 1)).unwrap();
             assert_eq!(
                 c.snapshot().key_fingerprint,
-                Some(grammers_secret_chat::crypto::key_fingerprint(&key(9, 1)))
+                Some(numera_grammers_secret_chat::crypto::key_fingerprint(&key(
+                    9, 1
+                )))
             );
             assert_eq!(c.key.as_ref().unwrap().expose(), &key(9, 1));
         }

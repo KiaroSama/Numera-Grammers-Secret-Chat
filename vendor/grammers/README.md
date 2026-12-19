@@ -38,12 +38,12 @@ date-time rejection.
 `local-patches.json` records the exact distributed source hashes and explicitly
 lists patched upstream files and added supplement sources. The original hashes
 in `upstream-hashes.json` remain the unmodified official reference; patched files
-are not represented as new upstream captures. `grammers-secret-chat prepare-sdk` verifies those
+are not represented as new upstream captures. `Numera-Grammers-Secret-Chat prepare-sdk` verifies those
 official inputs before reproducing this project's complete patched source graph.
 
 Direct path dependencies keep the same SDK type graph for Git consumers; Cargo
 patches do not propagate from a dependency to its consumer. Use the SDK crates
-re-exported by `grammers_secret_chat`. The TL layer is 237. This source release
+re-exported by `numera_grammers_secret_chat`. The TL layer is 237. This source release
 includes API corrections: absent media IDs and missing refetched
 messages use `Option`, participants retain non-user peers, and unavailable dialog
 references and callback messages return explicit absence/errors. See

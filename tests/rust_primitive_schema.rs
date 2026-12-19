@@ -76,7 +76,7 @@ fn schema_81055643db9d14db() {
     for format in ["{value:?}", "{value}"] {
         compile_boundary::refuses_program(
             &format!(
-                "pub fn check(value: grammers_secret_chat::enums::DecryptedMessage) {{ let _ = format!({format:?}); }}"
+                "pub fn check(value: numera_grammers_secret_chat::enums::DecryptedMessage) {{ let _ = format!({format:?}); }}"
             ),
             "E0277",
         );

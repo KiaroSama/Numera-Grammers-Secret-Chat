@@ -1,7 +1,7 @@
 //! Typed synthetic Telegram peer for the real original SDK transport adapters.
 use super::super::{decode, self_user};
-use grammers_secret_chat::grammers_mtsender::{InvocationError, RpcError};
-use grammers_secret_chat::grammers_tl_types::{self as tl, Identifiable, Serializable};
+use numera_grammers_secret_chat::grammers_mtsender::{InvocationError, RpcError};
+use numera_grammers_secret_chat::grammers_tl_types::{self as tl, Identifiable, Serializable};
 use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct Server {

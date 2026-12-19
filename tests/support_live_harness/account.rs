@@ -1,6 +1,6 @@
 use super::{Failure, HUMAN, Pump, Refused, TestResult, require};
 use crate::support_live::{Recorder, ready_chat};
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_client::Client,
     grammers_mtsender::{SenderPool, SenderPoolFatHandle, UpdatesConfiguration, UpdatesReceiver},
     grammers_session::{
@@ -292,7 +292,7 @@ impl Account {
         }
         let mut failure: Option<Failure> = None;
         for chat in self.manager.list()? {
-            if chat.state != grammers_secret_chat::chat::ChatState::Closed {
+            if chat.state != numera_grammers_secret_chat::chat::ChatState::Closed {
                 match tokio::time::timeout(Duration::from_secs(15),self.manager.close(chat.id)).await {
                     Ok(Ok(()))=>{},
                     Ok(Err(error))=>failure=Some(error.into()),

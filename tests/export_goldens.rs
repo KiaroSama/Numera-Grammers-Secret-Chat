@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     convert_icc_to_srgb, escape_html_text, format_amount_and_currency, jpeg_source_metadata,
     mime_first_glob, parse_strict_qurl, safe_http_href, serialize_json_string,
 };

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     binding::AuthorizationBinding, ingress::EncryptedIngressStorage, storage::Storage,
 };
 fn binding(id: i64) -> AuthorizationBinding {

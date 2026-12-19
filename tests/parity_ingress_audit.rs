@@ -3,16 +3,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::ingress::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::ingress::{
     DurableIngressController, EncryptedIngressStore, IngressLimits, IngressOrigin, IngressUpdate,
 };
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, ManagerLimits, SecretTransport,
 };
-use grammers_secret_chat::protocol::ChatRole;
-use grammers_secret_chat::runtime_modes::{PersistentSecretChatManager, StrongSecretChatManager};
-use grammers_secret_chat::storage_backend::{FileStorage, PersistedChatRecord};
+use numera_grammers_secret_chat::protocol::ChatRole;
+use numera_grammers_secret_chat::runtime_modes::{
+    PersistentSecretChatManager, StrongSecretChatManager,
+};
+use numera_grammers_secret_chat::storage_backend::{FileStorage, PersistedChatRecord};
 use tempfile::tempdir;
 
 const CHAT: i32 = 7;

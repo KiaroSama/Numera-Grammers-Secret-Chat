@@ -3,7 +3,7 @@
 mod tl_contract;
 #[path = "rust_export_support/fetch_upstream.rs"]
 mod upstream;
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     self,
     fetch::*,
     fetch_client::*,

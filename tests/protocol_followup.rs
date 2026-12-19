@@ -1,6 +1,6 @@
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::ported::schema_secret_tl;
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::ported::schema_secret_tl;
+use numera_grammers_secret_chat::protocol::{
     ChatRole, ChatState, SecretChat, decrypt_frame, encrypt_frame, wrap_frame,
 };
 use serde_json::{Value, json};

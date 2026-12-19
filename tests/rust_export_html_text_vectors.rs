@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! Native HTML text and QUrl/SafeHref regression scenarios.
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     format::{DateContext, iso_date_time},
     html_safe as safe, html_text as text,
 };

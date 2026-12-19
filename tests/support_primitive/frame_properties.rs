@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::crypto::{self, Direction, SharedKey};
+use numera_grammers_secret_chat::crypto::{self, Direction, SharedKey};
 use proptest::prelude::*;
 pub fn check() {
     let key = SharedKey::from_slice(&(0..=255).collect::<Vec<u8>>()).unwrap();

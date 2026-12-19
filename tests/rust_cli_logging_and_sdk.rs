@@ -21,10 +21,10 @@ fn cli_logger_writes_utc_file_handles_collision_spaces_and_readonly_fallback() {
         fs::write(logs.join(name), b"existing log").unwrap();
     }
     let run = |path: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+        Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
             .arg("generate-schema")
             .current_dir(temporary.path())
-            .env("KIARO_LOG_DIR", path)
+            .env("NUMERA_LOG_DIR", path)
             .arg("--version")
             .output()
             .unwrap()
@@ -102,10 +102,10 @@ fn prepare_sdk_creates_missing_parent_and_keeps_renamed_stage() {
     let parent = temporary.path().join("missing parent").join("nested");
     let output = parent.join("prepared SDK");
     assert!(!parent.exists());
-    let result = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let result = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("prepare-sdk")
         .current_dir(temporary.path())
-        .env("KIARO_LOG_DIR", temporary.path().join("logs"))
+        .env("NUMERA_LOG_DIR", temporary.path().join("logs"))
         .arg("--source")
         .arg(upstream)
         .arg("--output")
@@ -138,10 +138,10 @@ fn matrix_evidence_accepts_native_coverage_path_and_redacts_its_input() {
     let name = "coverage.json";
     let coverage = temporary.path().join(name);
     fs::write(&coverage, b"caller-private-fixture-marker").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let result = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .current_dir(temporary.path())
-        .env("KIARO_LOG_DIR", &logs)
+        .env("NUMERA_LOG_DIR", &logs)
         .arg("--coverage")
         .arg(&coverage)
         .output()
@@ -162,7 +162,7 @@ fn matrix_evidence_accepts_native_coverage_path_and_redacts_its_input() {
 
 #[test]
 fn ported_json_date_preserves_system_local_timestamp_and_rejects_out_of_range() {
-    use grammers_secret_chat::ported::tdexport_json_serialize::serialize_date;
+    use numera_grammers_secret_chat::ported::tdexport_json_serialize::serialize_date;
 
     for seconds in [0, 1_767_225_600, 1_782_864_000] {
         let local = jiff::Timestamp::from_second(seconds)

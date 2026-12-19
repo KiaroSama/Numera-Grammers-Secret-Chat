@@ -3,7 +3,7 @@
 mod support;
 #[path = "support_manager/transient.rs"]
 mod transient;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     custody::{ProtectedFileStorage, TransientLimits, TransientStorage},
     manager::{Options, SecretChatManager},
     storage::Storage,
@@ -73,7 +73,7 @@ async fn real_grammers_authorization_surface_uses_caller_session_without_connect
 }
 #[tokio::test]
 async fn gap_completion_and_duplicate_preserve_original_delivery_ids() {
-    use grammers_secret_chat::manager::Event;
+    use numera_grammers_secret_chat::manager::Event;
     let store = TestStorage::default();
     let (a, b, w, id) = pair(store.clone(), TransientLimits::default()).await;
     let received = Arc::new(std::sync::Mutex::new(Vec::new()));

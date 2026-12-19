@@ -1,6 +1,6 @@
-# Grammers Secret Chat architecture and contracts
+# Numera Grammers Secret Chat architecture and contracts
 
-In v0.8.0, the Cargo package is `grammers-secret-chat` and Rust code imports `grammers_secret_chat`. The library uses the caller-owned, vendored `Lonami/grammers` Layer 234 client and exposes typed end-to-end TL `types` and `enums` from the bundled schema. It has no Python or PyO3 runtime dependencies, and first-party Rust forbids unsafe code.
+In v0.8.0, the Cargo package is `numera-grammers-secret-chat` and Rust code imports `numera_grammers_secret_chat`. The library uses the caller-owned, vendored `Lonami/grammers` Layer 234 client and exposes typed end-to-end TL `types` and `enums` from the bundled schema. It has no Python or PyO3 runtime dependencies, and first-party Rust forbids unsafe code.
 
 Cargo's `default = ["desktop-export"]` enables Telegram Desktop-compatible exports and native `mozjpeg` encoding. Use `default-features = false` for a pure-Rust headless build that needs no C toolchain. Enable `tools` to build the single maintenance CLI. See [Cargo feature separation](adr/0009-cargo-features-and-tool-separation.md) and [integration boundaries](integration-boundaries.md).
 
@@ -10,7 +10,7 @@ The generated `LAYER` constant and `framing::MAX_LAYER` are both 144, the Secret
 
 | Module | Responsibility and boundary |
 | --- | --- |
-| [build.rs](../build.rs), [schema_generator.rs](../src/schema_generator.rs) & [wire.rs](../src/wire.rs) | Generate end-to-end TL Rust types and validate wire data with bounds. With `tools`, the build bundles the vendored SDK for `grammers-secret-chat prepare-sdk` and enables the `grammers-secret-chat generate-schema` subcommand. |
+| [build.rs](../build.rs), [schema_generator.rs](../src/schema_generator.rs) & [wire.rs](../src/wire.rs) | Generate end-to-end TL Rust types and validate wire data with bounds. With `tools`, the build bundles the vendored SDK for `Numera-Grammers-Secret-Chat prepare-sdk` and enables the `Numera-Grammers-Secret-Chat generate-schema` subcommand. |
 | [transport/mod.rs](../src/transport/mod.rs) | Unified caller-owned `GrammersTransport` wrapping `grammers_client::Client` over Layer 234, implementing both `EstablishmentTransport`/`SecretTransport` (`connect`, `verified_binding_id`) and `manager::transport::Transport` (`new`, `with_durable_ingress`, `verified_binding` v2 with local key pinning across RPC awaits). |
 | [establishment.rs](../src/establishment.rs) & [visualization.rs](../src/visualization.rs) | Initial secret-chat Diffie-Hellman establishment (`SecretChatEstablisher`) and dependency-free 12x12 Telegram key visualization (`render_key_visualization_png`, `key_visualization`, `PALETTE`). |
 | [protocol/mod.rs](../src/protocol/mod.rs) & [protocol/typed_state.rs](../src/protocol/typed_state.rs) | Both low-level `SecretChat` (live keys, layers, sequence state, gap queues, batch acceptance, PR #51 R01-R03, PR #53 `retained_text`, versioned `TypedPersistedProtocol`) and high-level `Protocol<S>` + `effects` state machine. |

@@ -1,6 +1,6 @@
 //! Binding changes must stop native transfer dispatch and prevent publication.
 use super::server;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     error::Error,
     export::{
         fetch_client::ExportClient, fetch_files::LazyFile, grammers_client::GrammersExportClient,

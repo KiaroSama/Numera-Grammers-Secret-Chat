@@ -4,7 +4,7 @@
 mod current;
 #[path = "rust_export_support/review_models.rs"]
 mod review;
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     format::DateContext, model::*, model_dialogs, model_document::*, model_message::*,
     model_peers::*, model_rich::*, parse_actions::*, parse_media::*, parse_rich::*,
     parse_rich_block::*, parse_rich_text::*, settings,

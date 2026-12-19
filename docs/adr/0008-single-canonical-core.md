@@ -2,7 +2,7 @@
 
 Status: Accepted (v0.8.0)
 
-Scope: Internal convergence in `grammers-secret-chat`. Public deprecations and removals still need maintainer approval.
+Scope: Internal convergence in `numera-grammers-secret-chat`. Public deprecations and removals still need maintainer approval.
 
 ## Context
 
@@ -36,6 +36,6 @@ The media facade shares the file-key fingerprint and the streaming AES-IGE ciphe
 
 ## Consequences
 
-Use exact-SHA CI and the existing MTProto/TDLib and Desktop byte oracles before claiming parity. Preserve public signatures, persisted format readers, and test identities during internal convergence. A future release may deprecate aliases after checking downstream imports, including the Telegram MCP consumer. Removing a public facade or changing a persisted format needs a separate maintainer decision and an explicit migration; no removal schedule is approved here.
+Use exact-SHA CI and the existing MTProto/TDLib and Desktop byte oracles before claiming parity. Preserve public signatures, persisted format readers, and test identities during internal convergence. A future release may deprecate aliases after checking downstream imports, including downstream caller-owned applications. Removing a public facade or changing a persisted format needs a separate maintainer decision and an explicit migration; no removal schedule is approved here.
 
 This decision preserves the explicit backend (ADR 0001), decryption failure events (0002), the MTProto 2.0 layer boundary (0003), two-key rekey retention (0004), serialized sends (0005), forwarding custody (0006), and transient payload refusal (0007).

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use grammers_secret_chat::ported::async_seam_proof::close_boundary;
+use numera_grammers_secret_chat::ported::async_seam_proof::close_boundary;
 
 #[test]
 fn recorded_sync_seam_matches_close_order_error_and_cancellation() -> Result<(), String> {

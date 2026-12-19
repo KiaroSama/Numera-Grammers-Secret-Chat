@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     error::Error,
     manager::{Event, MessageReceived, SendFileOptions},
     media::{FileSource, file_parts},

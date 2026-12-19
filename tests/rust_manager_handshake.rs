@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use grammers_tl_types as tl;
+use numera_grammers_secret_chat::{
     chat::ChatState,
     dh::{DhConfig, SecretExponent},
     manager::Event,
 };
-use grammers_tl_types as tl;
 use std::sync::{Arc, Mutex};
 use support::*;
 fn id(chat: &tl::enums::EncryptedChat) -> i32 {
@@ -78,7 +78,7 @@ async fn already_accepted_server_reply_converges_locally() {
     let id = a.create(peer(2000)).await.unwrap().id;
     pump(&a, &b, &world).await;
     world.lock().unwrap().fail_accept =
-        Some(grammers_secret_chat::manager::RpcFailure::AlreadyAccepted);
+        Some(numera_grammers_secret_chat::manager::RpcFailure::AlreadyAccepted);
     b.accept(id).await.unwrap();
     assert_eq!(b.status(id).unwrap().state, ChatState::Ready);
     assert!(b.status(id).unwrap().key_fingerprint.is_some());
@@ -137,14 +137,15 @@ async fn declined_server_reply_closes_pending_record() {
     let (a, b, world) = managers();
     let id = a.create(peer(2000)).await.unwrap().id;
     pump(&a, &b, &world).await;
-    world.lock().unwrap().fail_accept = Some(grammers_secret_chat::manager::RpcFailure::Declined);
+    world.lock().unwrap().fail_accept =
+        Some(numera_grammers_secret_chat::manager::RpcFailure::Declined);
     assert!(b.accept(id).await.is_err());
     assert_eq!(b.status(id).unwrap().state, ChatState::Closed);
     assert!(b.status(id).unwrap().key_fingerprint.is_none());
 }
 #[tokio::test]
 async fn duplicate_request_never_replaces_ready_key_or_accepts_twice() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         manager::{Options, SecretChatManager},
         storage::MemoryStorage,
     };
@@ -309,7 +310,8 @@ async fn own_waiting_update_is_left_alone() {
 }
 async fn lost_create_reply_recovers_original_request_and_dh_identity() {
     let (a, b, world) = managers();
-    world.lock().unwrap().fail_request = Some(grammers_secret_chat::manager::RpcFailure::Transient);
+    world.lock().unwrap().fail_request =
+        Some(numera_grammers_secret_chat::manager::RpcFailure::Transient);
     assert!(a.create(peer(2000)).await.is_err());
     assert!(a.list().unwrap().is_empty());
     let before = world.lock().unwrap().requests.clone();

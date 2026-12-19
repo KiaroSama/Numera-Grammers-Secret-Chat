@@ -2,7 +2,7 @@
 #[path = "support_protocol/foundation.rs"]
 mod foundation;
 mod support_protocol;
-use grammers_secret_chat::sequence;
+use numera_grammers_secret_chat::sequence;
 use support_protocol::*;
 #[test]
 fn expected_message_is_delivered() {

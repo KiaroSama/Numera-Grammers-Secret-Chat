@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::{Chat, ChatState, DhRecord},
     crypto::SharedKey,
     files::{self, FileKey},
@@ -90,7 +90,7 @@ fn impossible_vector_huge() {
 }
 #[test]
 fn invalid_utf8_is_not_repaired() {
-    use grammers_secret_chat::{Serializable, enums, types};
+    use numera_grammers_secret_chat::{Serializable, enums, types};
     let mut bytes = enums::DecryptedMessage::from(types::DecryptedMessage {
         no_webpage: false,
         silent: false,

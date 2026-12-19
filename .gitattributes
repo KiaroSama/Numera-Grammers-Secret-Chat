@@ -19,10 +19,12 @@
 
 # Embedded image assets and golden binary fixtures retain their exact bytes.
 *.png -text
+*.ico -text
 *.jpg -text
 *.jpeg -text
 *.icc -text
 *.ogg -text
+assets/logo.svg -text
 
 # Desktop HTML export viewer assets are byte-identical vendored originals.
 assets/tdexport/css/style.css -text

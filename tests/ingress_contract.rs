@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::ingress::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::ingress::{
     CommitReplayStatus, DurableIngressController, DurableIngressRecord, EncryptedIngressStore,
     IngressLimits, IngressOrigin, IngressUpdate,
 };

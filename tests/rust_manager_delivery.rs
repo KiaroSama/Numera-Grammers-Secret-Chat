@@ -3,7 +3,7 @@
 mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::Envelope,
     crypto::{Direction, SharedKey, decrypt_frame, encrypt_frame},
@@ -17,7 +17,7 @@ use seeded::*;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use support::*;
 fn body(raw: i32, ack: i32, text: &str) -> Vec<u8> {
-    grammers_secret_chat::framing::wrap(
+    numera_grammers_secret_chat::framing::wrap(
         types::DecryptedMessage {
             no_webpage: false,
             silent: false,
@@ -115,7 +115,7 @@ async fn acknowledgement_failure_retries_without_duplicate_callback() {
             Ok(())
         })
         .unwrap();
-    let service = grammers_secret_chat::framing::wrap(
+    let service = numera_grammers_secret_chat::framing::wrap(
         types::DecryptedMessageService {
             random_id: 91,
             action: types::DecryptedMessageActionSetMessageTtl { ttl_seconds: 42 }.into(),
@@ -208,7 +208,7 @@ async fn rekey_confirmation_noop_uses_new_key_and_retires_old_key() {
     let after = store.load().unwrap().unwrap().chats[&id].clone();
     let key = after.key.as_ref().unwrap();
     assert_ne!(key.fingerprint(), old.fingerprint());
-    let found=w.lock().unwrap().sent[start..].iter().any(|effect|decrypt_frame(key,&effect.outgoing.frame,Direction::Responder).ok().and_then(|body|grammers_secret_chat::framing::unwrap(&body).ok()).is_some_and(|layer|matches!(layer.message,DecryptedMessage::Service(service)if matches!(service.action,DecryptedMessageAction::Noop))));
+    let found=w.lock().unwrap().sent[start..].iter().any(|effect|decrypt_frame(key,&effect.outgoing.frame,Direction::Responder).ok().and_then(|body|numera_grammers_secret_chat::framing::unwrap(&body).ok()).is_some_and(|layer|matches!(layer.message,DecryptedMessage::Service(service)if matches!(service.action,DecryptedMessageAction::Noop))));
     assert!(found);
     assert_eq!(
         a.status(id).unwrap().key_fingerprint,
@@ -235,8 +235,8 @@ async fn rejected_rekey_preparation_rolls_back_before_rpc() {
 #[test]
 fn missing_predecessor_drains_the_full_gap_window() {
     let mut c = chat();
-    for raw in 1..=grammers_secret_chat::sequence::MAX_RESEND_COUNT {
-        grammers_secret_chat::sequence::accept(
+    for raw in 1..=numera_grammers_secret_chat::sequence::MAX_RESEND_COUNT {
+        numera_grammers_secret_chat::sequence::accept(
             &mut c,
             Envelope {
                 body: body(raw, 1, "queued"),
@@ -247,7 +247,7 @@ fn missing_predecessor_drains_the_full_gap_window() {
         .unwrap();
     }
     assert_eq!(c.gaps.len(), 1000);
-    let result = grammers_secret_chat::sequence::accept(
+    let result = numera_grammers_secret_chat::sequence::accept(
         &mut c,
         Envelope {
             body: body(0, 1, "first"),

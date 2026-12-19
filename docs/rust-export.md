@@ -13,7 +13,7 @@ Use `manager.export_saved_messages(chat_id, destination, &self_user, &peer_user,
 For archive readers outside the manager:
 
 ```rust,no_run
-use grammers_secret_chat::export::{Format, Settings, User, export_saved_records};
+use numera_grammers_secret_chat::export::{Format, Settings, User, export_saved_records};
 use std::path::Path;
 
 fn example(records: &[serde_json::Value]) -> Result<(), Box<dyn std::error::Error>> {

@@ -1,7 +1,8 @@
 use super::*;
 pub async fn forward_observes_ttl_after_retry() {
     let (a, b, world, id, message) = sent("payload.bin", None, Metadata::default()).await;
-    world.lock().unwrap().fail_send = Some(grammers_secret_chat::manager::RpcFailure::Transient);
+    world.lock().unwrap().fail_send =
+        Some(numera_grammers_secret_chat::manager::RpcFailure::Transient);
     assert!(
         b.send_message(id, "pending before forward", None, None)
             .await
@@ -40,7 +41,7 @@ pub async fn forward_observes_ttl_after_retry() {
         .iter()
         .find(|effect| effect.outgoing.random_id == random_id)
         .map(|effect| {
-            match grammers_secret_chat::framing::unwrap(&effect.outgoing.body)
+            match numera_grammers_secret_chat::framing::unwrap(&effect.outgoing.body)
                 .unwrap()
                 .message
             {

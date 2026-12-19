@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! Complete rich HTML output, geometry and media side-effect scenarios.
-use grammers_secret_chat::export::{
+use image::GenericImageView;
+use numera_grammers_secret_chat::export::{
     error::Result,
     format::DateContext,
     html_layout,
@@ -10,7 +11,6 @@ use grammers_secret_chat::export::{
     html_text::{HtmlContext, WrapBase},
     model::{Document, Photo},
 };
-use image::GenericImageView;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -107,7 +107,7 @@ fn run(name: &str) {
         let result = match function {
             "html_rich.render_rich_message" => {
                 let mut context: HtmlContext = decode(&args[0]);
-                let message: grammers_secret_chat::export::model_rich::RichMessage =
+                let message: numera_grammers_secret_chat::export::model_rich::RichMessage =
                     decode(&args[1]);
                 if name == "a130b09b815b4ef1.json" {
                     let mut extreme = message.clone();
@@ -293,7 +293,7 @@ fn rich_9cee40ac24bceb8e() {
 }
 #[test]
 fn rich_1380afeae4b05dca() {
-    use grammers_secret_chat::export::{model::Image, model_rich::*};
+    use numera_grammers_secret_chat::export::{model::Image, model_rich::*};
     let mut message = RichMessage::default();
     let items = (1..=13)
         .map(|id| {

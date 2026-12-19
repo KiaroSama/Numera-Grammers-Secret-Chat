@@ -1,4 +1,4 @@
-use grammers_secret_chat::error::Error;
+use numera_grammers_secret_chat::error::Error;
 pub fn conversation_context_keeps_useful_identity_without_exposing_metadata() {
     for refusal in [
         Error::FrameRejected,

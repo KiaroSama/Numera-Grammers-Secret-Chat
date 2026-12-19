@@ -55,6 +55,8 @@ fn copy_tree(source: &Path, target: &Path) {
                     | "css"
                     | "js"
                     | "icc"
+                    | "ico"
+                    | "svg"
             ) || name == "LICENSE"
                 || name == "NOTICE"
                 || name.starts_with("LICENSE-")
@@ -213,7 +215,7 @@ fn build() -> Installed {
     std::fs::create_dir_all(consumer.join("src")).unwrap();
     std::fs::write(consumer.join("src/main.rs"), include_str!("consumer.rs")).unwrap();
     let quoted = serde_json::to_string(&source).unwrap();
-    std::fs::write(consumer.join("Cargo.toml"),format!("[package]\nname='native-source-consumer'\nversion='0.0.0'\nedition='2024'\npublish=false\n[dependencies]\ngrammers-secret-chat={{git={quoted},rev='{revision}'}}\n[workspace]\n")).unwrap();
+    std::fs::write(consumer.join("Cargo.toml"),format!("[package]\nname='native-source-consumer'\nversion='0.0.0'\nedition='2024'\npublish=false\n[dependencies]\nnumera-grammers-secret-chat={{git={quoted},rev='{revision}'}}\n[workspace]\n")).unwrap();
     std::fs::write(consumer.join("Cargo.lock"), &original_lock).unwrap();
     let manifest = consumer.join("Cargo.toml");
     let target = directory.path().join("isolated target");
@@ -229,7 +231,7 @@ fn build() -> Installed {
     let packages = metadata["packages"].as_array().unwrap();
     let package = packages
         .iter()
-        .find(|p| p["name"] == "grammers-secret-chat")
+        .find(|p| p["name"] == "numera-grammers-secret-chat")
         .unwrap();
     let binaries = package["targets"]
         .as_array()
@@ -238,7 +240,7 @@ fn build() -> Installed {
         .filter(|target| target["kind"] == serde_json::json!(["bin"]))
         .collect::<Vec<_>>();
     assert_eq!(binaries.len(), 1);
-    assert_eq!(binaries[0]["name"], "grammers-secret-chat");
+    assert_eq!(binaries[0]["name"], "Numera-Grammers-Secret-Chat");
     let actual_source = package["source"].as_str().unwrap().to_owned();
     assert!(actual_source.starts_with("git+file://") && actual_source.ends_with(&revision));
     let cached = Path::new(package["manifest_path"].as_str().unwrap())

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     assets::ASSET_NAMES,
     error::{ExportError, Result},
     html_writer::HtmlWriter,

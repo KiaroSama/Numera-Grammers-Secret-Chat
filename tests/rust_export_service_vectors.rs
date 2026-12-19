@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "rust_export_support/desktop744.rs"]
 mod current;
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     format::DateContext, html_service, html_text::PeersMap, model_dialogs::DialogInfo,
     model_message::Message,
 };
@@ -36,9 +36,11 @@ fn run(name: &str) {
                 let peers: PeersMap = decode(&args[2]);
                 if name == "14702609bbab7c5a.json" {
                     let mut minute = message.clone();
-                    let Some(grammers_secret_chat::export::model_actions::Action::SetMessagesTTL(
-                        ttl,
-                    )) = &mut minute.action.content
+                    let Some(
+                        numera_grammers_secret_chat::export::model_actions::Action::SetMessagesTTL(
+                            ttl,
+                        ),
+                    ) = &mut minute.action.content
                     else {
                         panic!("TTL fixture")
                     };
@@ -171,7 +173,7 @@ fn service_2c66edf42e416cd9() {
     .unwrap();
     let args = case["traces"][0]["args"].as_array().unwrap();
     let mut message: Message = decode(&args[0]);
-    let Some(grammers_secret_chat::export::model_actions::Action::BotAllowed(bot)) =
+    let Some(numera_grammers_secret_chat::export::model_actions::Action::BotAllowed(bot)) =
         &mut message.action.content
     else {
         panic!("bot-allowed fixture")

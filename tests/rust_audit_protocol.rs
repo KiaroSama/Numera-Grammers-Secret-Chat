@@ -3,7 +3,7 @@
 #[path = "support_primitive/compile_boundary.rs"]
 mod compile_boundary;
 mod support_protocol;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::Outgoing,
     files::{FileKey, save_file},
@@ -116,7 +116,7 @@ fn negative_file_size_is_rejected_at_native_type_boundary() {
     let target = directory.path().join("existing.bin");
     std::fs::write(&target, b"ORIGINAL").unwrap();
     compile_boundary::refuses_program(
-        "pub fn check(){let key=grammers_secret_chat::files::FileKey::new(&[0;32],&[0;32]).unwrap();let mut input:&[u8]=&[];let _=grammers_secret_chat::files::save_file(&mut input,std::path::Path::new(\"never-written.bin\"),-1,&key,0);}",
+        "pub fn check(){let key=numera_grammers_secret_chat::files::FileKey::new(&[0;32],&[0;32]).unwrap();let mut input:&[u8]=&[];let _=numera_grammers_secret_chat::files::save_file(&mut input,std::path::Path::new(\"never-written.bin\"),-1,&key,0);}",
         "E0600",
     );
     assert_eq!(std::fs::read(target).unwrap(), b"ORIGINAL");
@@ -151,12 +151,14 @@ fn unaligned_download_cannot_replace_existing_file() {
 fn trailing_tl_bytes_are_refused() {
     let mut bytes = std::mem::take(&mut envelope(0, 0, 144, true).body);
     bytes.extend_from_slice(&[0; 4]);
-    assert!(grammers_secret_chat::framing::unwrap(&bytes).is_err());
+    assert!(numera_grammers_secret_chat::framing::unwrap(&bytes).is_err());
 }
 #[test]
 fn non_message_inner_constructor_is_refused() {
     let mut bytes = std::mem::take(&mut envelope(0, 0, 144, true).body);
     bytes.truncate(48);
-    bytes.extend_from_slice(&grammers_secret_chat::enums::DecryptedMessageAction::Noop.to_bytes());
-    assert!(grammers_secret_chat::framing::unwrap(&bytes).is_err());
+    bytes.extend_from_slice(
+        &numera_grammers_secret_chat::enums::DecryptedMessageAction::Noop.to_bytes(),
+    );
+    assert!(numera_grammers_secret_chat::framing::unwrap(&bytes).is_err());
 }

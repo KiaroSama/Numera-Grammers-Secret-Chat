@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::crypto::{self, Direction, SharedKey};
+use numera_grammers_secret_chat::crypto::{self, Direction, SharedKey};
 use sha2::{Digest, Sha256};
 fn raw() -> [u8; 256] {
     std::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(13))

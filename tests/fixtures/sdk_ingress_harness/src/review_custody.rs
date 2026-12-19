@@ -1,5 +1,5 @@
 //! Real initialization staging and serialized encrypted-custody callbacks.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     custody::IngressLimits,
     grammers_client::Client,
     grammers_mtsender::{

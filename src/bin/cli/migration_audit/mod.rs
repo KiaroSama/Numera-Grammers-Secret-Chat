@@ -22,7 +22,7 @@ struct CurrentInventory {
     expected: BTreeSet<String>,
 }
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
-    const USAGE: &str = "Usage: grammers-secret-chat migration-audit [--require-complete]\n\nInspect the archived Python-to-Rust migration ledger.";
+    const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat migration-audit [--require-complete]\n\nInspect the archived Python-to-Rust migration ledger.";
     let argument = args.next();
     let require_complete = match (
         argument.as_deref().and_then(std::ffi::OsStr::to_str),
@@ -36,7 +36,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         }
         (Some("--version" | "-V"), None) => {
             println!(
-                "grammers-secret-chat migration-audit {}",
+                "Numera-Grammers-Secret-Chat migration-audit {}",
                 env!("CARGO_PKG_VERSION")
             );
             return ExitCode::SUCCESS;
@@ -122,7 +122,7 @@ fn audit() -> Result<bool, Box<dyn std::error::Error>> {
         cases.len() == ledger.mappings.len() && rust_cases.len() == ledger.expected_cases;
     log(
         Level::Info,
-        "Mapping completeness does not prove execution; validate the current seven-leg logs with grammers-secret-chat matrix-evidence.",
+        "Mapping completeness does not prove execution; validate the current seven-leg logs with Numera-Grammers-Secret-Chat matrix-evidence.",
     );
     if !complete {
         log(

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, DhRecord, Exchange},
     crypto::{Direction, SharedKey, encrypt_frame},
@@ -459,7 +459,7 @@ fn native_snapshot_refuses_nonmonotonic_buffered_acknowledgements() {
     for (raw, ack) in [(1, 2), (2, 1)] {
         chat.gaps.insert(
             raw,
-            grammers_secret_chat::chat::Envelope {
+            numera_grammers_secret_chat::chat::Envelope {
                 body: framing::wrap(message(raw), 144, ack * 2, raw * 2 + 1)
                     .unwrap()
                     .to_bytes(),

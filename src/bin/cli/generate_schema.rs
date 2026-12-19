@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use crate::common::{Level, atomic, diagnostic, log};
 
-const USAGE: &str = "Usage: grammers-secret-chat generate-schema [--schema PATH] [--out JSON_PATH | --output RUST_PATH] [--check] [--debug]\n\nGenerates a deterministic constructor manifest (--out, the default) or a standalone Rust schema module (--output). Rust generation uses the bundled schema unless --schema is supplied and requires rustfmt on PATH. --check validates existing output without changing it.";
+const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat generate-schema [--schema PATH] [--out JSON_PATH | --output RUST_PATH] [--check] [--debug]\n\nGenerates a deterministic constructor manifest (--out, the default) or a standalone Rust schema module (--output). Rust generation uses the bundled schema unless --schema is supplied and requires rustfmt on PATH. --check validates existing output without changing it.";
 
 pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let mut schema_path = PathBuf::from("schema/end-to-end.tl");
@@ -23,7 +23,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             }
             "--version" | "-V" => {
                 println!(
-                    "grammers-secret-chat generate-schema {}",
+                    "Numera-Grammers-Secret-Chat generate-schema {}",
                     env!("CARGO_PKG_VERSION")
                 );
                 return ExitCode::SUCCESS;
@@ -96,19 +96,20 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             "Loaded schema input; constructor bodies are not logged",
         );
     }
-    let inspected = match grammers_secret_chat::ported::tool_generate_schema::inspect_checked_schema(
-        source.clone(),
-    ) {
-        Ok(v) => v,
-        Err(err) => {
-            diagnostic(
-                Level::Error,
-                format_args!("Schema parse failed: {err}"),
-                "Schema parse failed",
-            );
-            return ExitCode::from(1);
-        }
-    };
+    let inspected =
+        match numera_grammers_secret_chat::ported::tool_generate_schema::inspect_checked_schema(
+            source.clone(),
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                diagnostic(
+                    Level::Error,
+                    format_args!("Schema parse failed: {err}"),
+                    "Schema parse failed",
+                );
+                return ExitCode::from(1);
+            }
+        };
 
     let ctor_count = inspected["count"].as_u64().unwrap_or(0);
     if ctor_count == 0 {
@@ -189,7 +190,7 @@ fn generate_rust(source: &str, target: &std::path::Path, check: bool) -> ExitCod
         let mut input = tempfile::NamedTempFile::new().map_err(|_| ())?;
         input.write_all(source.as_bytes()).map_err(|_| ())?;
         input.flush().map_err(|_| ())?;
-        grammers_secret_chat::schema_generator::Generator::default()
+        numera_grammers_secret_chat::schema_generator::Generator::default()
             .generate(input.path(), target, check)
             .map_err(|_| ())
     })();

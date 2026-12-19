@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, dead_code)]
-use grammers_secret_chat::{
+use num_bigint::{BigInt, BigUint};
+use num_traits::One;
+use numera_grammers_secret_chat::{
     crypto::{self, SharedKey},
     dh::{self, DhConfig, SecretExponent},
     error::{DhFailure, Error},
 };
-use num_bigint::{BigInt, BigUint};
-use num_traits::One;
 use sha1::{Digest, Sha1};
 pub fn prime() -> BigUint {
     BigUint::from_bytes_be(

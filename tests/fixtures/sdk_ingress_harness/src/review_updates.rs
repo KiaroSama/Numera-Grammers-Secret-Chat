@@ -1,5 +1,5 @@
 //! Cancellation and persistence probes through the original public UpdateStream.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_client::Client,
     grammers_mtsender::{SenderPool, UpdatesConfiguration},
     grammers_session::{
@@ -101,7 +101,7 @@ pub async fn run() {
 }
 
 async fn verify_stream(
-    mut stream: grammers_secret_chat::grammers_client::client::UpdateStream,
+    mut stream: numera_grammers_secret_chat::grammers_client::client::UpdateStream,
     session: Arc<GateSession>,
     live: tokio::sync::mpsc::Sender<UpdatesLike>,
 ) {

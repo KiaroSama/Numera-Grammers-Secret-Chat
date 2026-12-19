@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{Deserializable, Serializable, enums, types, wire};
+use numera_grammers_secret_chat::{Deserializable, Serializable, enums, types, wire};
 use std::collections::{BTreeMap, BTreeSet};
 pub fn published() -> BTreeMap<u32, String> {
     include_str!("../../schema/end-to-end.tl")
@@ -49,7 +49,7 @@ pub fn run(case: &str) {
     match case {
         "test_every_published_constructor_is_registered" => {
             for (id, name) in published() {
-                let generated = grammers_secret_chat::name_for_id(id);
+                let generated = numera_grammers_secret_chat::name_for_id(id);
                 assert_eq!(generated.split("_legacy").next().unwrap(), name);
             }
         }
@@ -92,7 +92,7 @@ pub fn run(case: &str) {
                 (0xa82fdd63, "decryptedMessageActionNoop"),
             ] {
                 assert_eq!(
-                    grammers_secret_chat::name_for_id(id)
+                    numera_grammers_secret_chat::name_for_id(id)
                         .split("_legacy")
                         .next()
                         .unwrap(),
@@ -195,7 +195,7 @@ pub fn run(case: &str) {
                 message: inner,
             }
             .into();
-            let back = grammers_secret_chat::framing::unwrap(&w.to_bytes()).unwrap();
+            let back = numera_grammers_secret_chat::framing::unwrap(&w.to_bytes()).unwrap();
             assert_eq!((back.layer, back.in_seq_no, back.out_seq_no), (144, 2, 3));
             assert_eq!(back.random_bytes, vec![1; 31]);
             assert!(

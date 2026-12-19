@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     qt_jpeg,
     qt_scale::{down_taps, smooth_scale, up_taps},
     thumbnail::{ThumbnailEncoder, ThumbnailOptions, write_image_thumb},

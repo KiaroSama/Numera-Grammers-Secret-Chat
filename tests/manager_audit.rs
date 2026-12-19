@@ -3,11 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, ManagerLimits, SecretEvent, SecretTransport,
 };
-use grammers_secret_chat::protocol::{ChatRole, ChatState, decrypt_frame, unwrap_frame};
+use numera_grammers_secret_chat::protocol::{ChatRole, ChatState, decrypt_frame, unwrap_frame};
 use tokio::sync::{Mutex, Notify};
 
 const KEY: [u8; 256] = [0x51; 256];

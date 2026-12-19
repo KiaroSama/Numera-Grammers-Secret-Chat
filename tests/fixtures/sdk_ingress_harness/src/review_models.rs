@@ -1,5 +1,5 @@
 //! Actual SDK page cancellation, message and participant-builder regressions.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_client::{
         Client,
         media::InputMedia,
@@ -278,7 +278,7 @@ async fn message_checks(
     let service = message[1].as_ref().unwrap();
     assert_eq!(normal.html_text(), "&lt;b&gt;x&lt;/b&gt; **x**");
     assert_eq!(
-        grammers_secret_chat::grammers_client::parsers::parse_markdown_message(
+        numera_grammers_secret_chat::grammers_client::parsers::parse_markdown_message(
             &normal.markdown_text()
         )
         .0,

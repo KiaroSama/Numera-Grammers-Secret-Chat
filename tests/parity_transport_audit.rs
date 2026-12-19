@@ -1,23 +1,23 @@
 #![forbid(unsafe_code)]
 
-use grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::errors::SecretChatError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use grammers_secret_chat::establishment::{
+use num_bigint::BigUint;
+use numera_grammers_secret_chat::establishment::{
     EstablishedChat, SecretChatEstablisher, render_key_visualization_png,
 };
-use grammers_secret_chat::grammers_client::Client;
-use grammers_secret_chat::grammers_mtsender::SenderPool;
-use grammers_secret_chat::grammers_session::{Session, storages::MemorySession};
-use grammers_secret_chat::manager::{BoxFuture, SecretTransport};
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::grammers_client::Client;
+use numera_grammers_secret_chat::grammers_mtsender::SenderPool;
+use numera_grammers_secret_chat::grammers_session::{Session, storages::MemorySession};
+use numera_grammers_secret_chat::manager::{BoxFuture, SecretTransport};
+use numera_grammers_secret_chat::protocol::{
     ChatRole, MAX_ENCRYPTED_FRAME_LEN, SecretChat, dh_public_value, dh_shared_key, key_fingerprint,
 };
-use grammers_secret_chat::transport::{
+use numera_grammers_secret_chat::transport::{
     DhConfigData, EncryptedChatWire, EncryptedFileRef, EncryptedFileUpload, EstablishmentTransport,
 };
-use num_bigint::BigUint;
 
 fn established(role: ChatRole) -> EstablishedChat {
     let key = [0x42; 256];

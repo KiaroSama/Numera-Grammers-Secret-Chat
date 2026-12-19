@@ -3,7 +3,7 @@
 mod logging;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::error::{Error, Result};
+use numera_grammers_secret_chat::error::{Error, Result};
 use std::{
     sync::{
         Arc, Mutex,
@@ -126,7 +126,7 @@ async fn cancellation_of_one_stop_waiter_does_not_cancel_shared_cleanup() {
 }
 #[tokio::test]
 async fn start_completes_failed_shutdown_before_recovery() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         manager::{Options, SecretChatManager},
         storage::MemoryStorage,
     };
@@ -284,7 +284,7 @@ async fn discarded_failure(completed: bool, stopping: bool) {
         )
         .await;
     } else {
-        use grammers_secret_chat::dh::{DhConfig, SecretExponent};
+        use numera_grammers_secret_chat::dh::{DhConfig, SecretExponent};
         let dh = DhConfig::new(2, &prime()).unwrap();
         a.handle_encryption(
             grammers_tl_types::types::EncryptedChatRequested {
@@ -377,7 +377,7 @@ async fn discarded_task_cleanup_cannot_restart_after_stopping() {
     assert!(checked.load(Ordering::Acquire));
 }
 async fn cleanup_deadline_aborts_unfinished_cleanup_and_converges() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         manager::{Options, SecretChatManager},
         storage::MemoryStorage,
     };

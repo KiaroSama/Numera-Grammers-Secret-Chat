@@ -1,5 +1,5 @@
 use super::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     enums::DecryptedMessageAction,
     manager::{Event, SendFileOptions},
     media::FileSource,
@@ -231,7 +231,7 @@ async fn media_out(a: &Account, id: i32) -> TestResult {
     }
     let confirmation = format!(
         "opened-{}",
-        hex::encode(grammers_secret_chat::crypto::random_bytes::<16>()?)
+        hex::encode(numera_grammers_secret_chat::crypto::random_bytes::<16>()?)
     );
     println!("OPEN every test file in the official client, then REPLY exactly: {confirmation}");
     let event=a.recorder.wait_for("MessageReceived",HUMAN,|event|matches!(event,Event::MessageReceived(message) if message.chat_id==id&&message.text.trim()==confirmation.as_str())).await?;

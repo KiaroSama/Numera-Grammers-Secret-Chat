@@ -1,12 +1,12 @@
 [package]
-name = "grammers-secret-chat"
-version = "0.8.5"
+name = "numera-grammers-secret-chat"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
 publish = false
-description = "Telegram MTProto 2.0 secret chats for a caller-owned grammers client"
-repository = "https://github.com/KiaroSama/Grammers-Secret-Chat"
+description = "Standalone Telegram MTProto 2.0 end-to-end encrypted secret chats for any caller-owned grammers client"
+repository = "https://github.com/KiaroSama/Numera-Grammers-Secret-Chat"
 readme = "README.md"
 keywords = ["telegram", "grammers", "mtproto", "secret-chat", "encryption"]
 categories = ["cryptography", "network-programming"]
@@ -67,11 +67,12 @@ tools = [
 ]
 
 [lib]
+name = "numera_grammers_secret_chat"
 path = "src/lib.rs"
 
 [[bin]]
-name = "grammers-secret-chat"
-path = "src/bin/grammers-secret-chat.rs"
+name = "Numera-Grammers-Secret-Chat"
+path = "src/bin/Numera-Grammers-Secret-Chat.rs"
 required-features = ["tools"]
 
 [[test]]

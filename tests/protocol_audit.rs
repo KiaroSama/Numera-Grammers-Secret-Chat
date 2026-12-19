@@ -2,8 +2,8 @@ use aes::{
     Aes256,
     cipher::{Array, BlockCipherEncrypt, KeyInit},
 };
-use grammers_secret_chat::ported::schema_secret_tl;
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::ported::schema_secret_tl;
+use numera_grammers_secret_chat::protocol::{
     ChatRole, ChatState, SecretChat, compute_msg_key, decrypt_frame, derive_keys, encrypt_frame,
     key_fingerprint, wrap_frame,
 };
@@ -182,7 +182,7 @@ fn crypto_accepts_authenticated_padding_above_1024_bytes_and_rejects_short_paddi
             .to_string()
             .contains("shorter than the 12 bytes")
     );
-    let oversized = vec![0; grammers_secret_chat::crypto::MAX_FRAME_LENGTH + 1];
+    let oversized = vec![0; numera_grammers_secret_chat::crypto::MAX_FRAME_LENGTH + 1];
     assert!(
         decrypt_frame(&key, &oversized, 0)
             .unwrap_err()
@@ -465,14 +465,16 @@ fn oversized_rekey_accept_public_value_aborts_the_exchange_without_changing_key(
 
 #[test]
 fn sequence_record_parser_refuses_trailing_uninterpreted_bytes() {
-    let mut record = grammers_secret_chat::ported::sequence::pack_frame(
+    let mut record = numera_grammers_secret_chat::ported::sequence::pack_frame(
         json!({"in_seq_no":0,"out_seq_no":1,"layer":73}),
     )
     .unwrap();
     record["body"] = json!(format!("{}00000000", record["body"].as_str().unwrap()));
     let state = json!({"id":7,"is_outbound":false,"in_seq_no":0,"out_seq_no":0,
         "peer_in_seq_no":0,"layer":46,"wrapper_layer":46,"gap_requested":false});
-    assert!(grammers_secret_chat::ported::sequence::preflight(state, record, vec![]).is_err());
+    assert!(
+        numera_grammers_secret_chat::ported::sequence::preflight(state, record, vec![]).is_err()
+    );
 }
 
 #[test]
@@ -622,10 +624,18 @@ fn dh_zero_secret_cannot_produce_a_publicly_known_shared_key() {
     let mut peer = [0u8; 256];
     peer[7] = 1;
     assert!(
-        grammers_secret_chat::protocol::dh_shared_key(&peer, &[0; 256], &dh_prime(), Some(7))
+        numera_grammers_secret_chat::protocol::dh_shared_key(
+            &peer,
+            &[0; 256],
+            &dh_prime(),
+            Some(7)
+        )
+        .is_err()
+    );
+    assert!(
+        numera_grammers_secret_chat::protocol::dh_public_value(&[2], &[0; 256], &dh_prime())
             .is_err()
     );
-    assert!(grammers_secret_chat::protocol::dh_public_value(&[2], &[0; 256], &dh_prime()).is_err());
 }
 
 #[test]
@@ -640,7 +650,9 @@ fn oversized_outbound_service_is_rejected_before_reserving_a_sequence_number() {
 fn fingerprint_verification_refuses_noncanonical_key_lengths() {
     use sha1::{Digest, Sha1};
     let fingerprint = i64::from_le_bytes(Sha1::digest([])[12..20].try_into().unwrap());
-    assert!(grammers_secret_chat::protocol::verify_dh_fingerprint(7, &[], fingerprint).is_err());
+    assert!(
+        numera_grammers_secret_chat::protocol::verify_dh_fingerprint(7, &[], fingerprint).is_err()
+    );
 }
 
 #[test]

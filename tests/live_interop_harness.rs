@@ -4,17 +4,17 @@ use std::{env, sync::Arc, time::Duration};
 
 use grammers_client::{Client, client::UpdateStream};
 use grammers_mtsender::{SenderPool, SenderPoolHandle, UpdatesConfiguration};
-use grammers_secret_chat::{
-    establishment::{EstablishedChat, SecretChatEstablisher},
-    manager::SecretTransport,
-    transport::{EncryptedChatWire, GrammersTransport, IncomingWireUpdate},
-};
 use grammers_session::{
     Session, SessionData,
     storages::MemorySession,
     types::{PeerId, PeerInfo, UpdateState, UpdatesState},
 };
 use grammers_tl_types as tl;
+use numera_grammers_secret_chat::{
+    establishment::{EstablishedChat, SecretChatEstablisher},
+    manager::SecretTransport,
+    transport::{EncryptedChatWire, GrammersTransport, IncomingWireUpdate},
+};
 use zeroize::Zeroizing;
 
 const API_ID: &str = "TELEGRAM_INTEROP_API_ID";

@@ -7,7 +7,7 @@ mod preflight_review;
 mod support;
 #[path = "support_manager/transient.rs"]
 mod transient;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable, enums,
     files::{FileKey, decrypt_file},
     manager::{Event, MessageReceived, SendFileOptions},
@@ -121,7 +121,7 @@ async fn stream_starts_at_current_position() {
     assert!(empty.peek().unwrap().is_empty());
     assert_eq!(empty.reader().stream_position().unwrap(), 0);
     let mut large = FileSource::bytes(
-        vec![7; 2 * grammers_secret_chat::ogg::HEADER_BYTES],
+        vec![7; 2 * numera_grammers_secret_chat::ogg::HEADER_BYTES],
         "large.ogg",
     )
     .unwrap()
@@ -129,12 +129,12 @@ async fn stream_starts_at_current_position() {
     .unwrap();
     assert_eq!(
         large.peek().unwrap().len(),
-        grammers_secret_chat::ogg::HEADER_BYTES
+        numera_grammers_secret_chat::ogg::HEADER_BYTES
     );
     assert_eq!(large.reader().stream_position().unwrap(), 0);
     assert_eq!(
         large.size,
-        (2 * grammers_secret_chat::ogg::HEADER_BYTES) as u64
+        (2 * numera_grammers_secret_chat::ogg::HEADER_BYTES) as u64
     );
     struct BrokenRead {
         cursor: Cursor<Vec<u8>>,
@@ -208,7 +208,7 @@ async fn bytes_source_needs_filename() {
                 SendFileOptions::default()
             )
             .await,
-        Err(grammers_secret_chat::error::Error::Media)
+        Err(numera_grammers_secret_chat::error::Error::Media)
     ));
     assert_eq!(world.lock().unwrap().uploads, 0);
     manager.stop().await.unwrap();

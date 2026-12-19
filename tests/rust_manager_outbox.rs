@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     enums,
     error::Error,

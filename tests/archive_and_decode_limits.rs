@@ -3,7 +3,7 @@ mod support_protocol;
 
 use std::fs;
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::{AutoSave, AutoSaveStore, SavedMediaRecord, SavedSecretMessage},
     error::Error,
     export::{
@@ -50,7 +50,7 @@ fn autosave_store_v4_rejects_world_readable_file_before_decryption() {
         AutoSaveStore::open_bound(path.clone(), key, "owner-a".into()),
     ] {
         assert!(
-            matches!(result, Err(grammers_secret_chat::errors::SecretChatError::StoreCorrupt { reason, .. }) if reason == "auto-save store requires private file permissions")
+            matches!(result, Err(numera_grammers_secret_chat::errors::SecretChatError::StoreCorrupt { reason, .. }) if reason == "auto-save store requires private file permissions")
         );
     }
     assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -129,7 +129,7 @@ fn export_thumbnail_and_direct_file_reject_symlinks() {
     assert!(thumbnail("source.jpg").0.is_empty());
     assert!(thumbnail("outside/outside.jpg").0.is_empty());
     assert!(
-        grammers_secret_chat::export::fetch_files::LazyFile::new(&source)
+        numera_grammers_secret_chat::export::fetch_files::LazyFile::new(&source)
             .write(b"wrong target")
             .is_err()
     );
@@ -143,7 +143,7 @@ fn export_thumbnail_and_direct_file_reject_symlinks() {
 
 #[test]
 fn sequence_rejects_gap_queue_exceeding_aggregate_byte_cap() {
-    use grammers_secret_chat::protocol::{MAX_ENCRYPTED_FRAME_LEN, MAX_PENDING_FRAME_BYTES};
+    use numera_grammers_secret_chat::protocol::{MAX_ENCRYPTED_FRAME_LEN, MAX_PENDING_FRAME_BYTES};
 
     assert_eq!(MAX_GAP_BYTES, MAX_PENDING_FRAME_BYTES);
     let message = "a".repeat(MAX_ENCRYPTED_FRAME_LEN / 2);

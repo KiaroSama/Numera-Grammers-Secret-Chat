@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::protocol::{
     ChatRole, ChatState, SecretChat, check_dh_config, check_peer_value, compute_msg_key,
     decrypt_frame, derive_keys, encrypt_frame, generate_secret_bytes, key_fingerprint,
     key_visualization, outgoing_layer, pad_payload, raise_remote_layer, require_supported_layer,

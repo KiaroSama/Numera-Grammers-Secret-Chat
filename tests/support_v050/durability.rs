@@ -6,7 +6,7 @@ use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     binding::AuthorizationBinding,
     binding_migration::{LegacyAuthorizationBinding, migrate_v1_json_store_to_v2},
     chat::Chat,

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::{manager_support, refusals};
-use grammers_secret_chat::{error::Error, media::MediaKind};
+use numera_grammers_secret_chat::{error::Error, media::MediaKind};
 use std::{collections::BTreeSet, fs, path::Path};
 const FAMILIES: [&str; 11] = [
     "ParameterRejected",
@@ -19,14 +19,14 @@ fn probes() -> Vec<(&'static str, Error, bool)> {
     vec![
         (
             "DhFailure",
-            Error::DhFailure(grammers_secret_chat::error::DhFailure::Length),
+            Error::DhFailure(numera_grammers_secret_chat::error::DhFailure::Length),
             false,
         ),
         (
             "ChatNotSendable",
             Error::ChatNotSendable {
                 chat_id: 42,
-                state: grammers_secret_chat::chat::ChatState::Requested,
+                state: numera_grammers_secret_chat::chat::ChatState::Requested,
             },
             false,
         ),
@@ -34,7 +34,7 @@ fn probes() -> Vec<(&'static str, Error, bool)> {
             "ChatEnded",
             Error::ChatEnded {
                 chat_id: 42,
-                reason: grammers_secret_chat::error::CloseReason::PeerDiscarded,
+                reason: numera_grammers_secret_chat::error::CloseReason::PeerDiscarded,
             },
             false,
         ),
@@ -73,7 +73,7 @@ fn probes() -> Vec<(&'static str, Error, bool)> {
             Error::SendPending {
                 chat_id: 42,
                 random_id: 99,
-                cause: grammers_secret_chat::error::PendingCause::Transport,
+                cause: numera_grammers_secret_chat::error::PendingCause::Transport,
             },
             false,
         ),
@@ -134,13 +134,13 @@ fn storage_is_explicit() {
 }
 pub fn protocol_object_refusal() {
     let object = refusals::message();
-    let bytes = grammers_secret_chat::Serializable::to_bytes(&object);
+    let bytes = numera_grammers_secret_chat::Serializable::to_bytes(&object);
     assert!(
         bytes
             .windows(refusals::PLAIN.len())
             .any(|b| b == refusals::PLAIN.as_bytes())
     );
-    let error = refusals::catch(grammers_secret_chat::framing::unwrap(&bytes));
+    let error = refusals::catch(numera_grammers_secret_chat::framing::unwrap(&bytes));
     refusals::assert_private(&error);
     assert!(matches!(error, Error::Context(_)));
     let kind = MediaKind::parse(refusals::PRIVATE_TEXT).unwrap_err();
@@ -154,7 +154,7 @@ pub fn protocol_object_refusal() {
     protected_metadata_refusal();
 }
 fn protected_metadata_refusal() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         custody::{TransientLimits, TransientStorage},
         manager::{Options, SecretChatManager, SendFileOptions},
         media::FileSource,
@@ -194,7 +194,7 @@ fn protected_metadata_refusal() {
         manager_support::pump(&a, &b, &world).await;
         assert_eq!(
             a.status(id).unwrap().state,
-            grammers_secret_chat::chat::ChatState::Ready
+            numera_grammers_secret_chat::chat::ChatState::Ready
         );
         let canary = format!("{}-private-name.jpg", refusals::PRIVATE_TEXT);
         let result = a

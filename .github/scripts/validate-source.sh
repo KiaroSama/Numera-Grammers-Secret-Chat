@@ -16,7 +16,7 @@ done
 
 trap 'log ERROR "Source validation did not complete"' ERR
 repo=$(cd -- "$repo" && pwd -P)
-work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kiaro-source-validation.XXXXXX")
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/numera-source-validation.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 inventory="$work/source-files.nul"
 git -C "$repo" ls-files -z > "$inventory"
@@ -73,13 +73,13 @@ fi
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd -P)
 revision=$(git -C "$repo" rev-parse --verify HEAD)
-git -C "$repo" archive --format=tar "--output=$output/grammers-secret-chat-source.tar" "$revision"
+git -C "$repo" archive --format=tar "--output=$output/numera-grammers-secret-chat-source.tar" "$revision"
 printf '%s\n' "$revision" > "$output/commit.txt"
 cp -- "$inventory" "$output/source-files.nul"
 
 extracted="$work/Source Archive With Spaces"
 mkdir -p -- "$extracted"
-tar -xf "$output/grammers-secret-chat-source.tar" -C "$extracted"
+tar -xf "$output/numera-grammers-secret-chat-source.tar" -C "$extracted"
 log INFO 'Compiling the extracted source archive from a path containing spaces'
 cargo check --locked --all-targets --all-features --manifest-path "$extracted/Cargo.toml"
 
@@ -89,22 +89,22 @@ git_url="file://$repo"
 quoted_url=$(jq -Rn --arg value "$git_url" '$value')
 cat > "$consumer/Cargo.toml" <<EOF
 [package]
-name = "grammers-git-consumer"
+name = "numera-git-consumer"
 version = "0.0.0"
 edition = "2024"
 
 [dependencies]
-grammers-secret-chat = { git = $quoted_url, rev = "$revision", features = ["tools"] }
+numera-grammers-secret-chat = { git = $quoted_url, rev = "$revision", features = ["tools"] }
 EOF
-printf '%s\n' 'pub use grammers_secret_chat::{grammers_client::Client, protocol::ChatRole};' > "$consumer/src/lib.rs"
+printf '%s\n' 'pub use numera_grammers_secret_chat::{grammers_client::Client, protocol::ChatRole};' > "$consumer/src/lib.rs"
 log INFO 'Resolving a downstream Git dependency at the exact tested commit'
 cargo generate-lockfile --manifest-path "$consumer/Cargo.toml"
 cargo check --locked --all-features --manifest-path "$consumer/Cargo.toml"
 
 log INFO 'Installing maintenance commands from the exact Git revision'
 install="$work/installed-tools"
-cargo install --locked --git "$git_url" --rev "$revision" --root "$install" --debug --all-features --bin grammers-secret-chat grammers-secret-chat
-cli="$install/bin/grammers-secret-chat"
+cargo install --locked --git "$git_url" --rev "$revision" --root "$install" --debug --all-features --bin Numera-Grammers-Secret-Chat numera-grammers-secret-chat
+cli="$install/bin/Numera-Grammers-Secret-Chat"
 "$cli" --help
 for subcommand in check-test-matrix matrix-evidence migration-audit prepare-sdk; do
   "$cli" "$subcommand" --help
@@ -113,7 +113,7 @@ done
 "$cli" generate-schema --check --schema "$extracted/schema/end-to-end.tl" --out "$work/schema.json"
 (
   cd -- "$output"
-  sha256sum grammers-secret-chat-source.tar commit.txt source-files.nul > SHA256SUMS
+  sha256sum numera-grammers-secret-chat-source.tar commit.txt source-files.nul > SHA256SUMS
   sha256sum --strict --check SHA256SUMS
 )
 log INFO 'Source archive, downstream Git consumer, and installed commands passed validation'

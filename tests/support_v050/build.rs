@@ -124,7 +124,7 @@ fn current_matrix_rejects_platform_ignores_on_linux_and_absence_instead_of_ignor
 fn standalone_rust_schema_cli_works_outside_checkout_and_keeps_json_compatibility() {
     let folder = tempfile::tempdir().unwrap();
     let output = folder.path().join("generated.rs");
-    let binary = env!("CARGO_BIN_EXE_grammers-secret-chat");
+    let binary = env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat");
     let run = |extra: &[&str]| {
         std::process::Command::new(binary)
             .arg("generate-schema")

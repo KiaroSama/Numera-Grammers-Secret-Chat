@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_protocol/custody.rs"]
 mod custody_regressions;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, Envelope, Outgoing},
     crypto::SharedKey,
@@ -62,8 +62,8 @@ fn outgoing() -> Outgoing {
 }
 fn incoming() -> Envelope {
     Envelope {
-        body: grammers_secret_chat::framing::wrap(
-            grammers_secret_chat::types::DecryptedMessage {
+        body: numera_grammers_secret_chat::framing::wrap(
+            numera_grammers_secret_chat::types::DecryptedMessage {
                 no_webpage: false,
                 silent: false,
                 random_id: 9,
@@ -157,7 +157,7 @@ fn protected_refuses_key_deletion() {
 fn protected_refuses_existing_ordinary_empty_state() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ordinary.json");
-    let mut ordinary = grammers_secret_chat::storage::FileStorage::open(&path).unwrap();
+    let mut ordinary = numera_grammers_secret_chat::storage::FileStorage::open(&path).unwrap();
     ordinary
         .commit(&State::empty("11".repeat(32)).unwrap())
         .unwrap();

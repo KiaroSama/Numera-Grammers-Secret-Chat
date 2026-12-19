@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use grammers_tl_types::{enums::MessageEntity as ApiEntity, types as api};
+use numera_grammers_secret_chat::{
     Identifiable, Serializable,
     entities::{self, EntityInput},
     enums,
     manager::{Event, MessageReceived},
     types,
 };
-use grammers_tl_types::{enums::MessageEntity as ApiEntity, types as api};
 use std::sync::{Arc, Mutex};
 #[test]
 fn blockquote_gets_end_to_end_constructor() {
@@ -116,7 +116,8 @@ fn extra_fields_are_carried() {
             assert_eq!(result.len(), 1);
             assert_eq!(result[0].to_bytes(), source.to_bytes());
             assert_eq!((result[0].offset(), result[0].length()), (offset, length));
-            grammers_secret_chat::wire::validate(&result[0].to_bytes(), "MessageEntity").unwrap();
+            numera_grammers_secret_chat::wire::validate(&result[0].to_bytes(), "MessageEntity")
+                .unwrap();
         }
     }
 

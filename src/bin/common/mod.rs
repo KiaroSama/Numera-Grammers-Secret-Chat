@@ -83,7 +83,7 @@ pub fn with_log(component: &'static str, run: impl FnOnce() -> ExitCode) -> Exit
 }
 
 fn log_directory() -> io::Result<Option<PathBuf>> {
-    if let Some(path) = std::env::var_os("KIARO_LOG_DIR") {
+    if let Some(path) = std::env::var_os("NUMERA_LOG_DIR") {
         let path = PathBuf::from(path);
         return if path.is_absolute() {
             Ok(Some(path))

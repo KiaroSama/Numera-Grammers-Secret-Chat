@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used)]
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Identifiable, Serializable, enums, framing,
     ported::schema_secret_tl,
     protocol::{ChatRole, SecretChat, encrypt_frame, wrap_frame},
@@ -35,7 +35,7 @@ fn typed_receive_restores_v061_pending_json_and_drains_the_gap() {
     // v0.6.1 stored pending rows as {seq_no, body: hex, file: null}.
     persisted["pending_frames"] = json!([{"seq_no":1,"body":hex::encode(body(1)),"file":null}]);
     persisted["pending_frame_keys"] =
-        json!({"1":grammers_secret_chat::protocol::key_fingerprint(&KEY).unwrap()});
+        json!({"1":numera_grammers_secret_chat::protocol::key_fingerprint(&KEY).unwrap()});
     persisted["gap"] =
         json!({"kind":"Active", "gap_end":1, "resend_due":[1,1], "resend_request":[1,1]});
     persisted["negotiated_layer"] = json!(73);
@@ -78,7 +78,7 @@ fn typed_service_actions_preserve_serialized_json() {
             schema_secret_tl::decode_object(encoded.clone(), "DecryptedMessage".into(), 0).unwrap();
         let expected = &old["object"]["fields"]["action"];
         let message =
-            <enums::DecryptedMessage as grammers_secret_chat::Deserializable>::from_bytes(
+            <enums::DecryptedMessage as numera_grammers_secret_chat::Deserializable>::from_bytes(
                 &hex::decode(encoded).unwrap(),
             )
             .unwrap();

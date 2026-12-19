@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{Deserializable, Serializable, enums, wire};
+use numera_grammers_secret_chat::{Deserializable, Serializable, enums, wire};
 pub fn check(id: u64) {
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/rust-schema-oracle.json")).unwrap();

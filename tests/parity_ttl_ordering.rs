@@ -7,17 +7,17 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::manager::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::manager::{
     BoxFuture, CoreSecretChatManager, ManagerLimits, SecretTransport,
 };
-use grammers_secret_chat::protocol::{
+use numera_grammers_secret_chat::protocol::{
     ChatRole, KeyLifecycleState, SecretChat, decrypt_frame, key_fingerprint,
 };
-use grammers_secret_chat::runtime_modes::{
+use numera_grammers_secret_chat::runtime_modes::{
     PersistentSecretChatManager, TransientSecretChatManager,
 };
-use grammers_secret_chat::storage_backend::{
+use numera_grammers_secret_chat::storage_backend::{
     FileStorage, MemoryStorage, PersistedChatRecord, SecretChatStore,
 };
 use serde_json::json;
@@ -101,7 +101,7 @@ fn peer_ttl(ttl: i32) -> Vec<u8> {
 
 fn encoded_ttl(frame: &[u8]) -> i64 {
     let body = decrypt_frame(&CHAT_KEY, frame, 8).unwrap();
-    let decoded = grammers_secret_chat::ported::schema_secret_tl::decode_object(
+    let decoded = numera_grammers_secret_chat::ported::schema_secret_tl::decode_object(
         hex::encode(body),
         "DecryptedMessageLayer".into(),
         0,

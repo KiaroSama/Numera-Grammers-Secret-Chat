@@ -1,29 +1,31 @@
 <div align="center">
 
-# Grammers Secret Chat
+<img src="assets/logo.png" alt="Numera Grammers Secret Chat logo" width="240">
 
-**Telegram MTProto 2.0 end-to-end encrypted secret chats for a caller-owned `grammers` client.**
+# Numera Grammers Secret Chat
 
-[![Rust CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Grammers-Secret-Chat/rust.yml?branch=main&style=flat-square&color=16a34a&label=CI)](https://github.com/KiaroSama/Grammers-Secret-Chat/actions/workflows/rust.yml)
-[![CI coverage](https://img.shields.io/endpoint?url=https://kiarosama.github.io/Grammers-Secret-Chat/coverage-badge.json&style=flat-square)](https://github.com/KiaroSama/Grammers-Secret-Chat/actions/workflows/rust.yml)
-[![Gitleaks secret scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Grammers-Secret-Chat/gitleaks.yml?branch=main&style=flat-square&label=Gitleaks)](https://github.com/KiaroSama/Grammers-Secret-Chat/actions/workflows/gitleaks.yml)
-[![GPL-3.0-or-later](https://img.shields.io/github/license/KiaroSama/Grammers-Secret-Chat?style=flat-square&color=2563eb)](LICENSE)
-[![Latest repository tag](https://img.shields.io/github/v/tag/KiaroSama/Grammers-Secret-Chat?sort=semver&style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Grammers-Secret-Chat/tags)
+**Standalone Telegram MTProto 2.0 end-to-end encrypted secret chats in Rust for any caller-owned `grammers` client.**
+
+[![Rust CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Grammers-Secret-Chat/rust.yml?branch=main&style=flat-square&color=16a34a&label=CI)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/actions/workflows/rust.yml)
+[![CI coverage](https://img.shields.io/endpoint?url=https://kiarosama.github.io/Numera-Grammers-Secret-Chat/coverage-badge.json&style=flat-square)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/actions/workflows/rust.yml)
+[![Gitleaks secret scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Numera-Grammers-Secret-Chat/gitleaks.yml?branch=main&style=flat-square&label=Gitleaks)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/actions/workflows/gitleaks.yml)
+[![GPL-3.0-or-later](https://img.shields.io/github/license/KiaroSama/Numera-Grammers-Secret-Chat?style=flat-square&color=2563eb)](LICENSE)
+[![Latest repository tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Grammers-Secret-Chat?sort=semver&style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/tags)
 [![Native first-party, vendor, and scanner tests](https://img.shields.io/badge/tests-native%20%7C%20vendor%20%7C%20scanner-0f766e?style=flat-square)](#verification-and-testing)
 [![Rust 1.100.1 toolchain, edition 2024, MSRV 1.95](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![Supported platforms: 64-bit Linux and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0891b2?style=flat-square)](.github/workflows/rust.yml)
 [![Install from Git or signed release archives](https://img.shields.io/badge/install-Git%20%7C%20release-4f46e5?style=flat-square)](#build-and-use)
 [![Protocol reference, architecture, and ADRs](https://img.shields.io/badge/docs-protocol%20%7C%20architecture-0284c7?style=flat-square)](docs/architecture.md)
-[![Live GitHub repository size](https://img.shields.io/github/repo-size/KiaroSama/Grammers-Secret-Chat?style=flat-square&color=ca8a04)](https://github.com/KiaroSama/Grammers-Secret-Chat)
+[![Live GitHub repository size](https://img.shields.io/github/repo-size/KiaroSama/Numera-Grammers-Secret-Chat?style=flat-square&color=ca8a04)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat)
 [![Built with pinned grammers 0.12.0 on Layer 237](https://img.shields.io/badge/built%20with-grammers%200.12.0-15803d?style=flat-square)](vendor/grammers/README.md)
 [![MTProto 2.0 secret-chat protocol layers 46 to 144](https://img.shields.io/badge/MTProto%202.0-layers%2046--144-b45309?style=flat-square)](docs/protocol-reference.md)
 [![No unsafe code in first-party Rust sources](https://img.shields.io/badge/unsafe-forbidden-059669?style=flat-square)](src/lib.rs)
-[![Signed 4-target prebuilt archives](https://img.shields.io/badge/releases-signed%204--target-7c3aed?style=flat-square)](https://github.com/KiaroSama/Grammers-Secret-Chat/releases)
+[![Signed 4-target prebuilt archives](https://img.shields.io/badge/releases-signed%204--target-7c3aed?style=flat-square)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/releases)
 [![Support donations](https://img.shields.io/badge/Support-donations-d04a9a?style=flat-square)](#donate)
 
 </div>
 
-`grammers-secret-chat` implements Telegram's MTProto 2.0 end-to-end encrypted secret chats for applications that already own an authenticated [`grammers`](https://codeberg.org/Lonami/grammers) client. It reuses that client without performing account login or starting another client, forbids `unsafe` Rust across first-party source, and carries zero Python or PyO3 dependencies.
+`numera-grammers-secret-chat` is a standalone library implementing Telegram's MTProto 2.0 end-to-end encrypted secret chats for any application that owns an authenticated [`grammers`](https://codeberg.org/Lonami/grammers) client. It has zero dependencies on external MCP servers or companion repositories, reuses the caller's client without performing account login or starting another client, forbids `unsafe` Rust across first-party source, and carries zero Python or PyO3 dependencies.
 
 ## Features and module layout
 
@@ -35,7 +37,7 @@
 | Custody & durable ingress | [src/custody/](src/custody/mod.rs), [src/ingress/](src/ingress/mod.rs), [src/binding.rs](src/binding.rs), [src/storage_file.rs](src/storage_file.rs) | Domain `v2` `AuthorizationBinding` (`Client::authorization_key_tag()`), `DurableIngress` pre-ack callback wiring, `EncryptedIngressStorage`, `CustodyLimits`/`StoreCustodyLimits`, `CustodyStorage`, `RelayDelivery`, atomic AES-256-GCM replacement, empty-lockfile integrity, strict duplicate-key serde rejection, stale-revision refusal, and explicit non-consuming polling + acknowledgement. |
 | Encrypted media & orchestration | [src/media/](src/media/mod.rs), [src/orchestration.rs](src/orchestration.rs) | Metadata for 8 media kinds (`photo`, `video`, `document`, `audio`, `voice_note`, `video_note`, `sticker`, `gif`), streaming AES-256-IGE (`EncryptingReader`, `FileSource`, `DocumentMediaInput`, `MediaReference`), Ogg Opus header detection, forwarding descriptors, no-clobber file saving (atomic where hard links are supported), plus caller-owned `MediaOrchestrator`, `AutoSaveSubscription`, `BoundedCustodySettlement`, and bounded async `BoundedLifecycleSubscription`. |
 | Auto-save & Desktop archive export | [src/autosave/](src/autosave/mod.rs), [src/export/](src/export/mod.rs), [src/export_archive/](src/export_archive/mod.rs), [src/orchestration.rs](src/orchestration.rs) | Saved history in AES-256-GCM (`AutoSaveStore`) or plaintext JSON (`autosave::AutoSave`), plus Telegram Desktop-compatible HTML/JSON export with embedded assets, ICC/JPEG thumbnail scaling, opt-in `DecodedImageBudget`, and staged archive publication. |
-| Maintenance CLI | [src/bin/grammers-secret-chat.rs](src/bin/grammers-secret-chat.rs), [src/bin/cli/](src/bin/cli/) | Secret-chat TL schema generation, SDK preparation, migration auditing, and test evidence checks. Requires the `tools` feature. |
+| Maintenance CLI | [src/bin/Numera-Grammers-Secret-Chat.rs](src/bin/Numera-Grammers-Secret-Chat.rs), [src/bin/cli/](src/bin/cli/) | Secret-chat TL schema generation, SDK preparation, migration auditing, and test evidence checks with embedded project logo (`assets/logo.ico` on Windows MSVC, `assets/logo.png` in binary). Requires the `tools` feature. |
 
 ## Build and use
 
@@ -45,10 +47,10 @@ Add the crate to a Rust application by Git tag or commit:
 
 ```toml
 [dependencies]
-grammers-secret-chat = { git = "https://github.com/KiaroSama/Grammers-Secret-Chat.git", tag = "v0.8.5" }
+numera-grammers-secret-chat = { git = "https://github.com/KiaroSama/Numera-Grammers-Secret-Chat.git", tag = "v0.9.0" }
 ```
 
-Import the library as `grammers_secret_chat`. Read the [integration and upgrade boundaries](docs/integration-boundaries.md) before opening an existing `v1` store.
+Import the library as `numera_grammers_secret_chat`. Read the [integration and upgrade boundaries](docs/integration-boundaries.md) before opening an existing `v1` store.
 
 ### Cargo features
 
@@ -56,18 +58,18 @@ Import the library as `grammers_secret_chat`. Read the [integration and upgrade 
 | --- | --- |
 | `default = ["desktop-export"]` | Telegram Desktop-compatible export and image handling. This feature pulls in `image` and `mozjpeg`; `mozjpeg-sys` requires a C toolchain. |
 | `default-features = false` | The headless library, without Desktop export dependencies. It builds with Rust and needs no C toolchain. |
-| `tools` | Enables the `grammers-secret-chat` maintenance CLI, its dependencies, and SDK bundling in `build.rs`. It does not enable `desktop-export` on its own. |
+| `tools` | Enables the `Numera-Grammers-Secret-Chat` maintenance CLI, its dependencies, embedded logo resources, and SDK bundling in `build.rs`. It does not enable `desktop-export` on its own. |
 
 ### Prebuilt signed binaries (no local build needed)
 
-Starting with `v0.8.0`, [release archives](https://github.com/KiaroSama/Grammers-Secret-Chat/releases) contain one maintenance executable per target: Windows x64 and arm64, and Linux x64 and arm64. Verify the archive checksum and RSA-SHA256 signatures against [the publisher record](docs/signing/publisher.json) before installing the executable as `bin/grammers-secret-chat.exe` on Windows or `bin/grammers-secret-chat` on Linux. The library does not require this executable.
+[Release archives](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/releases) contain one maintenance executable per target inside `bin/` along with `assets/logo.png`: Windows x64 and arm64, and Linux x64 and arm64. Verify the archive checksum, Windows Authenticode signature, and RSA-SHA256 signatures against [the publisher record](docs/signing/publisher.json) before installing the executable as `bin/Numera-Grammers-Secret-Chat.exe` on Windows or `bin/Numera-Grammers-Secret-Chat` on Linux. The library does not require this executable.
 
-Run `bin/grammers-secret-chat <subcommand> --help` on Linux or `.\bin\grammers-secret-chat.exe <subcommand> --help` in PowerShell for command options:
+Run `bin/Numera-Grammers-Secret-Chat <subcommand> --help` on Linux or `.\bin\Numera-Grammers-Secret-Chat.exe <subcommand> --help` in PowerShell for command options:
 
 | Subcommand | Purpose |
 | --- | --- |
 | `prepare-sdk` | Prepare the vendored SDK from the pinned upstream checkout. |
-| `generate-schema` | Generate or verify the secret-chat TL constructor manifest or Rust schema. |
+| `generate-schema` | Generate or check the secret-chat TL constructor manifest or Rust schema. |
 | `migration-audit` | Verify the archived Python-to-Rust case mappings. |
 | `check-test-matrix` | Verify archived Python JUnit evidence. |
 | `matrix-evidence` | Verify the current Rust CI test logs and doctests. |
@@ -90,7 +92,7 @@ CI validates the four compile-checked Rust documentation examples separately fro
 
 ## Runtime logging
 
-The maintenance CLI writes UTF-8 files named `logs/<tool-name>_YYYY-MM-DD_HH-mm-ss_UTC.log`, using the subcommand name for `<tool-name>`. The `logs/` directory sits beside the executable, or beside `bin/` for an executable installed there. Set `KIARO_LOG_DIR` to an absolute path to override that location. By default, Cargo executables under `target/` skip file logging.
+The maintenance CLI writes UTF-8 files named `logs/<tool-name>_YYYY-MM-DD_HH-mm-ss_UTC.log`, using the subcommand name for `<tool-name>`. The `logs/` directory sits beside the executable, or beside `bin/` for an executable installed there. Set `NUMERA_LOG_DIR` to an absolute path to override that location. By default, Cargo executables under `target/` skip file logging.
 
 Each line uses `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message`. Levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`. Runs starting in the same second add `_1`, `_2`, and so on before `.log`. Files contain operation summaries, not raw input, output paths, credentials, or keys. If the file cannot be opened or written, the tool warns on stderr and continues with console output. The CLI does not rotate or remove old logs; review files before attaching them to a support report.
 
@@ -110,7 +112,7 @@ For encrypted saved history, open an `AutoSave` with `AutoSave::open_encrypted` 
 
 ## Verification and testing
 
-The primary Rust workflow runs via `workflow_dispatch` (with an optional `sign` input for protected release signing) across 64-bit Linux (x64, arm64, MSRV 1.95, `portable-aes`), Windows (x64, arm64), vendored `grammers` tests, standalone scanner tests, source distribution validation, and an automated CI coverage gate (enforcing `>85%` owned-library line coverage). Gitleaks checks pushes and pull requests. CodeQL Rust analysis checks `main` pushes, pull requests targeting `main`, and its scheduled/manual runs. Check the exact head commit's results before merging. Release tags use the protected `numera-signing` environment for all four targets. CI runs the offline protocol and transport tests; live Telegram testing runs separately through `Numera-Telegram-mcp`.
+The primary Rust workflow runs via `workflow_dispatch` (with an optional `sign` input for protected release signing) across 64-bit Linux (x64, arm64, MSRV 1.95, `portable-aes`), Windows (x64, arm64), vendored `grammers` tests, standalone scanner tests, source distribution validation, and an automated CI coverage gate (enforcing `>85%` owned-library line coverage). Gitleaks checks pushes and pull requests. CodeQL Rust analysis checks `main` pushes, pull requests targeting `main`, and its scheduled/manual runs. Check the exact head commit's results before merging. Release tags use the protected `numera-signing` environment to Authenticode-sign Windows executables, RSA-SHA256-sign all four archives and checksums, verify one-byte tamper rejection, and emit provenance attestations. CI runs the offline protocol and transport tests; live Telegram interoperability runs separately using any consenting caller-owned Telegram client harness.
 
 ## Author
 

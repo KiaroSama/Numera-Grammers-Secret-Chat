@@ -1,4 +1,4 @@
-//! Native Rust `grammers-secret-chat` library entry point.
+//! Native Rust `Numera Grammers Secret Chat` (`numera-grammers-secret-chat`) library entry point.
 //!
 //! Wires caller-owned MTProto 2.0 secret chats backed by `Lonami/grammers`
 //! (Layer 237), including generated end-to-end TL types, durable
@@ -12,7 +12,7 @@
 //! from your existing update loop to the manager in arrival order.
 //!
 //! ```no_run
-//! use grammers_secret_chat::{
+//! use numera_grammers_secret_chat::{
 //!     error::Result, grammers_client::Client, grammers_tl_types::enums::Update,
 //!     manager::{Options, SecretChatManager}, storage::MemoryStorage,
 //!     transport::GrammersTransport,
@@ -36,7 +36,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
-extern crate self as grammers_secret_chat;
+extern crate self as numera_grammers_secret_chat;
 #[cfg(test)]
 mod test_support;
 

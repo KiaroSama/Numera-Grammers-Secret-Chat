@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_primitive/compile_boundary.rs"]
 mod compile_boundary;
-use grammers_secret_chat::visualization::{PALETTE, key_visualization};
+use numera_grammers_secret_chat::visualization::{PALETTE, key_visualization};
 #[test]
 fn design_vector() {
     let bytes: Vec<_> = (0..36).collect();

@@ -9,7 +9,7 @@ mod media;
 mod media_binding;
 #[path = "adapter_server.rs"]
 pub mod server;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, DhRecord},
     crypto::SharedKey,

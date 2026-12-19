@@ -85,7 +85,7 @@ pub async fn deletion_invalidates_sent_copy() {
     peer.stop().await.unwrap();
 }
 pub async fn copy_deadline_reports_committed_identity() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         chat::{Chat, ChatState, DhRecord},
         crypto::SharedKey,
         custody::{CustodyLimits, CustodyStorage},
@@ -321,7 +321,7 @@ pub async fn cancelled_archive_stop_keeps_download_owner() {
     peer.stop().await.unwrap();
 }
 pub async fn recovery_respects_configured_task_limit() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         autosave::AutoSave,
         custody::{CustodyLimits, CustodyStorage},
         files::{FileKey, encrypt_file},

@@ -1,4 +1,4 @@
-use grammers_secret_chat::{files::FileKey, media::EncryptingReader};
+use numera_grammers_secret_chat::{files::FileKey, media::EncryptingReader};
 use std::{
     io::{Cursor, Read},
     sync::{
@@ -67,7 +67,12 @@ pub fn asynchronous_source_does_not_block_executor() {
         "an asynchronous encrypted source read must leave the executor responsive"
     );
     let mut plaintext = Vec::new();
-    grammers_secret_chat::files::decrypt_file(&mut bytes.as_slice(), &mut plaintext, 31, &key)
-        .unwrap();
+    numera_grammers_secret_chat::files::decrypt_file(
+        &mut bytes.as_slice(),
+        &mut plaintext,
+        31,
+        &key,
+    )
+    .unwrap();
     assert_eq!(plaintext, vec![42; 31]);
 }

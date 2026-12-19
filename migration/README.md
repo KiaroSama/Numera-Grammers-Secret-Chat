@@ -16,13 +16,13 @@ The subsequent core, native, and regression suites remain enabled alongside them
 
 ## Two different checks
 
-`grammers-secret-chat migration-audit --require-complete` verifies the historical mapping: all 1851
+`Numera-Grammers-Secret-Chat migration-audit --require-complete` verifies the historical mapping: all 1851
 legacy cases have distinct native identities, the owner ledgers agree, and every
 mapped test remains in the current executable inventory. The verifier checks
 explicit replacements for six moved tests without rewriting their archived
 names. This check does not establish that any test has run.
 
-`grammers-secret-chat matrix-evidence` verifies Cargo execution logs against
+`Numera-Grammers-Secret-Chat matrix-evidence` verifies Cargo execution logs against
 `current-rust-cases.json`, the separate inventory of the current source. It checks
 all seven declared native CI legs, exact identities, per-suite counts, summaries,
 failures, duplicate identities, and allowed ignores. A missing suite, unexpected
@@ -33,11 +33,11 @@ or changed; CI never regenerates it from a possibly incomplete run.
 ```sh
 cargo test --locked --all-targets --all-features -- --test-threads=2
 cargo test --locked --doc --all-features
-bin/grammers-secret-chat migration-audit --require-complete
-bin/grammers-secret-chat matrix-evidence /path/to/downloaded-seven-leg-records
+bin/Numera-Grammers-Secret-Chat migration-audit --require-complete
+bin/Numera-Grammers-Secret-Chat matrix-evidence /path/to/downloaded-seven-leg-records
 ```
 
-On Windows, run `bin/grammers-secret-chat.exe` for the two CLI commands.
+On Windows, run `bin/Numera-Grammers-Secret-Chat.exe` for the two CLI commands.
 
 The default evidence policy is the bundled current inventory. An explicit
 `--current-manifest PATH` selects a separately reviewed current inventory.
@@ -56,15 +56,15 @@ Ten cases in `tests/rust_live_interop.rs` and two in
 ignored in normal CI. Their credential parsers, offline protocol vectors, and
 local transport fixtures execute normally. The ignored cases are not reported as
 passed or used as evidence of a new real-account run. Live testing uses
-`Telegram-mcp` with controlled accounts; see the [interoperability procedure](../docs/interop-testing.md).
+a consenting caller-owned Telegram client with controlled accounts; see the [interoperability procedure](../docs/interop-testing.md).
 
 The current inventory includes unit tests for the binary entry point
-`src/bin/grammers-secret-chat.rs`. Both Windows legs omit the same 19 tests at
+`src/bin/Numera-Grammers-Secret-Chat.rs`. Both Windows legs omit the same 19 tests at
 compile time; the manifest lists them under `platform_excluded`. Windows also
 collects and explicitly ignores three Unix
 filesystem contracts: owner-only permissions, symlink privileges, and directory
 sync behavior. A collected ignore cannot count as a compile-time exclusion.
-CI checks the four `grammers_secret_chat` documentation examples separately.
+CI checks the four `numera_grammers_secret_chat` documentation examples separately.
 
 Independent reference encoders emitted the historical expected vectors before
 removal of the old implementation. Project corrections and upstream updates use

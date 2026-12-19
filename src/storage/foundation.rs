@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     error::Error,
     storage::{FileStorage, MemoryStorage, State, Storage},
 };
@@ -118,7 +118,7 @@ pub(super) fn missing_parent_is_created_for_persistent_state() {
         std::fs::create_dir_all(&owned).unwrap();
         std::fs::set_permissions(&restricted, std::fs::Permissions::from_mode(0o111)).unwrap();
         super::directory::SYNCED_PARENTS.with(|paths| paths.borrow_mut().clear());
-        let opened = (|| -> grammers_secret_chat::error::Result<()> {
+        let opened = (|| -> numera_grammers_secret_chat::error::Result<()> {
             let mut store = FileStorage::open(owned.join("state.json"))?;
             store.commit(&state())?;
             assert_eq!(store.load()?.unwrap().version, 1);
@@ -154,7 +154,7 @@ pub(super) fn authorization_mismatch_is_refused() {
     let mut store = MemoryStorage::default();
     store.commit(&state()).unwrap();
     assert!(matches!(
-        grammers_secret_chat::protocol::Protocol::open(store, "22".repeat(32)),
+        numera_grammers_secret_chat::protocol::Protocol::open(store, "22".repeat(32)),
         Err(Error::Authorization)
     ));
 }

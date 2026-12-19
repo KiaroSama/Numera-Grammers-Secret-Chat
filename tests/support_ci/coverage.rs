@@ -24,7 +24,7 @@ pub fn valid() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("summary.json");
     std::fs::write(&path, serde_json::to_vec(&fixture(9000)).unwrap()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("--coverage")
@@ -94,7 +94,7 @@ pub fn invalid() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("below.json");
     std::fs::write(&path, serde_json::to_vec(&fixture(8999)).unwrap()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("--coverage")

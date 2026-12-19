@@ -26,22 +26,22 @@ pub const LEGS: [&str; 7] = [
     "rust-ubuntu-24.04-x86_64-1.95.0-debug",
     concat!(
         "rust-ubuntu-24.04-x86_64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-debug"
     ),
     concat!(
         "rust-ubuntu-24.04-x86_64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-release"
     ),
     concat!(
         "rust-ubuntu-24.04-x86_64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-portable-aes"
     ),
     concat!(
         "rust-ubuntu-24.04-arm-aarch64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-release"
     ),
     WINDOWS_LEGS[0],
@@ -62,12 +62,12 @@ pub const LIVE_CASES: [&str; 10] = [
 pub const WINDOWS_LEGS: [&str; 2] = [
     concat!(
         "rust-windows-2025-x86_64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-release"
     ),
     concat!(
         "rust-windows-11-arm-aarch64-",
-        env!("KIARO_PINNED_RUST"),
+        env!("NUMERA_PINNED_RUST"),
         "-release"
     ),
 ];
@@ -442,7 +442,7 @@ pub fn strip_ansi(text: &str) -> String {
     }
     output
 }
-pub(super) const USAGE: &str = "Usage: grammers-secret-chat matrix-evidence RECORDS [--manifest LEGACY_JSON | --current-manifest JSON] [--expect-legs N]\n       grammers-secret-chat matrix-evidence --coverage LLVM_JSON\n       grammers-secret-chat matrix-evidence --doctests RUSTDOC_LOG\n\nThe default is the bundled current executable inventory. Current JSON lists unique test identities in expected and, optionally, a platform_excluded object mapping leg names to cfg-absent identities. Declared live tests and the three Windows filesystem contract ignores remain collected and are verified separately. --manifest selects the historical migration inventory.";
+pub(super) const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat matrix-evidence RECORDS [--manifest LEGACY_JSON | --current-manifest JSON] [--expect-legs N]\n       Numera-Grammers-Secret-Chat matrix-evidence --coverage LLVM_JSON\n       Numera-Grammers-Secret-Chat matrix-evidence --doctests RUSTDOC_LOG\n\nThe default is the bundled current executable inventory. Current JSON lists unique test identities in expected and, optionally, a platform_excluded object mapping leg names to cfg-absent identities. Declared live tests and the three Windows filesystem contract ignores remain collected and are verified separately. --manifest selects the historical migration inventory.";
 
 pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<String, String> {
     let mut directory = PathBuf::from("records");

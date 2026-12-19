@@ -4,7 +4,7 @@ mod bounded;
 #[path = "support_manager/mod.rs"]
 mod support;
 use bounded::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Deserializable,
     enums::DecryptedMessage,
     manager::{Options, SendFileOptions},
@@ -31,7 +31,7 @@ async fn source() -> (
     .unwrap();
     pump(&a, &b, &w).await;
     let held = a.pending_relay_deliveries(id).unwrap();
-    let body = grammers_secret_chat::framing::unwrap(&held[0].message.body).unwrap();
+    let body = numera_grammers_secret_chat::framing::unwrap(&held[0].message.body).unwrap();
     let media = match body.message {
         DecryptedMessage::Message(m) => m.media.unwrap(),
         _ => panic!("expected file"),

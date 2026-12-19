@@ -15,7 +15,7 @@ impl PrivateDir {
             .as_nanos();
         for attempt in 0..100 {
             let path = parent.join(format!(
-                "kiaro-secret-scan-{}-{stamp}-{attempt}",
+                "numera-secret-scan-{}-{stamp}-{attempt}",
                 std::process::id()
             ));
             let builder = fs::DirBuilder::new();

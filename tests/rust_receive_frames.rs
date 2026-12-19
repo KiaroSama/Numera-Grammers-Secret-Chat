@@ -1,7 +1,7 @@
 //! Independent Telethon-produced MTProto 2.0 frames, including authenticated
 //! malformed lengths and padding. Fixture material is public and synthetic.
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::crypto::{Direction, SharedKey, decrypt_frame};
+use numera_grammers_secret_chat::crypto::{Direction, SharedKey, decrypt_frame};
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!("fixtures/receive-oracle.json")).unwrap()
 }

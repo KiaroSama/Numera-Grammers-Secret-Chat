@@ -7,7 +7,7 @@ mod archive_review;
 mod logging;
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     manager::{Event, SendFileOptions},
     media::FileSource,
 };
@@ -136,7 +136,7 @@ async fn turning_archive_off_retains_prior_rows_and_stops_new_rows() {
 }
 
 async fn uncertain_attachment_send_keeps_saved_file_work() {
-    use grammers_secret_chat::{error::Error, manager::RpcFailure};
+    use numera_grammers_secret_chat::{error::Error, manager::RpcFailure};
     let (a, b, world, id, _folder) = saving().await;
     world.lock().unwrap().fail_send = Some(RpcFailure::Transient);
     let error = a

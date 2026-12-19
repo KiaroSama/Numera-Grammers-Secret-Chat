@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-pub(super) use grammers_secret_chat::export::{
+pub(super) use numera_grammers_secret_chat::export::{
     fetch_client::*,
     fetch_files::*,
     format::DateContext,

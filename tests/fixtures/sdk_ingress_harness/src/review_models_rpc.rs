@@ -1,4 +1,4 @@
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_mtsender::InvocationError,
     grammers_session::types::PeerRef,
     grammers_tl_types::{self as tl, Identifiable, Serializable},

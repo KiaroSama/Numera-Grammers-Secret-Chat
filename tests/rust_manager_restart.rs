@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     manager::{Event, Options, SecretChatManager},
     storage::{FileStorage, MemoryStorage, State},
@@ -314,7 +314,7 @@ async fn default_archive_continues_same_chat_after_restart() {
 }
 #[tokio::test]
 async fn default_archive_downloads_files_without_explicit_enable() {
-    use grammers_secret_chat::{manager::SendFileOptions, media::FileSource};
+    use numera_grammers_secret_chat::{manager::SendFileOptions, media::FileSource};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("a.json");
     let (a, b, _transport, world, id) = pair(&path).await;

@@ -5,7 +5,7 @@ fn unknown_upstream_source_fails_without_partial_output() {
     let source = dir.path().join("unknown-source.tar");
     let output = dir.path().join("prepared");
     std::fs::write(&source, b"not the pinned public grammers source").unwrap();
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("prepare-sdk")
         .arg("--source")
         .arg(source)

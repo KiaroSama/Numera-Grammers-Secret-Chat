@@ -1,5 +1,7 @@
-use grammers_secret_chat::{autosave::AutoSave, files::FileKey, media::MediaReference, types};
 use grammers_tl_types as tl;
+use numera_grammers_secret_chat::{
+    autosave::AutoSave, files::FileKey, media::MediaReference, types,
+};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Barrier},
@@ -215,7 +217,7 @@ pub fn missing_alias_root_keeps_worker_generation() {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let copy = std::thread::spawn(move || {
-            let mut source = grammers_secret_chat::media::FileSource::stream(
+            let mut source = numera_grammers_secret_chat::media::FileSource::stream(
                 Box::new(Gated {
                     source: Cursor::new(b"private copy".to_vec()),
                     entered: Some(entered_tx),

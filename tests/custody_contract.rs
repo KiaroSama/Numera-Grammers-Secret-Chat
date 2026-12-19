@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use grammers_secret_chat::custody::{
+use numera_grammers_secret_chat::custody::{
     CustodyBackend, CustodyMode, CustodyRecord, CustodyStore, StoreCustodyLimits,
 };
-use grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::errors::SecretChatError;
 
 #[test]
 fn custody_modes_enforce_explicit_selection_and_reject_cwd_fallback() {

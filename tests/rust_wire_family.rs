@@ -1,7 +1,7 @@
 //! Known constructor IDs remain invalid in another TL result family.
 #![allow(clippy::unwrap_used)]
 mod support_protocol;
-use grammers_secret_chat::{Serializable, enums, error::Error, framing, types};
+use numera_grammers_secret_chat::{Serializable, enums, error::Error, framing, types};
 use support_protocol::*;
 fn document() -> types::DecryptedMessageMediaDocument {
     types::DecryptedMessageMediaDocument {

@@ -1,4 +1,4 @@
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     media::{MediaKind, resolve_kind},
     ogg::looks_like_voice,
 };

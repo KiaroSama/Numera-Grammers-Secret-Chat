@@ -3,7 +3,7 @@
 //! Write saved records to a separate private directory. The exported files are plaintext.
 //!
 //! ```no_run
-//! use grammers_secret_chat::export::{Format, Result, Settings, User, export_saved_records};
+//! use numera_grammers_secret_chat::export::{Format, Result, Settings, User, export_saved_records};
 //! use serde_json::Value;
 //! use std::path::Path;
 //!

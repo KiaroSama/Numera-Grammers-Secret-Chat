@@ -175,12 +175,12 @@ jobs:
           set -euo pipefail
           source .github/scripts/log.sh
           log INFO 'Checking first-party Rust formatting and warnings'
-          cargo fmt --package grammers-secret-chat --check
-          cargo clippy --locked --all-targets --all-features --package grammers-secret-chat --no-deps -- -D warnings
+          cargo fmt --package numera-grammers-secret-chat --check
+          cargo clippy --locked --all-targets --all-features --package numera-grammers-secret-chat --no-deps -- -D warnings
       - name: Clippy on Windows x64
         if: matrix.os == 'windows-2025'
         shell: pwsh
-        run: cargo clippy --locked --all-targets --all-features --package grammers-secret-chat --no-deps -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features --package numera-grammers-secret-chat --no-deps -- -D warnings
       - name: Build library documentation without warnings
         if: matrix.os == 'ubuntu-24.04' && matrix.toolchain == needs.toolchain.outputs.channel && matrix.profile == 'debug'
         shell: bash
@@ -217,16 +217,16 @@ jobs:
           source .github/scripts/log.sh
           log INFO 'Building and executing native targets plus documentation tests'
           if [ "$BUILD_PROFILE" = release ]; then
-            cargo build --locked --release --all-features --bin grammers-secret-chat
+            cargo build --locked --release --all-features --bin Numera-Grammers-Secret-Chat
             cargo test --locked --all-features --all-targets --release --no-fail-fast -- --test-threads=2 2>&1 | tee rust-tests.txt
             cargo test --locked --all-features --doc --release -- --format pretty 2>&1 | tee rust-doctests.txt
-            target/release/grammers-secret-chat matrix-evidence --doctests rust-doctests.txt
+            target/release/Numera-Grammers-Secret-Chat matrix-evidence --doctests rust-doctests.txt
             tee -a rust-tests.txt < rust-doctests.txt
           else
             cargo build --locked --all-features --all-targets
             cargo test --locked --all-features --all-targets --no-fail-fast -- --test-threads=2 2>&1 | tee rust-tests.txt
             cargo test --locked --all-features --doc -- --format pretty 2>&1 | tee rust-doctests.txt
-            target/debug/grammers-secret-chat matrix-evidence --doctests rust-doctests.txt
+            target/debug/Numera-Grammers-Secret-Chat matrix-evidence --doctests rust-doctests.txt
             tee -a rust-tests.txt < rust-doctests.txt
           fi
       - name: Build and test (Windows)
@@ -236,14 +236,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           . .github/scripts/Log.ps1
           Write-CiLog INFO 'Building and executing native targets plus documentation tests'
-          cargo build --locked --release --all-features --bin grammers-secret-chat
+          cargo build --locked --release --all-features --bin Numera-Grammers-Secret-Chat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --all-features --all-targets --release --no-fail-fast -- --test-threads=2 2>&1 | Tee-Object -FilePath rust-tests.txt
           $cargoStatus = $LASTEXITCODE
           if ($cargoStatus -ne 0) { exit $cargoStatus }
           cargo test --locked --all-features --doc --release -- --format pretty 2>&1 | Tee-Object -FilePath rust-doctests.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & target/release/grammers-secret-chat.exe matrix-evidence --doctests rust-doctests.txt
+          & target/release/Numera-Grammers-Secret-Chat.exe matrix-evidence --doctests rust-doctests.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content rust-doctests.txt | Add-Content rust-tests.txt -Encoding utf8
       - name: Compile from a path containing spaces (Windows)
@@ -264,22 +264,25 @@ jobs:
         shell: bash
         env:
           NATIVE_TARGET: ${{ matrix.target }}
-          KIARO_LOG_DIR: ${{ runner.temp }}/native-tool-logs
+          NUMERA_LOG_DIR: ${{ runner.temp }}/native-tool-logs
         run: |
           set -euo pipefail
           source .github/scripts/log.sh
           log INFO 'Packaging and smoke-testing the complete native tool archive'
           stage="$RUNNER_TEMP/native-tools"
           dist="$RUNNER_TEMP/native-dist"
-          mkdir -p "$stage/schema" "$dist"
-          cp target/release/grammers-secret-chat "$stage/"
+          mkdir -p "$stage/bin" "$stage/assets" "$stage/schema" "$dist"
+          cp target/release/Numera-Grammers-Secret-Chat "$stage/bin/"
+          chmod 755 "$stage/bin/Numera-Grammers-Secret-Chat"
+          cp assets/logo.png "$stage/assets/logo.png"
+          cmp -s assets/logo.png "$stage/assets/logo.png"
           cp README.md LICENSE NOTICE "$stage/"
           cp schema/end-to-end.tl "$stage/schema/"
-          "$stage/grammers-secret-chat" generate-schema --schema "$stage/schema/end-to-end.tl" --out "$stage/schema/secret_tl.generated.json"
+          "$stage/bin/Numera-Grammers-Secret-Chat" generate-schema --schema "$stage/schema/end-to-end.tl" --out "$stage/schema/secret_tl.generated.json"
           compiler=$(rustc --version)
           printf '{"target":"%s","toolchain":"%s","compiler":"%s","commit":"%s"}\n' \
             "$NATIVE_TARGET" "$RUSTUP_TOOLCHAIN" "$compiler" "$GITHUB_SHA" > "$stage/build-info.json"
-          (cd "$stage" && sha256sum grammers-secret-chat README.md LICENSE NOTICE build-info.json schema/end-to-end.tl schema/secret_tl.generated.json > SHA256SUMS)
+          (cd "$stage" && sha256sum bin/Numera-Grammers-Secret-Chat assets/logo.png README.md LICENSE NOTICE build-info.json schema/end-to-end.tl schema/secret_tl.generated.json > SHA256SUMS)
           staged_logs=$(find "$stage" \( -type d -iname logs -o -type f -iname '*.log' \) -print -quit)
           if [[ -n "$staged_logs" ]]; then
             log ERROR 'Native package staging contains logs'
@@ -293,10 +296,10 @@ jobs:
           (
             cd "$verify"
             sha256sum --strict --check SHA256SUMS
-            ./grammers-secret-chat --help
-            ./grammers-secret-chat generate-schema --check
+            ./bin/Numera-Grammers-Secret-Chat --help
+            ./bin/Numera-Grammers-Secret-Chat generate-schema --check
             for subcommand in check-test-matrix matrix-evidence migration-audit prepare-sdk; do
-              ./grammers-secret-chat "$subcommand" --help
+              ./bin/Numera-Grammers-Secret-Chat "$subcommand" --help
             done
           )
       - name: Package native release binaries (Windows)
@@ -304,18 +307,48 @@ jobs:
         shell: pwsh
         env:
           NATIVE_TARGET: ${{ matrix.target }}
-          KIARO_LOG_DIR: ${{ runner.temp }}/native-tool-logs
+          NUMERA_LOG_DIR: ${{ runner.temp }}/native-tool-logs
         run: |
           . .github/scripts/Log.ps1
           Write-CiLog INFO 'Packaging and smoke-testing the complete native tool archive'
           $stage = Join-Path $env:RUNNER_TEMP 'native-tools'
           $dist = Join-Path $env:RUNNER_TEMP 'native-dist'
-          New-Item -ItemType Directory -Force -Path $stage, $dist | Out-Null
-          Copy-Item target/release/grammers-secret-chat.exe $stage
+          New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'bin'), (Join-Path $stage 'assets'), (Join-Path $stage 'schema'), $dist | Out-Null
+          $stagedExe = Join-Path $stage 'bin/Numera-Grammers-Secret-Chat.exe'
+          Copy-Item target/release/Numera-Grammers-Secret-Chat.exe $stagedExe
+          $pe = [IO.File]::ReadAllBytes($stagedExe)
+          $peOff = [BitConverter]::ToInt32($pe, 0x3c)
+          $numSec = [BitConverter]::ToUInt16($pe, $peOff + 6)
+          $optSz = [BitConverter]::ToUInt16($pe, $peOff + 20)
+          $optOff = $peOff + 24
+          $magic = [BitConverter]::ToUInt16($pe, $optOff)
+          $ddOff = if ($magic -eq 0x20b) { $optOff + 112 } else { $optOff + 96 }
+          $rsrcRva = [BitConverter]::ToUInt32($pe, $ddOff + 16)
+          $rsrcSz = [BitConverter]::ToUInt32($pe, $ddOff + 20)
+          if ($rsrcRva -eq 0 -or $rsrcSz -eq 0) { throw 'Executable is missing PE .rsrc directory (logo icon).' }
+          $secOff = $optOff + $optSz
+          $raw = -1
+          for ($i = 0; $i -lt $numSec; $i++) {
+            $o = $secOff + ($i * 40)
+            $vsz = [BitConverter]::ToUInt32($pe, $o + 8)
+            $va = [BitConverter]::ToUInt32($pe, $o + 12)
+            $rsz = [BitConverter]::ToUInt32($pe, $o + 16)
+            $rptr = [BitConverter]::ToUInt32($pe, $o + 20)
+            if ($rsrcRva -ge $va -and $rsrcRva -lt ($va + [Math]::Max($vsz, $rsz))) { $raw = $rptr + ($rsrcRva - $va); break }
+          }
+          if ($raw -lt 0) { throw 'Could not locate PE .rsrc section.' }
+          $namedCount = [BitConverter]::ToUInt16($pe, $raw + 12)
+          $idCount = [BitConverter]::ToUInt16($pe, $raw + 14)
+          $types = @()
+          for ($i = 0; $i -lt ($namedCount + $idCount); $i++) {
+            $types += [BitConverter]::ToUInt32($pe, $raw + 16 + ($i * 8))
+          }
+          if (($types -notcontains 3) -or ($types -notcontains 14)) { throw "Missing RT_ICON(3) or RT_GROUP_ICON(14) in PE resources: $($types -join ',')" }
+          Write-CiLog INFO 'Verified PE embedded logo icon resources (RT_ICON=3, RT_GROUP_ICON=14)'
+          Copy-Item assets/logo.png (Join-Path $stage 'assets/logo.png')
           Copy-Item README.md, LICENSE, NOTICE $stage
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'schema') | Out-Null
           Copy-Item schema/end-to-end.tl (Join-Path $stage 'schema/end-to-end.tl')
-          & (Join-Path $stage 'grammers-secret-chat.exe') generate-schema --schema (Join-Path $stage 'schema/end-to-end.tl') --out (Join-Path $stage 'schema/secret_tl.generated.json')
+          & $stagedExe generate-schema --schema (Join-Path $stage 'schema/end-to-end.tl') --out (Join-Path $stage 'schema/secret_tl.generated.json')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $compiler = rustc --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -347,12 +380,12 @@ jobs:
           }
           Push-Location -LiteralPath $verify
           try {
-            & ./grammers-secret-chat.exe --help
+            & ./bin/Numera-Grammers-Secret-Chat.exe --help
             if ($LASTEXITCODE -ne 0) { throw 'Packaged CLI failed to start' }
-            & ./grammers-secret-chat.exe generate-schema --check
+            & ./bin/Numera-Grammers-Secret-Chat.exe generate-schema --check
             if ($LASTEXITCODE -ne 0) { throw 'Packaged schema manifest check failed' }
             foreach ($subcommand in 'check-test-matrix', 'matrix-evidence', 'migration-audit', 'prepare-sdk') {
-              & ./grammers-secret-chat.exe $subcommand --help
+              & ./bin/Numera-Grammers-Secret-Chat.exe $subcommand --help
               if ($LASTEXITCODE -ne 0) { throw "Packaged subcommand $subcommand failed to start" }
             }
           } finally { Pop-Location }
@@ -479,7 +512,7 @@ jobs:
             log ERROR 'No instrumented binaries found for llvm-cov export'
             exit 1
           fi
-          log INFO "Exporting merged coverage across ${#objects[@]} instrumented binaries (incl. kiaro-sdk-ingress-harness)"
+          log INFO "Exporting merged coverage across ${#objects[@]} instrumented binaries (incl. numera-sdk-ingress-harness)"
           cov_args=("${objects[0]}")
           for obj in "${objects[@]:1}"; do
             cov_args+=(-object "$obj")
@@ -557,8 +590,8 @@ jobs:
           tar -xzf native-gate/native-x86_64-unknown-linux-gnu.tar.gz -C "$verifier"
           (cd "$verifier" && sha256sum --strict --check SHA256SUMS)
           jq -e --arg revision "$GITHUB_SHA" '.commit == $revision and .target == "x86_64-unknown-linux-gnu"' "$verifier/build-info.json" > /dev/null
-          "$verifier/grammers-secret-chat" matrix-evidence records --current-manifest migration/current-rust-cases.json
-          "$verifier/grammers-secret-chat" migration-audit --require-complete
+          "$verifier/bin/Numera-Grammers-Secret-Chat" matrix-evidence records --current-manifest migration/current-rust-cases.json
+          "$verifier/bin/Numera-Grammers-Secret-Chat" migration-audit --require-complete
           log INFO 'All current native identities executed with only their declared platform and live exclusions'
           printf '## Rust CI\n\nCommit: `%s`\n\nAll required jobs and exact current execution inventories passed. Live tests remain explicitly ignored; signing is a separate protected release operation.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
@@ -634,6 +667,12 @@ jobs:
           cp "unsigned/$archive" "signed/$archive"
           openssl dgst -sha256 -sign "$work/key.pem" -out "signed/$archive.sig" "signed/$archive"
           openssl dgst -sha256 -verify "$work/public.pem" -signature "signed/$archive.sig" "signed/$archive"
+          cp "signed/$archive" "$work/tampered-$archive"
+          printf '\000' >> "$work/tampered-$archive"
+          if openssl dgst -sha256 -verify "$work/public.pem" -signature "signed/$archive.sig" "$work/tampered-$archive" >/dev/null 2>&1; then
+            printf '%s\n' 'Archive signature failed to reject one-byte tamper' >&2
+            exit 1
+          fi
           (cd signed && sha256sum --binary -- "$archive" > "$archive.sha256")
       - name: Sign and verify native package (Windows)
         if: runner.os == 'Windows'
@@ -656,26 +695,81 @@ jobs:
               $env:NUMERA_SIGNING_PASSWORD,
               [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
             )
-            $archive = "native-$env:NATIVE_TARGET.zip"
-            New-Item -ItemType Directory -Force -Path signed | Out-Null
-            $dest = Join-Path signed $archive
-            Copy-Item (Join-Path unsigned $archive) $dest
-            $bytes = [IO.File]::ReadAllBytes($dest)
-            $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
-            $sig = $rsa.SignData($bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
-            [IO.File]::WriteAllBytes("$dest.sig", $sig)
-            $pubPem = (Get-Content -Raw 'docs/signing/publisher.json' | ConvertFrom-Json).public_key_pem
-            $pubRsa = [System.Security.Cryptography.RSA]::Create()
+            $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
+            $store.Open('ReadWrite')
+            $imported = $null
             try {
-              $pubRsa.ImportFromPem($pubPem)
-              if (-not $pubRsa.VerifyData($bytes, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
-                throw 'Signature verification failed'
+              $imported = Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password (ConvertTo-SecureString $env:NUMERA_SIGNING_PASSWORD -AsPlainText -Force)
+              $archive = "native-$env:NATIVE_TARGET.zip"
+              $pkg = Join-Path $work 'pkg'
+              Expand-Archive -LiteralPath (Join-Path unsigned $archive) -DestinationPath $pkg
+              $binary = Join-Path $pkg 'bin/Numera-Grammers-Secret-Chat.exe'
+              if (-not (Test-Path -LiteralPath $binary)) { throw 'Release archive missing bin/Numera-Grammers-Secret-Chat.exe' }
+              $arch = if ($env:NATIVE_TARGET -like 'aarch64-*') { 'arm64' } else { 'x64' }
+              $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin'
+              $signtool = Get-ChildItem -LiteralPath $sdk -Directory | Sort-Object Name -Descending |
+                ForEach-Object { Join-Path $_.FullName "$arch/signtool.exe" } |
+                Where-Object { Test-Path -LiteralPath $_ } |
+                Select-Object -First 1
+              if (-not $signtool) { throw "Windows SDK signtool.exe ($arch) not found" }
+              & $signtool sign /fd SHA256 /s My /sha1 $imported.Thumbprint /tr http://timestamp.digicert.com /td SHA256 $binary *> $null
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $env:NATIVE_TARGET" }
+              $sigInfo = Get-AuthenticodeSignature -LiteralPath $binary
+              if (($sigInfo.Status -notin @('Valid', 'UnknownError')) -or
+                  ($sigInfo.SignerCertificate.Thumbprint -ne $imported.Thumbprint) -or
+                  (-not $sigInfo.TimeStamperCertificate)) {
+                throw "Authenticode verification failed ($($sigInfo.Status)): $($sigInfo.StatusMessage)"
               }
+              $tamperedExe = Join-Path $work 'tampered-exe.exe'
+              Copy-Item -LiteralPath $binary -Destination $tamperedExe
+              try {
+                $stream = [IO.File]::Open($tamperedExe, 'Open', 'ReadWrite')
+                try {
+                  $stream.Position = [long]($stream.Length / 2)
+                  $b = $stream.ReadByte()
+                  $stream.Position = $stream.Position - 1
+                  $stream.WriteByte($b -bxor 0x01)
+                } finally { $stream.Dispose() }
+                if ((Get-AuthenticodeSignature -LiteralPath $tamperedExe).Status -ne 'HashMismatch') {
+                  throw 'Authenticode did not reject one-byte exe tamper'
+                }
+              } finally { Remove-Item -LiteralPath $tamperedExe -Force -ErrorAction SilentlyContinue }
+              Get-ChildItem $pkg -File -Recurse | Where-Object Name -ne 'SHA256SUMS' | Sort-Object FullName | ForEach-Object {
+                $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                $rel = [IO.Path]::GetRelativePath($pkg, $_.FullName).Replace('\', '/')
+                "$h  $rel"
+              } | Set-Content -Encoding utf8 (Join-Path $pkg 'SHA256SUMS')
+              New-Item -ItemType Directory -Force -Path signed | Out-Null
+              $dest = Join-Path signed $archive
+              Compress-Archive -Path (Join-Path $pkg '*') -DestinationPath $dest -Force
+              $bytes = [IO.File]::ReadAllBytes($dest)
+              $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+              $sig = $rsa.SignData($bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+              [IO.File]::WriteAllBytes("$dest.sig", $sig)
+              $pubPem = (Get-Content -Raw 'docs/signing/publisher.json' | ConvertFrom-Json).public_key_pem
+              $pubRsa = [System.Security.Cryptography.RSA]::Create()
+              try {
+                $pubRsa.ImportFromPem($pubPem)
+                if (-not $pubRsa.VerifyData($bytes, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+                  throw 'Archive signature verification failed'
+                }
+                $tamperedZip = [byte[]]::new($bytes.Length + 1)
+                [Array]::Copy($bytes, $tamperedZip, $bytes.Length)
+                $tamperedZip[$bytes.Length] = 0
+                if ($pubRsa.VerifyData($tamperedZip, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+                  throw 'Archive signature did not reject one-byte tamper'
+                }
+              } finally {
+                $pubRsa.Dispose()
+              }
+              $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+              [IO.File]::WriteAllText("$dest.sha256", "$hash *$archive`n", [Text.ASCIIEncoding]::new())
             } finally {
-              $pubRsa.Dispose()
+              if ($imported) {
+                $store.Remove($imported)
+              }
+              $store.Close()
             }
-            $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
-            [IO.File]::WriteAllText("$dest.sha256", "$hash *$archive`n", [Text.ASCIIEncoding]::new())
           } finally {
             Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
           }

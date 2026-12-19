@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn generate_schema(schema: &Path, output: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_grammers-secret-chat"))
+    Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("generate-schema")
         .arg("--schema")
         .arg(schema)

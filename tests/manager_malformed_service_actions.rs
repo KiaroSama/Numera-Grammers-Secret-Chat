@@ -7,7 +7,8 @@ mod support;
 
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
-use grammers_secret_chat::{
+use grammers_tl_types as tl;
+use numera_grammers_secret_chat::{
     Serializable,
     chat::{Chat, ChatState, Outgoing},
     crypto::{Direction, SharedKey, encrypt_frame},
@@ -18,7 +19,6 @@ use grammers_secret_chat::{
     storage::{State, Storage},
     types,
 };
-use grammers_tl_types as tl;
 use support::{Fake, TestStorage};
 
 const ID: i32 = 7;

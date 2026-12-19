@@ -50,6 +50,6 @@ fn installed_consumer_exports_resolve_and_execute() {
 fn compiled_version_comes_from_distribution_metadata() {
     let p = package::installed();
     assert_eq!(p.version, p.declared_version);
-    assert_eq!(p.version, grammers_secret_chat::VERSION);
+    assert_eq!(p.version, numera_grammers_secret_chat::VERSION);
     assert_eq!(p.version, env!("CARGO_PKG_VERSION"));
 }

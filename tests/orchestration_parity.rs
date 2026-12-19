@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::{AutoSaveStore, SavedSecretMessage},
     custody::{CustodyBackend, CustodyMode, CustodyRecord, StoreCustodyLimits},
     errors::SecretChatError,
@@ -410,7 +410,7 @@ fn manager_missed_ingress_cannot_be_reversed_by_clearing_local_obligations() {
 
 #[tokio::test]
 async fn lifecycle_subscription_retains_only_the_events_selected_by_its_policy() {
-    use grammers_secret_chat::orchestration::{
+    use numera_grammers_secret_chat::orchestration::{
         BackpressurePolicy::{DropNewest, DropOldest, Refuse},
         BoundedLifecycleSubscription, LifecycleEvent, LifecyclePublishError,
     };
@@ -449,7 +449,7 @@ async fn lifecycle_subscription_retains_only_the_events_selected_by_its_policy()
 
 #[tokio::test]
 async fn lifecycle_subscription_wakes_a_receiver_and_unsubscribe_discards_backlog() {
-    use grammers_secret_chat::orchestration::{
+    use numera_grammers_secret_chat::orchestration::{
         BackpressurePolicy, BoundedLifecycleSubscription, LifecycleEvent,
     };
     use std::{
@@ -475,7 +475,7 @@ async fn lifecycle_subscription_wakes_a_receiver_and_unsubscribe_discards_backlo
     );
     assert!(
         subscription
-            .publish_manager_event(&grammers_secret_chat::manager::Event::ChatClosed {
+            .publish_manager_event(&numera_grammers_secret_chat::manager::Event::ChatClosed {
                 chat_id: 7,
                 reason: "fixture",
                 history_deleted: false,
@@ -484,11 +484,13 @@ async fn lifecycle_subscription_wakes_a_receiver_and_unsubscribe_discards_backlo
     );
     assert!(
         !subscription
-            .publish_manager_event(&grammers_secret_chat::manager::Event::MessageAcknowledged {
-                chat_id: 7,
-                seq_no: 0,
-                random_ids: vec![5],
-            })
+            .publish_manager_event(
+                &numera_grammers_secret_chat::manager::Event::MessageAcknowledged {
+                    chat_id: 7,
+                    seq_no: 0,
+                    random_ids: vec![5],
+                }
+            )
             .unwrap()
     );
     subscription.unsubscribe();

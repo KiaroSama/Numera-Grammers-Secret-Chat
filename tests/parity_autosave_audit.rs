@@ -6,7 +6,7 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit, Payload},
 };
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::{AutoSaveStore, SavedMediaRecord, SavedSecretMessage},
     errors::SecretChatError,
     media::SecretMediaKind,

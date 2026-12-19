@@ -1,12 +1,14 @@
 //! Independent model/refusal regressions from the runtime review, inside existing scenarios.
 #![allow(clippy::unwrap_used, dead_code)]
-use grammers_secret_chat::export::{
+use numera_grammers_secret_chat::export::{
     format::DateContext, model::*, model_actions::*, model_dialogs::*, model_message::*,
     model_peers::*, parse_actions::parse_service_action,
 };
 use serde_json::json;
 pub fn thumbnail_dimensions() {
-    use grammers_secret_chat::export::model_document::{parse_document_thumb, parse_max_image};
+    use numera_grammers_secret_chat::export::model_document::{
+        parse_document_thumb, parse_max_image,
+    };
     let document = json!({"id":1,"dc_id":2,"thumbs":[
         {"_":"PhotoSize","type":"m","w":90,"h":90,"size":10},
         {"_":"PhotoSizeProgressive","type":"x","w":100,"h":100,"sizes":[]}
@@ -49,7 +51,7 @@ pub fn unicode_and_images() {
         ),
         [TextPart::plain("😀a")]
     );
-    let image = grammers_secret_chat::export::model_document::parse_max_image(
+    let image = numera_grammers_secret_chat::export::model_document::parse_max_image(
         &json!({"_":"Photo","id":1,"dc_id":2,"sizes":[{"_":"PhotoCachedSize","type":"s","w":2,"h":2,"bytes":[1,2,3]},{"_":"PhotoSizeProgressive","type":"x","w":10,"h":10,"sizes":[]}]}),
         "photo.jpg",
     );
@@ -104,7 +106,7 @@ pub fn messages() {
     adjust_migrate_message_ids(&mut slice);
     assert_eq!(slice.list[0].id - slice.list[0].reply_to_msg_id, 1);
     let message=parse_message(&mut context,&json!({"_":"Message","id":1,"date":1700000000,"from_id":{"_":"PeerUser","user_id":42},"peer_id":{"_":"PeerUser","user_id":42},"media":{"_":"MessageMediaGame","game":{"_":"Game","id":7,"title":"Public game","short_name":"public"}}}),"",&DateContext::utc()).unwrap();
-    let Some(grammers_secret_chat::export::model_media::MediaContent::Game(game)) =
+    let Some(numera_grammers_secret_chat::export::model_media::MediaContent::Game(game)) =
         message.media.content
     else {
         panic!("game missing")

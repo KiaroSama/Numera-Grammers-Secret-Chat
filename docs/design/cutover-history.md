@@ -7,9 +7,9 @@ the media-reference seam showed, and the recommendation. No code shipped.
 
 ## 1. Evidence
 
-**The consumer already owns durable history.** telegram-mcp removed TDLib on 2026-09-21
+**The consumer already owns durable history.** the consuming application removed TDLib on 2026-09-21
 (`71cd071 feat: remove tdlib`, merged as PR #46) and keeps its own two-way history in
-`telegram_mcp/secret_history.py` (read-only check, file at `dba84b1`, 2026-09-26). Its module
+the consumer's secret-history module (read-only check, file at `dba84b1`, 2026-09-26). Its module
 docstring states the decision: the package's in-memory list is "the right scope for a
 library", and the application keeps history because TDLib's backend "kept a durable local
 database of BOTH directions". It records outgoing messages itself (`record_sent`, called after
@@ -20,7 +20,7 @@ a delivered send) and incoming ones from `MessageReceived` (`record_received`), 
 `caption`, `self_destructs_after_seconds`, `file_id`), with `message_id` = the `random_id`.
 
 **Media after a restart is deliberately lost there.** `save_secret_media`
-(`telegram_mcp/tools/secret_messaging.py`, `_live_message`) looks the message up in the
+(the consumer's secret-messaging lookup helper) looks the message up in the
 package's IN-MEMORY `read_history(chat_id, 10_000)` because the durable record holds no key
 ("writing it to disk would turn a convenience file into a second place an encrypted
 conversation can be read from"). After a restart the tool answers that the file can no longer

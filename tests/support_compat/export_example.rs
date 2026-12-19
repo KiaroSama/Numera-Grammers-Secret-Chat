@@ -1,4 +1,4 @@
-use grammers_secret_chat::export::{Format, Settings, User, export_saved_records};
+use numera_grammers_secret_chat::export::{Format, Settings, User, export_saved_records};
 use std::path::Path;
 
 pub fn example(records: &[serde_json::Value]) -> Result<(), Box<dyn std::error::Error>> {

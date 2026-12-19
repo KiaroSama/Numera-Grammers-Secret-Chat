@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-use grammers_secret_chat::protocol::typed_state::{
+use numera_grammers_secret_chat::protocol::typed_state::{
     PersistedGapState, PersistedRekeyExchange, TYPED_PROTOCOL_FORMAT_V2, decode_v2_json,
     migrate_json_v1_to_v2,
 };
-use grammers_secret_chat::protocol::{ChatRole, SecretChat, encrypt_frame, wrap_frame};
+use numera_grammers_secret_chat::protocol::{ChatRole, SecretChat, encrypt_frame, wrap_frame};
 use serde_json::{Value, json};
 
 const KEY: [u8; 256] = [0xac; 256];
@@ -79,7 +79,7 @@ fn idle_and_buffered_gap_round_trip() {
 fn active_rekey_migrates_and_round_trips_with_redacted_debug() {
     for role in ["Requested", "Accepted"] {
         let mut v1 = flat();
-        let fingerprint = grammers_secret_chat::protocol::key_fingerprint(&KEY).unwrap();
+        let fingerprint = numera_grammers_secret_chat::protocol::key_fingerprint(&KEY).unwrap();
         v1["key_lifecycle"] = json!({"Rekeying": {"fingerprint": fingerprint, "exchange_id": 42}});
         v1["exchange_role"] = json!(role);
         v1["exchange"] = json!(42);

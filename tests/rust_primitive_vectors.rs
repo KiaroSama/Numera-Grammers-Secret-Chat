@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::{Chat, Envelope},
     crypto::{self, SharedKey},
     enums, framing, sequence,

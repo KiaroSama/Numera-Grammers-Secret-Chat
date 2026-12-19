@@ -1,6 +1,6 @@
 use super::{Refused, TestResult, account::Manager};
 use crate::support_live::Recorder;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_mtsender::UpdatesReceiver, grammers_session::types::UpdateState,
     grammers_tl_types as tl, manager::Event,
 };

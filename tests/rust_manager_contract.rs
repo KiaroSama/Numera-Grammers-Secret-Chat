@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_manager/mod.rs"]
 mod support;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     error::Error,
     manager::{Event, MessageReceived},
@@ -238,9 +238,9 @@ async fn notify_layer_is_sent_immediately_after_ready() {
     let frames = world.lock().unwrap().sent.clone();
     assert_eq!(frames.len(), 2);
     for frame in frames {
-        let wrapper = grammers_secret_chat::framing::unwrap(&frame.outgoing.body).unwrap();
+        let wrapper = numera_grammers_secret_chat::framing::unwrap(&frame.outgoing.body).unwrap();
         assert!(
-            matches!(wrapper.message,grammers_secret_chat::enums::DecryptedMessage::Service(s) if matches!(&s.action,grammers_secret_chat::enums::DecryptedMessageAction::NotifyLayer(n) if n.layer>=73))
+            matches!(wrapper.message,numera_grammers_secret_chat::enums::DecryptedMessage::Service(s) if matches!(&s.action,numera_grammers_secret_chat::enums::DecryptedMessageAction::NotifyLayer(n) if n.layer>=73))
         );
     }
 }
@@ -289,8 +289,8 @@ async fn sync_handler_runs_inline_and_errors_are_isolated() {
         admin_id: 2000,
         participant_id: 1000,
         g_a: {
-            let dh = grammers_secret_chat::dh::DhConfig::new(2, &prime()).unwrap();
-            dh.public_value(&grammers_secret_chat::dh::SecretExponent::generate().unwrap())
+            let dh = numera_grammers_secret_chat::dh::DhConfig::new(2, &prime()).unwrap();
+            dh.public_value(&numera_grammers_secret_chat::dh::SecretExponent::generate().unwrap())
         },
     };
     a.handle_encryption(request.into()).await.unwrap();
@@ -352,7 +352,8 @@ async fn start_and_stop_are_idempotent() {
 }
 async fn uncertain_send_exposes_identity_and_reuses_ciphertext() {
     let (a, b, world, id) = established().await;
-    world.lock().unwrap().fail_send = Some(grammers_secret_chat::manager::RpcFailure::Transient);
+    world.lock().unwrap().fail_send =
+        Some(numera_grammers_secret_chat::manager::RpcFailure::Transient);
     let error = a
         .send_message(id, "uncertain", Some(vec![]), None)
         .await
@@ -373,7 +374,8 @@ async fn accepting_retries_original_exponent() {
     let (a, b, world) = managers();
     let id = a.create(peer(2000)).await.unwrap().id;
     pump(&a, &b, &world).await;
-    world.lock().unwrap().fail_accept = Some(grammers_secret_chat::manager::RpcFailure::Transient);
+    world.lock().unwrap().fail_accept =
+        Some(numera_grammers_secret_chat::manager::RpcFailure::Transient);
     assert!(b.accept(id).await.is_err());
     world.lock().unwrap().fail_accept = None;
     b.accept(id).await.unwrap();
@@ -538,7 +540,7 @@ async fn ordinary_message_has_no_reply_id() {
 }
 #[tokio::test]
 async fn runtime_history_keeps_only_configured_recent_messages() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         manager::{Options, SecretChatManager},
         storage::MemoryStorage,
     };

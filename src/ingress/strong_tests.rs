@@ -624,7 +624,7 @@ async fn default_client_and_public_modes_remain_explicitly_distinct() {
 fn plain_and_volatile_storage_are_rejected_at_rust_type_boundary() {
     compile_boundary::prebuilt_receipt_contract();
     let compiled = compile_api(
-        "use grammers_secret_chat::{ingress::{DurableIngress,EncryptedIngressStorage},custody::IngressLimits};fn valid(store:EncryptedIngressStorage,limits:IngressLimits){let _=DurableIngress::new(store,limits);}",
+        "use numera_grammers_secret_chat::{ingress::{DurableIngress,EncryptedIngressStorage},custody::IngressLimits};fn valid(store:EncryptedIngressStorage,limits:IngressLimits){let _=DurableIngress::new(store,limits);}",
     );
     assert!(
         compiled.status.success(),
@@ -633,7 +633,7 @@ fn plain_and_volatile_storage_are_rejected_at_rust_type_boundary() {
     );
     for backend in ["MemoryStorage", "FileStorage"] {
         let source = format!(
-            "use grammers_secret_chat::{{ingress::DurableIngress,custody::IngressLimits,storage::{backend}}};fn invalid(store:{backend},limits:IngressLimits){{let _=DurableIngress::new(store,limits);}}"
+            "use numera_grammers_secret_chat::{{ingress::DurableIngress,custody::IngressLimits,storage::{backend}}};fn invalid(store:{backend},limits:IngressLimits){{let _=DurableIngress::new(store,limits);}}"
         );
         let output = compile_api(&source);
         assert!(

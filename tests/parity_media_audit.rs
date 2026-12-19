@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::{SavedMediaRecord, SavedSecretMessage},
     export_archive::{ExportFormat, ExportMediaFilter, ExportOptions, export_saved_chat},
     media::{
@@ -380,7 +380,7 @@ fn streaming_crypto_accepts_short_reads_and_matches_independent_ige_at_chunk_bou
         .unwrap();
         assert_eq!(encrypted.len(), size.div_ceil(16) * 16);
         let mut independent = encrypted.clone();
-        grammers_secret_chat::grammers_crypto::aes::ige_decrypt(
+        numera_grammers_secret_chat::grammers_crypto::aes::ige_decrypt(
             &mut independent,
             &key.key,
             &key.iv,

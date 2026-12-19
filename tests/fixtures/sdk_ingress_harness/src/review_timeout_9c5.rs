@@ -1,5 +1,5 @@
 //! Real TCP accepts initialization bytes but never replies; queued Quit must recover.
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_mtsender::{InvocationError, SenderPool},
     grammers_session::{SessionData, storages::MemorySession},
 };

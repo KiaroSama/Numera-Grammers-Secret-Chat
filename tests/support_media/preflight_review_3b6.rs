@@ -59,7 +59,7 @@ pub async fn inferred_ogg_probe_is_owned() {
     responsive_probe(Probe::Header).await;
 }
 pub async fn protected_name_checks_keep_error_wrapper() {
-    use grammers_secret_chat::{custody::TransientLimits, error::Error, storage::Storage};
+    use numera_grammers_secret_chat::{custody::TransientLimits, error::Error, storage::Storage};
     for empty_name in [true, false] {
         let store = TestStorage::default();
         let limits = TransientLimits {
@@ -97,7 +97,7 @@ pub async fn protected_name_checks_keep_error_wrapper() {
     }
 }
 async fn queued_options_are_charged() {
-    use grammers_secret_chat::{custody::TransientLimits, error::Error, storage::Storage};
+    use numera_grammers_secret_chat::{custody::TransientLimits, error::Error, storage::Storage};
     struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
     impl Drop for ReleaseOnDrop {
         fn drop(&mut self) {

@@ -1,5 +1,5 @@
 use super::*;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     autosave::AutoSave,
     custody::{CustodyLimits, CustodyStorage},
     enums,
@@ -132,21 +132,21 @@ fn native_metadata_maps_remain_strict_without_losing_legacy_defaults() -> TestRe
 struct ReopenBackend(Arc<Mutex<State>>);
 
 impl Storage for ReopenBackend {
-    fn load(&self) -> grammers_secret_chat::error::Result<Option<State>> {
+    fn load(&self) -> numera_grammers_secret_chat::error::Result<Option<State>> {
         Ok(Some(
             self.0
                 .lock()
-                .map_err(|_| grammers_secret_chat::error::Error::Storage)?
+                .map_err(|_| numera_grammers_secret_chat::error::Error::Storage)?
                 .clone(),
         ))
     }
 
-    fn commit(&mut self, state: &State) -> grammers_secret_chat::error::Result<()> {
+    fn commit(&mut self, state: &State) -> numera_grammers_secret_chat::error::Result<()> {
         state.validate()?;
         *self
             .0
             .lock()
-            .map_err(|_| grammers_secret_chat::error::Error::Storage)? = state.clone();
+            .map_err(|_| numera_grammers_secret_chat::error::Error::Storage)? = state.clone();
         Ok(())
     }
 }

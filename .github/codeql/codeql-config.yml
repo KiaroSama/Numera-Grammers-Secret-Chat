@@ -7,7 +7,7 @@
 # bug teach everyone to scroll past alerts.
 #
 # Production Rust stays in scope, including native tools and SDK supplements.
-name: "grammers-secret-chat Rust CodeQL"
+name: "numera-grammers-secret-chat Rust CodeQL"
 
 paths-ignore:
   - tests

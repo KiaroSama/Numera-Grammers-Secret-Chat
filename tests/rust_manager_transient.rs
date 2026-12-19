@@ -3,7 +3,7 @@
 mod support;
 #[path = "support_manager/transient.rs"]
 mod transient;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     custody::{ProtectedFileStorage, TransientLimits, TransientStorage},
     error::Result,
@@ -243,7 +243,7 @@ async fn malformed_frame_suspends_without_erasing_key_or_advancing_counter() {
 }
 #[test]
 fn protected_close_clears_gap_end_resend_due_and_sets_closed_reason() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         Serializable,
         chat::{Chat, Envelope},
         crypto::SharedKey,
@@ -270,7 +270,7 @@ fn protected_close_clears_gap_end_resend_due_and_sets_closed_reason() {
     let body = framing::wrap(
         DecryptedMessageService {
             random_id: 13,
-            action: grammers_secret_chat::enums::DecryptedMessageAction::Noop,
+            action: numera_grammers_secret_chat::enums::DecryptedMessageAction::Noop,
         }
         .into(),
         46,
@@ -368,7 +368,7 @@ async fn protected_simultaneous_rekeys_converge_without_suspension() {
 }
 #[tokio::test]
 async fn earlier_suspending_handler_prevents_later_delivery() {
-    use grammers_secret_chat::manager::Event;
+    use numera_grammers_secret_chat::manager::Event;
     let (a, b, w, id) = pair(TestStorage::default(), TransientLimits::default()).await;
     let first = a.clone();
     a.on_async("MessageReceived", "suspend", move |event| {
@@ -412,7 +412,7 @@ async fn earlier_suspending_handler_prevents_later_delivery() {
 }
 #[tokio::test]
 async fn protected_delivery_requires_explicit_read_receipt() {
-    use grammers_secret_chat::{
+    use numera_grammers_secret_chat::{
         enums::{DecryptedMessage, DecryptedMessageAction},
         manager::Event,
     };
@@ -435,7 +435,7 @@ async fn protected_delivery_requires_explicit_read_receipt() {
     a.settle().await.unwrap();
     assert_eq!(got.lock().unwrap()[0].ttl, 30);
     let has_read = |world: &World| {
-        world.sent.iter().any(|effect|matches!(grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap().message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::ReadMessages(_))))
+        world.sent.iter().any(|effect|matches!(numera_grammers_secret_chat::framing::unwrap(&effect.outgoing.body).unwrap().message,DecryptedMessage::Service(s)if matches!(s.action,DecryptedMessageAction::ReadMessages(_))))
     };
     assert!(!has_read(&w.lock().unwrap()));
     let identity = got.lock().unwrap()[0].random_id;
@@ -466,8 +466,8 @@ async fn transient_file_preflight_does_not_expose_filename() {
     let error = a
         .send_file(
             7,
-            grammers_secret_chat::media::FileSource::path(dir.path().join(sentinel)),
-            grammers_secret_chat::manager::SendFileOptions::default(),
+            numera_grammers_secret_chat::media::FileSource::path(dir.path().join(sentinel)),
+            numera_grammers_secret_chat::manager::SendFileOptions::default(),
         )
         .await
         .unwrap_err();

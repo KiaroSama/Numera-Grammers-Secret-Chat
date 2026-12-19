@@ -1,7 +1,7 @@
 //! A canceled native upload keeps its blocking source owned until manager stop joins it.
 #[path = "review_timeout_9c5.rs"]
 mod connection_timeout;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::{Chat, ChatState, DhRecord},
     crypto::SharedKey,
     files::FileKey,
@@ -143,7 +143,7 @@ async fn network_wait_cannot_publish_after_stop(
     manager: &SecretChatManager<MemoryStorage, GrammersTransport>,
     model: &Arc<Mutex<super::Model>>,
 ) {
-    use grammers_secret_chat::{grammers_tl_types as tl, media::MediaReference, types};
+    use numera_grammers_secret_chat::{grammers_tl_types as tl, media::MediaReference, types};
     let key = FileKey::new(&[1; 32], &[2; 32]).unwrap();
     let reference = MediaReference::new(
         7,
@@ -197,7 +197,7 @@ async fn network_wait_cannot_publish_after_stop(
         assert!(
             matches!(
                 finished,
-                Ok(Ok(Err(grammers_secret_chat::error::Error::ManagerStopping)))
+                Ok(Ok(Err(numera_grammers_secret_chat::error::Error::ManagerStopping)))
             ),
             "stop must cancel and join the owned transfer awaiting its already queued RPC (in_memory={in_memory})"
         );

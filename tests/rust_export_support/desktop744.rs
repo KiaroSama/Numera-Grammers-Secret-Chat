@@ -1,6 +1,7 @@
 //! Independent public-data assertions for audited Desktop v7.4.4 behavior.
 #![allow(clippy::unwrap_used, dead_code)]
-use grammers_secret_chat::export::{
+use grammers_tl_types::{enums as api, types as raw};
+use numera_grammers_secret_chat::export::{
     format::{DateContext, format_grams_amount},
     html_rich_media::NativeRichMedia,
     html_rich_text::RichHtmlRenderer,
@@ -19,7 +20,6 @@ use grammers_secret_chat::export::{
     parse_rich_text::parse_rich_text,
     tl_value,
 };
-use grammers_tl_types::{enums as api, types as raw};
 use serde_json::{Value, json};
 fn service(action: Action, out: bool, peer: i64) -> (String, Value) {
     let message = Message {
@@ -361,13 +361,14 @@ pub fn html_safety() {
     );
     assert!(refund_html.contains(escaped));
     assert!(!refund_html.contains("<script>"));
-    let oversized_group = grammers_secret_chat::export::html_layout::layout_media_group_geometry(
-        &[(400, 300); 20],
-        430,
-        100,
-        4,
-    )
-    .unwrap();
+    let oversized_group =
+        numera_grammers_secret_chat::export::html_layout::layout_media_group_geometry(
+            &[(400, 300); 20],
+            430,
+            100,
+            4,
+        )
+        .unwrap();
     assert!(oversized_group.is_empty());
     let callback_msg = Message {
         inline_button_rows: vec![vec![HistoryMessageMarkupButton {

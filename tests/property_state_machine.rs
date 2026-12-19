@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     errors::SecretChatError,
     ingress::{
         DurableIngressController, EncryptedIngressStore, IngressLimits, IngressOrigin,
@@ -394,7 +394,7 @@ async fn rekey_completes_after_request_checkpoint_is_reopened() {
         "3995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF",
     ))
     .unwrap();
-    let mut cancelled = grammers_secret_chat::protocol::SecretChat::new(
+    let mut cancelled = numera_grammers_secret_chat::protocol::SecretChat::new(
         i64::from(CHAT),
         8,
         9,
@@ -404,7 +404,7 @@ async fn rekey_completes_after_request_checkpoint_is_reopened() {
     let initial = cancelled.adopt_key(&KEY).unwrap();
     cancelled.configure_dh(2, &prime).unwrap();
     cancelled.start_rekey().unwrap().unwrap();
-    let grammers_secret_chat::protocol::KeyLifecycleState::Rekeying { exchange_id, .. } =
+    let numera_grammers_secret_chat::protocol::KeyLifecycleState::Rekeying { exchange_id, .. } =
         cancelled.key_lifecycle()
     else {
         panic!("start_rekey did not stage an exchange");
@@ -414,7 +414,7 @@ async fn rekey_completes_after_request_checkpoint_is_reopened() {
         assert!(cancelled.handle_rekey_action(&abort).unwrap().is_empty());
         assert_eq!(
             cancelled.key_lifecycle(),
-            grammers_secret_chat::protocol::KeyLifecycleState::Active {
+            numera_grammers_secret_chat::protocol::KeyLifecycleState::Active {
                 fingerprint: initial
             }
         );

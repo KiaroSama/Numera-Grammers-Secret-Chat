@@ -9,7 +9,7 @@ mod files_review885;
 mod flush_review885;
 #[path = "review_updates.rs"]
 mod updates_review;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     grammers_client::{Client, media::Downloadable},
     grammers_mtsender::{InvocationError, SenderPool},
     grammers_session::{

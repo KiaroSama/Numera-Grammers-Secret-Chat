@@ -2,7 +2,7 @@
 #[path = "support_manager/mod.rs"]
 mod support;
 
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     manager::{Event, Options, SecretChatManager},
     storage::{
         EncryptedFileStorage, FileStorage, MemoryStorage, State, Storage,

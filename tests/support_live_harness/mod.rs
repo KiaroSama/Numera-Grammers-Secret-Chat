@@ -4,7 +4,7 @@ mod account;
 pub mod cases;
 mod pump;
 pub use account::{Account, Config};
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     manager::{Event, MessageReceived},
     media::FileSource,
@@ -42,7 +42,7 @@ pub fn nonce() -> TestResult<String> {
         return Ok(code);
     }
     Ok(hex::encode(
-        grammers_secret_chat::crypto::random_bytes::<6>()?,
+        numera_grammers_secret_chat::crypto::random_bytes::<6>()?,
     ))
 }
 pub async fn received(account: &Account, id: i32, expected: &str) -> TestResult<MessageReceived> {
@@ -98,7 +98,7 @@ pub async fn rekey_pair(a: &Account, b: &Account, id: i32) -> TestResult {
                 && !aa.exchange_in_progress
                 && !bb.exchange_in_progress
             {
-                return Ok::<(), grammers_secret_chat::error::Error>(());
+                return Ok::<(), numera_grammers_secret_chat::error::Error>(());
             }
             tokio::select! {
                 () = changed_a => (),

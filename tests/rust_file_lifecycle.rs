@@ -1,6 +1,6 @@
 //! Concurrent atomic file saves retain each other's active staging files.
 #![allow(clippy::unwrap_used)]
-use grammers_secret_chat::files::{FileKey, encrypt_file, save_file};
+use numera_grammers_secret_chat::files::{FileKey, encrypt_file, save_file};
 use std::{
     io::{Cursor, Read},
     sync::mpsc,

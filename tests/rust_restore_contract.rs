@@ -2,7 +2,7 @@
 #[path = "support_protocol/error_context.rs"]
 mod error_context;
 mod support_protocol;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::ChatState,
     protocol::Protocol,
     storage::{FileStorage, State, Storage},
@@ -24,7 +24,7 @@ fn closed_legacy_record_scrubs_keys_and_queues_without_revival() {
     // Create historical bytes only after the current writer has committed a
     // valid snapshot. A live two-key gap without provenance must stay refused.
     old["chats"]["7"]["previous_key"] = serde_json::to_value(
-        grammers_secret_chat::crypto::SharedKey::from_slice(&[9; 256]).unwrap(),
+        numera_grammers_secret_chat::crypto::SharedKey::from_slice(&[9; 256]).unwrap(),
     )
     .unwrap();
     old["chats"]["7"]["gaps"]["3"] = serde_json::to_value(envelope(3, 0, 144, true)).unwrap();
@@ -111,7 +111,7 @@ fn refused_field(field: &str, value: serde_json::Value) {
     std::fs::write(&path, &bytes).unwrap();
     let (transport, _) = manager_support::Fake::pair();
     let world = std::sync::Arc::clone(&transport.world);
-    let result = grammers_secret_chat::manager::SecretChatManager::new(
+    let result = numera_grammers_secret_chat::manager::SecretChatManager::new(
         transport,
         FileStorage::open(&path).unwrap(),
         "11".repeat(32),
@@ -130,12 +130,12 @@ fn refused_field(field: &str, value: serde_json::Value) {
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
 fn corrupt_service_mailbox_refuses_restoration() {
-    use grammers_secret_chat::{Serializable, chat::ServiceDelivery, enums, types};
+    use numera_grammers_secret_chat::{Serializable, chat::ServiceDelivery, enums, types};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("service-state.json");
     let mut c = chat(true, 0);
     c.in_seq_no = 1;
-    let body = grammers_secret_chat::framing::wrap(
+    let body = numera_grammers_secret_chat::framing::wrap(
         types::DecryptedMessageService {
             random_id: 1,
             action: enums::DecryptedMessageAction::Noop,
@@ -150,7 +150,7 @@ fn corrupt_service_mailbox_refuses_restoration() {
     c.service_deliveries.insert(
         0,
         ServiceDelivery {
-            envelope: grammers_secret_chat::chat::Envelope {
+            envelope: numera_grammers_secret_chat::chat::Envelope {
                 body: body.clone(),
                 file: None,
                 date: 1,
@@ -217,12 +217,13 @@ fn corrupt_service_mailbox_refuses_restoration() {
             }
             13 => {
                 c["service_deliveries"] = serde_json::json!({});
-                c["deliveries"]["0"] = serde_json::to_value(grammers_secret_chat::chat::Envelope {
-                    body: body.clone(),
-                    file: None,
-                    date: 1,
-                })
-                .unwrap();
+                c["deliveries"]["0"] =
+                    serde_json::to_value(numera_grammers_secret_chat::chat::Envelope {
+                        body: body.clone(),
+                        file: None,
+                        date: 1,
+                    })
+                    .unwrap();
             }
             _ => unreachable!(),
         }
@@ -230,7 +231,7 @@ fn corrupt_service_mailbox_refuses_restoration() {
         std::fs::write(&path, &bytes).unwrap();
         let (transport, _) = manager_support::Fake::pair();
         let w = transport.world.clone();
-        let result = grammers_secret_chat::manager::SecretChatManager::new(
+        let result = numera_grammers_secret_chat::manager::SecretChatManager::new(
             transport,
             FileStorage::open(&path).unwrap(),
             "11".repeat(32),

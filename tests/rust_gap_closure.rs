@@ -7,7 +7,7 @@ mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
 mod support_protocol;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     Serializable,
     chat::ChatState,
     crypto::SharedKey,
@@ -158,10 +158,10 @@ fn wrong_key(length: usize) {
     assert!(SharedKey::from_slice(&vec![0; length]).is_err());
     // Neither frame API accepts an unvalidated byte string: both require SharedKey.
     assert!(
-        grammers_secret_chat::crypto::decrypt_frame(
+        numera_grammers_secret_chat::crypto::decrypt_frame(
             &key(),
             &frame,
-            grammers_secret_chat::crypto::Direction::Responder
+            numera_grammers_secret_chat::crypto::Direction::Responder
         )
         .is_ok()
     );
@@ -294,7 +294,7 @@ async fn peer_rekey_without_persisted_dh_closes_instead_of_pinning_mailbox() {
     assert!(closed.key.is_none() && closed.service_deliveries.is_empty());
     assert_eq!(
         closed.closed_reason,
-        Some(grammers_secret_chat::error::CloseReason::MissingDh)
+        Some(numera_grammers_secret_chat::error::CloseReason::MissingDh)
     );
     assert_eq!(world.lock().unwrap().discards, vec![(id, false)]);
     manager.stop().await.unwrap();
@@ -338,7 +338,7 @@ async fn failed_local_create(discard_fails: bool) {
     let failure = manager.create(support::peer(2000)).await.unwrap_err();
     assert!(matches!(
         failure,
-        grammers_secret_chat::error::Error::Storage
+        numera_grammers_secret_chat::error::Error::Storage
     ));
     let world = world.lock().unwrap();
     assert_eq!(world.requests.len(), 1);

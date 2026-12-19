@@ -2,12 +2,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use grammers_secret_chat::errors::SecretChatError;
-use grammers_secret_chat::establishment::{SecretChatEstablisher, render_key_visualization_png};
-use grammers_secret_chat::grammers_tl_types as tl;
-use grammers_secret_chat::manager::{BoxFuture, SecretTransport};
-use grammers_secret_chat::protocol::{ChatRole, ChatState};
-use grammers_secret_chat::transport::{
+use numera_grammers_secret_chat::errors::SecretChatError;
+use numera_grammers_secret_chat::establishment::{
+    SecretChatEstablisher, render_key_visualization_png,
+};
+use numera_grammers_secret_chat::grammers_tl_types as tl;
+use numera_grammers_secret_chat::manager::{BoxFuture, SecretTransport};
+use numera_grammers_secret_chat::protocol::{ChatRole, ChatState};
+use numera_grammers_secret_chat::transport::{
     DhConfigData, EncryptedChatWire, EncryptedFileRef, EncryptedFileUpload, EstablishmentTransport,
     GrammersTransport, IncomingWireUpdate,
 };

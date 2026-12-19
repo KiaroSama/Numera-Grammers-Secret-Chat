@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::material::key;
-use grammers_secret_chat::{
+use numera_grammers_secret_chat::{
     chat::{Chat, DhRecord, Exchange},
     crypto,
     dh::SecretExponent,
@@ -254,7 +254,7 @@ pub fn run(case: &str) {
             .into();
             let mut effects = Effects::default();
             rekey::handle(&mut c, &a, &mut effects, NOW).unwrap();
-            assert!(c.outbox.values().any(|row|matches!(grammers_secret_chat::framing::unwrap(&row.body).unwrap().message,enums::DecryptedMessage::Service(s)if matches!(&s.action,enums::DecryptedMessageAction::AbortKey(a)if a.exchange_id==77))));
+            assert!(c.outbox.values().any(|row|matches!(numera_grammers_secret_chat::framing::unwrap(&row.body).unwrap().message,enums::DecryptedMessage::Service(s)if matches!(&s.action,enums::DecryptedMessageAction::AbortKey(a)if a.exchange_id==77))));
             assert!(
                 effects
                     .sends
