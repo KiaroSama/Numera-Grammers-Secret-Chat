@@ -248,6 +248,10 @@ async fn dropped_channel_cursor_machine_commit_preserves_qts_and_permits_encrypt
         seq: 1,
         channels: vec![grammers_session::types::ChannelState { id: 43, pts: 0 }],
     });
+    // Mirror startup catch-up after account-wide DifferenceEmpty completes so
+    // only Channel(43) remains in recovery and live qts=41 applies immediately.
+    let _ =
+        machine.apply_difference(tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into());
     let baseline = machine.durable_checkpoint().unwrap();
     ingress.prepare(&pool.handle, Some(baseline)).await.unwrap();
     ingress.core.lock().unwrap().verified = true;

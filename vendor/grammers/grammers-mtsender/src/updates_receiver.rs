@@ -538,6 +538,7 @@ mod tests {
 
     struct TestHook {
         checkpoint: Mutex<Vec<u8>>,
+        pending: Mutex<Vec<UpdatesLike>>,
         notify: Arc<Notify>,
         active_permits: Arc<AtomicUsize>,
         cancelled_permits: Arc<AtomicUsize>,
@@ -551,6 +552,7 @@ mod tests {
         ) -> Self {
             Self {
                 checkpoint: Mutex::new(checkpoint),
+                pending: Mutex::new(Vec::new()),
                 notify: Arc::new(Notify::new()),
                 active_permits,
                 cancelled_permits,
@@ -559,11 +561,17 @@ mod tests {
     }
 
     impl crate::DurableIngressHook for TestHook {
-        fn stage_live(&self, _dc_id: i32, _input: &UpdatesLike) -> Result<(), IngressRefused> {
+        fn stage_live(&self, _dc_id: i32, input: &UpdatesLike) -> Result<(), IngressRefused> {
+            let raw = grammers_session::updates::durable::encode_live(input)
+                .map_err(|_| IngressRefused)?;
+            let decoded = grammers_session::updates::durable::decode_live(&raw)
+                .map_err(|_| IngressRefused)?;
+            self.pending.lock().unwrap().push(decoded);
+            self.notify.notify_one();
             Ok(())
         }
         fn pending_live(&self) -> Result<Vec<UpdatesLike>, IngressRefused> {
-            Ok(Vec::new())
+            Ok(std::mem::take(&mut *self.pending.lock().unwrap()))
         }
         fn receipt_notification(&self) -> Arc<Notify> {
             Arc::clone(&self.notify)
@@ -597,10 +605,24 @@ mod tests {
             &self,
             _permit: u64,
             _dc_id: i32,
-            _request: &[u8],
-            _response: &[u8],
+            request: &[u8],
+            response: &[u8],
         ) -> Result<(), IngressRefused> {
             self.active_permits.fetch_sub(1, Ordering::AcqRel);
+            let id = u32::from_le_bytes(request[..4].try_into().map_err(|_| IngressRefused)?);
+            if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID {
+                let diff = tl::enums::updates::Difference::from_bytes(response)
+                    .map_err(|_| IngressRefused)?;
+                let mut guard = self.checkpoint.lock().unwrap();
+                let mut machine =
+                    MessageBoxes::from_durable_checkpoint(&guard).map_err(|_| IngressRefused)?;
+                machine
+                    .begin_durable_difference(None)
+                    .map_err(|_| IngressRefused)?;
+                let _ = machine.apply_difference(diff);
+                *guard = machine.durable_checkpoint().map_err(|_| IngressRefused)?;
+                self.notify.notify_one();
+            }
             Ok(())
         }
         fn cancel_request(&self, _permit: u64) {
@@ -725,16 +747,15 @@ mod tests {
             .unwrap();
             tx.send(encrypted_update(41, 2)).await.unwrap();
             tx.send(encrypted_update(42, 3)).await.unwrap();
-            let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
-                .await
-                .unwrap()
-                .expect("non-fatal channel diff error must not abort UpdatesReceiver");
-            let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
-                .await
-                .unwrap()
-                .expect("subsequent encrypted update must arrive");
-            assert_eq!(first.0.len(), 1);
-            assert_eq!(second.0.len(), 1);
+            let mut delivered = 0;
+            while delivered < 2 {
+                let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                    .await
+                    .unwrap()
+                    .expect("non-fatal channel diff error must not abort UpdatesReceiver");
+                delivered += batch.0.len();
+            }
+            assert_eq!(delivered, 2);
             assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
             let state = receiver.message_box.session_state();
             assert!(state.channels.is_empty(), "{name}");
@@ -788,16 +809,15 @@ mod tests {
             .unwrap();
             tx.send(encrypted_update(41, 2)).await.unwrap();
             tx.send(encrypted_update(42, 3)).await.unwrap();
-            let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
-                .await
-                .unwrap()
-                .expect("non-fatal channel diff error must not abort UpdatesReceiver");
-            let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
-                .await
-                .unwrap()
-                .expect("subsequent encrypted update must arrive");
-            assert_eq!(first.0.len(), 1);
-            assert_eq!(second.0.len(), 1);
+            let mut delivered = 0;
+            while delivered < 2 {
+                let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                    .await
+                    .unwrap()
+                    .expect("non-fatal channel diff error must not abort UpdatesReceiver");
+                delivered += batch.0.len();
+            }
+            assert_eq!(delivered, 2);
             assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
             let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
                 .unwrap()
