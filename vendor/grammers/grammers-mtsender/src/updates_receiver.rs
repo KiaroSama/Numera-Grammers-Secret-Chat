@@ -229,6 +229,13 @@ impl UpdatesReceiver {
             }
 
             if let Some(request) = get_diff {
+                // Account-wide `updates.getDifference` carries `Key::Secondary` (`qts`,
+                // encrypted secret-chat updates), and `DurableIngress` forbids
+                // `updates.getState` resets on non-pristine checkpoints. Keep
+                // `PERSISTENT_TIMESTAMP_EMPTY` / `PERSISTENT_TIMESTAMP_INVALID`
+                // fail-closed here so encrypted updates cannot be silently lost;
+                // `InvocationPermit::drop` cancels the permit cleanly without
+                // faulting custody or mutating the checkpoint.
                 let response = self.invoke(&request).await?;
                 if self.durable.is_some() {
                     self.refresh_durable().await?;
@@ -272,12 +279,38 @@ impl UpdatesReceiver {
                         }
                         continue;
                     }
-                    Err(e) if e.is("CHANNEL_PRIVATE") => {
-                        info!("Account is now banned from channel difference");
-                        {
-                            self.end_channel_difference(channel_id, PrematureEndReason::Banned)
-                                .await?;
-                        }
+                    Err(e)
+                        if e.is("PERSISTENT_TIMESTAMP_EMPTY")
+                            || e.is("PERSISTENT_TIMESTAMP_INVALID") =>
+                    {
+                        // An empty or invalid channel pts will fail on every retry with
+                        // the same cursor; drop the stale channel entry so account updates
+                        // continue without spinning, and let future live updates re-seed it.
+                        warn!(
+                            rpc_error = match &e {
+                                InvocationError::Rpc(rpc) => rpc.name.as_str(),
+                                _ => "PERSISTENT_TIMESTAMP",
+                            },
+                            "Channel difference cursor rejected by Telegram; dropping stale channel cursor"
+                        );
+                        self.end_channel_difference(channel_id, PrematureEndReason::Banned)
+                            .await?;
+                        continue;
+                    }
+                    Err(e)
+                        if e.is("CHANNEL_PRIVATE")
+                            || e.is("CHANNEL_INVALID")
+                            || e.is("CHANNEL_PUBLIC_GROUP_NA") =>
+                    {
+                        info!(
+                            rpc_error = match &e {
+                                InvocationError::Rpc(rpc) => rpc.name.as_str(),
+                                _ => "CHANNEL_UNAVAILABLE",
+                            },
+                            "Channel is inaccessible for channel difference; dropping channel cursor"
+                        );
+                        self.end_channel_difference(channel_id, PrematureEndReason::Banned)
+                            .await?;
                         continue;
                     }
                     Err(InvocationError::Rpc(rpc_error)) if rpc_error.code == 500 => {
@@ -484,5 +517,343 @@ impl UpdatesReceiver {
 impl Drop for UpdatesReceiver {
     fn drop(&mut self) {
         self.handle.release_durable_receiver();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RpcError, SenderPool};
+    use grammers_session::{
+        Session,
+        storages::MemorySession,
+        types::{ChannelState, PeerAuth, PeerId, PeerInfo, UpdateState, UpdatesState},
+    };
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    struct TestHook {
+        checkpoint: Mutex<Vec<u8>>,
+        notify: Arc<Notify>,
+        active_permits: Arc<AtomicUsize>,
+        cancelled_permits: Arc<AtomicUsize>,
+    }
+
+    impl TestHook {
+        fn new(
+            checkpoint: Vec<u8>,
+            active_permits: Arc<AtomicUsize>,
+            cancelled_permits: Arc<AtomicUsize>,
+        ) -> Self {
+            Self {
+                checkpoint: Mutex::new(checkpoint),
+                notify: Arc::new(Notify::new()),
+                active_permits,
+                cancelled_permits,
+            }
+        }
+    }
+
+    impl crate::DurableIngressHook for TestHook {
+        fn stage_live(&self, _dc_id: i32, _input: &UpdatesLike) -> Result<(), IngressRefused> {
+            Ok(())
+        }
+        fn pending_live(&self) -> Result<Vec<UpdatesLike>, IngressRefused> {
+            Ok(Vec::new())
+        }
+        fn receipt_notification(&self) -> Arc<Notify> {
+            Arc::clone(&self.notify)
+        }
+        fn restore(&self) -> Result<Vec<u8>, IngressRefused> {
+            Ok(self.checkpoint.lock().unwrap().clone())
+        }
+        fn replay(&self) -> Result<Vec<(u64, UpdateAndPeers)>, IngressRefused> {
+            Ok(Vec::new())
+        }
+        fn commit(
+            &self,
+            before: &[u8],
+            after: &[u8],
+            _kind: IngressReceiptKind,
+            _envelope: &[u8],
+            _output: &UpdateAndPeers,
+        ) -> Result<Option<u64>, IngressRefused> {
+            let mut guard = self.checkpoint.lock().unwrap();
+            if guard.as_slice() != before {
+                return Err(IngressRefused);
+            }
+            *guard = after.to_vec();
+            Ok(None)
+        }
+        fn guard_request(&self, _dc_id: i32, _body: &[u8]) -> Result<u64, IngressRefused> {
+            self.active_permits.fetch_add(1, Ordering::AcqRel);
+            Ok(1)
+        }
+        fn guard_result(
+            &self,
+            _permit: u64,
+            _dc_id: i32,
+            _request: &[u8],
+            _response: &[u8],
+        ) -> Result<(), IngressRefused> {
+            self.active_permits.fetch_sub(1, Ordering::AcqRel);
+            Ok(())
+        }
+        fn cancel_request(&self, _permit: u64) {
+            self.active_permits.fetch_sub(1, Ordering::AcqRel);
+            self.cancelled_permits.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    async fn build_session(channel_pts: i32) -> Arc<MemorySession> {
+        let session = Arc::new(MemorySession::default());
+        session.set_home_dc_id(2).await.unwrap();
+        session
+            .cache_peer(PeerInfo::User {
+                id: 7,
+                auth: Some(PeerAuth::from_hash(11)),
+                bot: Some(false),
+                is_self: Some(true),
+            })
+            .await
+            .unwrap();
+        session
+            .cache_peer(PeerInfo::Channel {
+                id: 43,
+                auth: Some(PeerAuth::from_hash(99)),
+                kind: None,
+            })
+            .await
+            .unwrap();
+        session
+            .set_update_state(UpdateState::All(UpdatesState {
+                pts: 10,
+                qts: 40,
+                date: 123,
+                seq: 1,
+                channels: vec![ChannelState {
+                    id: 43,
+                    pts: channel_pts,
+                }],
+            }))
+            .await
+            .unwrap();
+        session
+    }
+
+    fn encrypted_update(qts: i32, seq: i32) -> UpdatesLike {
+        UpdatesLike::Updates(
+            tl::types::Updates {
+                updates: vec![
+                    tl::types::UpdateNewEncryptedMessage {
+                        message: tl::types::EncryptedMessageService {
+                            random_id: qts as i64,
+                            chat_id: 7,
+                            date: 124,
+                            bytes: vec![qts as u8],
+                        }
+                        .into(),
+                        qts,
+                    }
+                    .into(),
+                ],
+                users: vec![],
+                chats: vec![],
+                date: 124,
+                seq,
+            }
+            .into(),
+        )
+    }
+
+    fn empty_diff_bytes() -> Vec<u8> {
+        let diff: tl::enums::updates::Difference =
+            tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into();
+        diff.to_bytes()
+    }
+
+    fn rpc_err(code: i32, name: &'static str) -> InvocationError {
+        InvocationError::Rpc(RpcError {
+            code,
+            name: name.to_string(),
+            value: None,
+            caused_by: None,
+        })
+    }
+
+    const NON_FATAL_CHANNEL_ERRORS: &[(i32, &str)] = &[
+        (400, "PERSISTENT_TIMESTAMP_EMPTY"),
+        (400, "PERSISTENT_TIMESTAMP_INVALID"),
+        (400, "CHANNEL_INVALID"),
+        (403, "CHANNEL_PUBLIC_GROUP_NA"),
+        (400, "CHANNEL_PRIVATE"),
+    ];
+
+    #[tokio::test]
+    async fn channel_difference_non_fatal_errors_drop_cursor_without_aborting_without_durable() {
+        for &(code, name) in NON_FATAL_CHANNEL_ERRORS {
+            let session = build_session(0).await;
+            let pool = SenderPool::new(session, 123);
+            let channel_calls = Arc::new(AtomicUsize::new(0));
+            let calls = Arc::clone(&channel_calls);
+            let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+                let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+                if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID
+                {
+                    Ok(empty_diff_bytes())
+                } else if id
+                    == <tl::functions::updates::GetChannelDifference as tl::Identifiable>::CONSTRUCTOR_ID
+                {
+                    calls.fetch_add(1, Ordering::AcqRel);
+                    Err(rpc_err(code, name))
+                } else {
+                    panic!("unexpected constructor id: {id:#x}");
+                }
+            });
+            let (tx, rx) = mpsc::channel(4);
+            let mut receiver = UpdatesReceiver::create(
+                pool.handle.thin.clone(),
+                pool.handle.session.clone(),
+                rx,
+                UpdatesConfiguration { catch_up: true },
+            )
+            .await
+            .unwrap();
+            tx.send(encrypted_update(41, 2)).await.unwrap();
+            tx.send(encrypted_update(42, 3)).await.unwrap();
+            let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                .await
+                .unwrap()
+                .expect("non-fatal channel diff error must not abort UpdatesReceiver");
+            let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                .await
+                .unwrap()
+                .expect("subsequent encrypted update must arrive");
+            assert_eq!(first.0.len(), 1);
+            assert_eq!(second.0.len(), 1);
+            assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
+            let state = receiver.message_box.session_state();
+            assert!(state.channels.is_empty(), "{name}");
+            assert_eq!((state.pts, state.qts), (10, 42), "{name}");
+            let _ = pool.handle.quit();
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_difference_non_fatal_errors_preserve_durable_ingress_and_avoid_retry_loop() {
+        for &(code, name) in NON_FATAL_CHANNEL_ERRORS {
+            let session = build_session(0).await;
+            let baseline = MessageBoxes::load(session.updates_state().await.unwrap())
+                .durable_checkpoint()
+                .unwrap();
+            let pool = SenderPool::new(session, 123);
+            let active_permits = Arc::new(AtomicUsize::new(0));
+            let cancelled_permits = Arc::new(AtomicUsize::new(0));
+            let hook = Arc::new(TestHook::new(
+                baseline,
+                Arc::clone(&active_permits),
+                Arc::clone(&cancelled_permits),
+            ));
+            pool.handle
+                .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+                .unwrap();
+            let channel_calls = Arc::new(AtomicUsize::new(0));
+            let calls = Arc::clone(&channel_calls);
+            let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+                let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+                if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID
+                {
+                    Ok(empty_diff_bytes())
+                } else if id
+                    == <tl::functions::updates::GetChannelDifference as tl::Identifiable>::CONSTRUCTOR_ID
+                {
+                    calls.fetch_add(1, Ordering::AcqRel);
+                    Err(rpc_err(code, name))
+                } else {
+                    panic!("unexpected constructor id: {id:#x}");
+                }
+            });
+            let (tx, rx) = mpsc::channel(4);
+            let mut receiver = UpdatesReceiver::create(
+                pool.handle.thin.clone(),
+                pool.handle.session.clone(),
+                rx,
+                UpdatesConfiguration { catch_up: true },
+            )
+            .await
+            .unwrap();
+            tx.send(encrypted_update(41, 2)).await.unwrap();
+            tx.send(encrypted_update(42, 3)).await.unwrap();
+            let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                .await
+                .unwrap()
+                .expect("non-fatal channel diff error must not abort UpdatesReceiver");
+            let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+                .await
+                .unwrap()
+                .expect("subsequent encrypted update must arrive");
+            assert_eq!(first.0.len(), 1);
+            assert_eq!(second.0.len(), 1);
+            assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
+            let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+                .unwrap()
+                .session_state();
+            assert!(persisted.channels.is_empty(), "{name}");
+            assert_eq!((persisted.pts, persisted.qts), (10, 42), "{name}");
+            drop(receiver);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(active_permits.load(Ordering::Acquire), 0, "{name}");
+            assert_eq!(cancelled_permits.load(Ordering::Acquire), 1, "{name}");
+            let _ = pool.handle.quit();
+        }
+    }
+
+    #[tokio::test]
+    async fn account_difference_persistent_timestamp_empty_fails_closed_under_durable_ingress() {
+        let session = build_session(5).await;
+        let baseline = MessageBoxes::load(session.updates_state().await.unwrap())
+            .durable_checkpoint()
+            .unwrap();
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            baseline.clone(),
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let _runner = pool
+            .runner
+            .spawn_mock_rpc(move |_dc, _body| Err(rpc_err(400, "PERSISTENT_TIMESTAMP_EMPTY")));
+        let (_tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: true },
+        )
+        .await
+        .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .expect_err("account-wide getDifference error must remain fail-closed");
+        assert!(err.is("PERSISTENT_TIMESTAMP_EMPTY"));
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (10, 40));
+        assert_eq!(persisted.channels.len(), 1);
+        assert_eq!(active_permits.load(Ordering::Acquire), 0);
+        assert_eq!(cancelled_permits.load(Ordering::Acquire), 1);
+        drop(receiver);
+        let _ = pool.handle.quit();
     }
 }

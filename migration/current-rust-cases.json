@@ -2357,7 +2357,9 @@
     "unittests src/lib.rs::ingress::difference_qts_tests::negative_qts_difference_and_slice_fail_closed",
     "unittests src/lib.rs::ingress::difference_qts_tests::zero_qts_difference_with_encrypted_messages_preserves_frontier_and_captures_batch",
     "unittests src/lib.rs::ingress::difference_qts_tests::zero_qts_difference_with_higher_secondary_update_advances_frontier",
-    "unittests src/lib.rs::ingress::tests::negative_difference_qts_and_direct_commit_rewind_still_refuse"
+    "unittests src/lib.rs::ingress::tests::negative_difference_qts_and_direct_commit_rewind_still_refuse",
+    "unittests src/lib.rs::ingress::difference_qts_tests::dropped_channel_cursor_machine_commit_preserves_qts_and_permits_encrypted_ingress",
+    "unittests src/lib.rs::ingress::difference_qts_tests::canceled_account_difference_request_leaves_durable_ingress_healthy"
   ],
   "platform_excluded": {
     "rust-windows-2025-x86_64-1.100.1-release": [

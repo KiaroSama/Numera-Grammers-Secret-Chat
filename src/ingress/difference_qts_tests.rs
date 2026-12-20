@@ -234,3 +234,89 @@ async fn direct_commit_qts_rewind_still_fails_closed_in_ledger() {
     assert_eq!(ingress.checkpoint().unwrap(), before);
     assert!(ingress.is_failed());
 }
+
+#[tokio::test]
+async fn dropped_channel_cursor_machine_commit_preserves_qts_and_permits_encrypted_ingress() {
+    use super::test_fixture::{live, unprepared};
+    use grammers_session::updates::PrematureEndReason;
+
+    let (_dir, ingress, pool, _baseline) = unprepared(32);
+    let mut machine = MessageBoxes::load(grammers_session::types::UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![grammers_session::types::ChannelState { id: 43, pts: 0 }],
+    });
+    let baseline = machine.durable_checkpoint().unwrap();
+    ingress.prepare(&pool.handle, Some(baseline)).await.unwrap();
+    ingress.core.lock().unwrap().verified = true;
+
+    let channel_req = tl::functions::updates::GetChannelDifference {
+        force: false,
+        channel: tl::types::InputChannel {
+            channel_id: 43,
+            access_hash: 99,
+        }
+        .into(),
+        filter: tl::enums::ChannelMessagesFilter::Empty,
+        pts: 0,
+        limit: 100,
+    }
+    .to_bytes();
+    let permit = ingress.guard_request(2, &channel_req).unwrap();
+    ingress.cancel_request(permit);
+
+    let before = ingress.checkpoint().unwrap();
+    machine = MessageBoxes::from_durable_checkpoint(&before).unwrap();
+    machine.end_channel_difference_for(43, PrematureEndReason::Banned);
+    let after = machine.durable_checkpoint().unwrap();
+    ingress
+        .commit(
+            &before,
+            &after,
+            IngressReceiptKind::Machine,
+            &[],
+            &Default::default(),
+        )
+        .unwrap();
+
+    assert!(!ingress.is_failed());
+    assert!(ingress.core.lock().unwrap().issued.is_empty());
+    let state = state_of(&ingress);
+    assert!(state.channels.is_empty());
+    assert_eq!((state.pts, state.qts), (10, 40));
+
+    let live_update = live(41, 2, b"after-channel-drop".to_vec());
+    let envelope = grammers_session::updates::durable::encode_live(&live_update).unwrap();
+    let mut next_box = MessageBoxes::from_durable_checkpoint(&after).unwrap();
+    let output = next_box.process_updates(live_update).unwrap();
+    let after_live = next_box.durable_checkpoint().unwrap();
+    let receipt = ingress
+        .commit(
+            &after,
+            &after_live,
+            IngressReceiptKind::Live,
+            &envelope,
+            &output,
+        )
+        .unwrap();
+    assert!(receipt.is_some());
+    assert!(!ingress.is_failed());
+    assert_eq!(state_of(&ingress).qts, 41);
+    let replayed = ingress.replay().unwrap();
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0].1.0.len(), 1);
+}
+
+#[tokio::test]
+async fn canceled_account_difference_request_leaves_durable_ingress_healthy() {
+    let (_dir, ingress, _pool) = fixture(32).await;
+    let before = ingress.checkpoint().unwrap();
+    let req = request(40).to_bytes();
+    let permit = ingress.guard_request(2, &req).unwrap();
+    ingress.cancel_request(permit);
+    assert_eq!(ingress.checkpoint().unwrap(), before);
+    assert!(!ingress.is_failed());
+    assert!(ingress.core.lock().unwrap().issued.is_empty());
+}

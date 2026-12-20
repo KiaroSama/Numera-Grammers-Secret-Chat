@@ -5,6 +5,13 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.2 - 2026-12-21
+
+### Fixed
+
+- Handle non-fatal per-channel `updates.getChannelDifference` RPC errors (`PERSISTENT_TIMESTAMP_EMPTY`, `PERSISTENT_TIMESTAMP_INVALID`, `CHANNEL_INVALID`, and `CHANNEL_PUBLIC_GROUP_NA`) in `UpdatesReceiver::next` by dropping the stale or inaccessible channel cursor via `PrematureEndReason::Banned` instead of aborting the entire account update stream or spinning in a retry loop. Logs record only the static RPC error name.
+- Document and test that account-wide `updates.getDifference` remains fail-closed on `PERSISTENT_TIMESTAMP_EMPTY` / `PERSISTENT_TIMESTAMP_INVALID` under `DurableIngress`, preserving the checkpoint and canceling the in-flight permit cleanly so encrypted updates cannot be silently lost.
+
 ## 0.9.1 - 2026-12-20
 
 ### Fixed

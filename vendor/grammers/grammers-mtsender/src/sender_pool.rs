@@ -805,3 +805,26 @@ impl fmt::Debug for Request {
         }
     }
 }
+
+#[cfg(test)]
+impl SenderPoolRunner {
+    pub(crate) fn spawn_mock_rpc(
+        mut self,
+        mut handler: impl FnMut(i32, &[u8]) -> Result<Vec<u8>, InvocationError> + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            while let Some(request) = self.request_rx.recv().await {
+                match request {
+                    Request::Invoke { dc_id, body, tx } => {
+                        let _ = tx.send(handler(dc_id, &body));
+                    }
+                    Request::CheckRetry { error, tx, .. } => {
+                        let _ = tx.send(ControlFlow::Break(error));
+                    }
+                    Request::Disconnect { .. } => {}
+                    Request::Quit => break,
+                }
+            }
+        })
+    }
+}
