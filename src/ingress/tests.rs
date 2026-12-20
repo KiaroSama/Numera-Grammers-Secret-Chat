@@ -725,11 +725,11 @@ async fn zero_qts_difference_without_encrypted_messages_preserves_held_frontier(
     assert!(!ingress.is_failed());
 }
 #[tokio::test]
-async fn real_qts_regression_or_zero_qts_with_encrypted_messages_still_refuses() {
+async fn negative_difference_qts_and_direct_commit_rewind_still_refuse() {
     let (_dir, ingress, _pool) = fixture(32).await;
     let before = ingress.checkpoint().unwrap();
     let req = request(40).to_bytes();
-    let regressed: tl::enums::updates::Difference = tl::types::updates::Difference {
+    let negative: tl::enums::updates::Difference = tl::types::updates::Difference {
         topics: None,
         new_messages: vec![],
         new_encrypted_messages: vec![],
@@ -738,7 +738,7 @@ async fn real_qts_regression_or_zero_qts_with_encrypted_messages_still_refuses()
         users: vec![],
         state: tl::types::updates::State {
             pts: 15,
-            qts: 39,
+            qts: -1,
             date: 124,
             seq: 2,
             unread_count: 0,
@@ -749,7 +749,7 @@ async fn real_qts_regression_or_zero_qts_with_encrypted_messages_still_refuses()
     let permit = ingress.guard_request(2, &req).unwrap();
     assert!(
         ingress
-            .guard_result(permit, 2, &req, &regressed.to_bytes())
+            .guard_result(permit, 2, &req, &negative.to_bytes())
             .is_err()
     );
     assert_eq!(ingress.checkpoint().unwrap(), before);
@@ -757,11 +757,24 @@ async fn real_qts_regression_or_zero_qts_with_encrypted_messages_still_refuses()
 
     let (_dir, ingress, _pool) = fixture(32).await;
     let before = ingress.checkpoint().unwrap();
-    let zero_with_encrypted = difference(0);
-    let permit = ingress.guard_request(2, &req).unwrap();
+    let mut regressed_box = MessageBoxes::new();
+    regressed_box.set_state(tl::types::updates::State {
+        pts: 10,
+        qts: 39,
+        date: 124,
+        seq: 2,
+        unread_count: 0,
+    });
+    let after = regressed_box.durable_checkpoint().unwrap();
     assert!(
         ingress
-            .guard_result(permit, 2, &req, &zero_with_encrypted.to_bytes())
+            .commit(
+                &before,
+                &after,
+                IngressReceiptKind::Difference,
+                &[],
+                &Default::default()
+            )
             .is_err()
     );
     assert_eq!(ingress.checkpoint().unwrap(), before);

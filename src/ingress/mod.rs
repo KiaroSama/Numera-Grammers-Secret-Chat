@@ -21,6 +21,8 @@ mod bootstrap_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod difference_qts_tests;
+#[cfg(test)]
 mod strong_tests;
 #[cfg(test)]
 mod test_fixture;

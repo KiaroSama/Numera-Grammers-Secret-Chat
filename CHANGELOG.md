@@ -5,6 +5,14 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.1 - 2026-12-20
+
+### Fixed
+
+- Preserve monotonic `qts` across `updates.difference` and `updates.differenceSlice` in `MessageBoxes::apply_difference_type` whenever `state.qts >= 0` (matching TDLib `PtsManager` and Telegram Desktop `Updates::setState`), including when `new_encrypted_messages` or `Key::Secondary` updates are present. Emitted `MessageBox::Secondary` states now match the monotonic `effective_qts` frontier.
+- Explicitly fail closed in `DurableIngressHook::guard_result` when `updates.difference` or `updates.differenceSlice` carries any negative state counter (`pts`, `qts`, `date`, or `seq < 0`).
+- Emit non-secret numeric sequence counters in `DurableIngress` logs when monotonic `qts` preservation activates or when `Ledger::capture` rejects `sequence_qts` or `sequence_pts`.
+
 ## 0.9.0 - 2026-12-19
 
 ### Changed

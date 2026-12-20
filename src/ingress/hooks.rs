@@ -216,6 +216,8 @@ impl DurableIngressHook for DurableIngress {
             Request::Channel(_) => "channel",
             _ => "other",
         };
+        let before_qts = machine.session_state().qts;
+        let mut diff_meta = None;
         let (kind, output) = match request_kind {
             Request::State => {
                 if !core.verified
@@ -255,21 +257,59 @@ impl DurableIngressHook for DurableIngress {
                 }
                 let response = requests::decode::<tl::enums::updates::Difference>(response)
                     .map_err(|_| refuse("guard_result:decode_difference"))?;
-                if matches!(
-                    response,
-                    tl::enums::updates::Difference::TooLong(ref diff)
-                        if diff.pts < 0 || diff.pts < machine.session_state().pts
-                ) {
-                    core.failed = true;
-                    return Err(refuse("guard_result:difference_too_long_regression"));
+                match &response {
+                    tl::enums::updates::Difference::Difference(diff) => {
+                        let tl::enums::updates::State::State(state) = &diff.state;
+                        if state.pts < 0 || state.qts < 0 || state.date < 0 || state.seq < 0 {
+                            core.failed = true;
+                            return Err(refuse("guard_result:difference_negative_state"));
+                        }
+                        diff_meta = Some((
+                            false,
+                            state.qts,
+                            diff.new_encrypted_messages.len(),
+                            diff.other_updates.len(),
+                        ));
+                    }
+                    tl::enums::updates::Difference::Slice(diff) => {
+                        let tl::enums::updates::State::State(state) = &diff.intermediate_state;
+                        if state.pts < 0 || state.qts < 0 || state.date < 0 || state.seq < 0 {
+                            core.failed = true;
+                            return Err(refuse("guard_result:difference_negative_state"));
+                        }
+                        diff_meta = Some((
+                            true,
+                            state.qts,
+                            diff.new_encrypted_messages.len(),
+                            diff.other_updates.len(),
+                        ));
+                    }
+                    tl::enums::updates::Difference::TooLong(diff)
+                        if diff.pts < 0 || diff.pts < machine.session_state().pts =>
+                    {
+                        core.failed = true;
+                        return Err(refuse("guard_result:difference_too_long_regression"));
+                    }
+                    _ => {}
                 }
                 machine
                     .begin_durable_difference(None)
                     .map_err(|_| refuse("guard_result:begin_difference"))?;
-                (
-                    IngressReceiptKind::Difference,
-                    machine.apply_difference(response),
-                )
+                let output = machine.apply_difference(response);
+                if let Some((is_slice, state_qts, encrypted_count, other_updates_count)) = diff_meta
+                    && state_qts < before_qts
+                {
+                    tracing::info!(
+                        is_slice,
+                        before_qts,
+                        state_qts,
+                        after_qts = machine.session_state().qts,
+                        encrypted_count,
+                        other_updates_count,
+                        "DurableIngress preserved monotonic qts across difference"
+                    );
+                }
+                (IngressReceiptKind::Difference, output)
             }
             Request::Channel(request) => {
                 let tl::enums::InputChannel::Channel(channel) = request.channel else {

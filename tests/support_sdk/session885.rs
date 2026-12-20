@@ -185,6 +185,132 @@ pub fn run(request: &tl::functions::messages::SendMessage) {
                 (15, 40, 124, 2)
             );
         }),
+        (
+            "zero_qts_difference_with_encrypted_and_secondary_updates_monotonic",
+            |_| {
+                let mut machine = MessageBoxes::load(UpdatesState {
+                    pts: 10,
+                    qts: 40,
+                    date: 123,
+                    seq: 1,
+                    channels: vec![],
+                });
+                let output = machine.apply_difference(
+                    tl::types::updates::Difference {
+                        topics: None,
+                        new_messages: vec![],
+                        new_encrypted_messages: vec![
+                            tl::types::EncryptedMessageService {
+                                random_id: 91,
+                                chat_id: 7,
+                                date: 124,
+                                bytes: b"enc".to_vec(),
+                            }
+                            .into(),
+                        ],
+                        other_updates: vec![
+                            tl::types::UpdateChannelParticipant {
+                                via_chatlist: false,
+                                channel_id: 43,
+                                date: 124,
+                                actor_id: 7,
+                                user_id: 8,
+                                prev_participant: None,
+                                new_participant: None,
+                                invite: None,
+                                qts: 42,
+                            }
+                            .into(),
+                        ],
+                        chats: vec![],
+                        users: vec![],
+                        state: tl::types::updates::State {
+                            pts: 15,
+                            qts: 0,
+                            date: 124,
+                            seq: 2,
+                            unread_count: 0,
+                        }
+                        .into(),
+                    }
+                    .into(),
+                );
+                let actual = machine.session_state();
+                assert_eq!(
+                    (actual.pts, actual.qts, actual.date, actual.seq),
+                    (15, 42, 124, 2)
+                );
+                assert!(output.0.iter().any(|(update, state)| {
+                    matches!(update, tl::enums::Update::NewEncryptedMessage(_))
+                        && matches!(state.message_box, Some(MessageBox::Secondary { qts: 42 }))
+                }));
+            },
+        ),
+        (
+            "lower_positive_qts_difference_slice_preserves_held_qts",
+            |_| {
+                let mut machine = MessageBoxes::load(UpdatesState {
+                    pts: 10,
+                    qts: 40,
+                    date: 123,
+                    seq: 1,
+                    channels: vec![],
+                });
+                let _ = machine.apply_difference(
+                    tl::types::updates::DifferenceSlice {
+                        topics: None,
+                        new_messages: vec![],
+                        new_encrypted_messages: vec![],
+                        other_updates: vec![],
+                        chats: vec![],
+                        users: vec![],
+                        intermediate_state: tl::types::updates::State {
+                            pts: 14,
+                            qts: 35,
+                            date: 124,
+                            seq: 2,
+                            unread_count: 0,
+                        }
+                        .into(),
+                    }
+                    .into(),
+                );
+                let actual = machine.session_state();
+                assert_eq!(
+                    (actual.pts, actual.qts, actual.date, actual.seq),
+                    (14, 40, 124, 2)
+                );
+            },
+        ),
+        ("negative_qts_difference_does_not_preserve_held_qts", |_| {
+            let mut machine = MessageBoxes::load(UpdatesState {
+                pts: 10,
+                qts: 40,
+                date: 123,
+                seq: 1,
+                channels: vec![],
+            });
+            let _ = machine.apply_difference(
+                tl::types::updates::Difference {
+                    topics: None,
+                    new_messages: vec![],
+                    new_encrypted_messages: vec![],
+                    other_updates: vec![],
+                    chats: vec![],
+                    users: vec![],
+                    state: tl::types::updates::State {
+                        pts: 15,
+                        qts: -1,
+                        date: 124,
+                        seq: 2,
+                        unread_count: 0,
+                    }
+                    .into(),
+                }
+                .into(),
+            );
+            assert_eq!(machine.session_state().qts, -1);
+        }),
         ("channel_short_sent", |request| {
             for peer in [
                 tl::types::InputPeerChannel {

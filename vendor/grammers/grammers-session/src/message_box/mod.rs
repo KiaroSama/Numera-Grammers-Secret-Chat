@@ -737,20 +737,29 @@ impl MessageBoxes {
         self.date = state.date;
         self.seq = state.seq;
         self.set_pts(Key::Common, state.pts);
-        let preserve_qts = state.qts == NO_PTS
-            && new_encrypted_messages.is_empty()
-            && self
+        // TDLib PtsManager treats qts == 0 as a non-checkpoint sentinel even when
+        // new_encrypted_messages are present, and Telegram Desktop Updates::setState
+        // only advances qts monotonically (if (qts && _updatesQts < qts)). Preserve
+        // the held secondary frontier across non-negative difference states while
+        // letting higher Key::Secondary updates advance it; negative counters stay
+        // untouched so downstream guards fail closed.
+        let effective_qts = if state.qts >= NO_PTS {
+            let held_qts = self
                 .entry(Key::Secondary)
-                .is_some_and(|entry| entry.pts > NO_PTS)
-            && !updates.iter().any(|update| {
-                matches!(
-                    PtsInfo::from_update(update),
-                    Some(info) if info.key == Key::Secondary && info.pts > NO_PTS
-                )
-            });
-        if !preserve_qts {
-            self.set_pts(Key::Secondary, state.qts);
-        }
+                .map(|entry| entry.pts)
+                .unwrap_or(NO_PTS);
+            let secondary_max = updates
+                .iter()
+                .filter_map(PtsInfo::from_update)
+                .filter(|info| info.key == Key::Secondary && info.pts > NO_PTS)
+                .map(|info| info.pts)
+                .max()
+                .unwrap_or(NO_PTS);
+            state.qts.max(secondary_max).max(held_qts)
+        } else {
+            state.qts
+        };
+        self.set_pts(Key::Secondary, effective_qts);
         let mk_state = |message_box| State {
             date: state.date,
             seq: state.seq,
@@ -805,7 +814,7 @@ impl MessageBoxes {
                             qts: NO_PTS,
                         }
                         .into(),
-                        mk_state(MessageBox::Secondary { qts: state.qts }),
+                        mk_state(MessageBox::Secondary { qts: effective_qts }),
                     )
                 })),
         );

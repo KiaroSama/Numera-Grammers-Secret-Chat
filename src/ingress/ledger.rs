@@ -324,11 +324,28 @@ impl Ledger {
             .map_err(|_| reject("decode_next", Error::InvalidState))?;
         let previous = MessageBoxes::from_durable_checkpoint(before)
             .map_err(|_| reject("decode_prev", Error::InvalidState))?;
-        if next.session_state().qts < self.frontier().map_err(|e| reject("frontier", e))? {
-            return Err(reject("sequence_qts", Error::Sequence));
+        let frontier = self.frontier().map_err(|e| reject("frontier", e))?;
+        let next_qts = next.session_state().qts;
+        if next_qts < frontier {
+            tracing::warn!(
+                check = "sequence_qts",
+                before_qts = previous.session_state().qts,
+                after_qts = next_qts,
+                frontier_qts = frontier,
+                "DurableIngress ledger rejected"
+            );
+            return Err(Error::Sequence);
         }
-        if next.session_state().pts < previous.session_state().pts {
-            return Err(reject("sequence_pts", Error::Sequence));
+        let prev_pts = previous.session_state().pts;
+        let next_pts = next.session_state().pts;
+        if next_pts < prev_pts {
+            tracing::warn!(
+                check = "sequence_pts",
+                before_pts = prev_pts,
+                after_pts = next_pts,
+                "DurableIngress ledger rejected"
+            );
+            return Err(Error::Sequence);
         }
         if kind == IngressReceiptKind::Machine {
             if next.session_state().qts != self.frontier()?

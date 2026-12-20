@@ -81,7 +81,7 @@
     "grammers-session/src/message_box/adaptor.rs": "eb478171943572fa6769248d491ea0a4fe6c1875c8eb4050482607bda11d32df",
     "grammers-session/src/message_box/defs.rs": "19931d183cd90fd8a776834a3606394a2afcfb716b4602553899e455ac5e88dc",
     "grammers-session/src/message_box/durable.rs": "9c19173adf5441a56244c0b880e4e5990b4fccec28e576f4da4f3c87140f945c",
-    "grammers-session/src/message_box/mod.rs": "52f683cfa4d042561c43f3e32c463044593bf7f97b3fc59205f88b21c7e39f4e",
+    "grammers-session/src/message_box/mod.rs": "4910e367001037f5345148053fba01caa5d192386ed7cef9246f240f0cd02098",
     "grammers-session/src/message_box/tests.rs": "b2bba567340ccf4e9af15675dc90abb1b4b79d4b6093e19d2c100f266e64f26a",
     "grammers-session/src/peer.rs": "f93b21c7e73f79a3669db33676c5e8df538c3aec8cf26232b0f29a45c473b148",
     "grammers-session/src/session.rs": "8f00c62835503496a32b708de5af636b4b6f58fa56203a9ae9959ab92b2bb298",
