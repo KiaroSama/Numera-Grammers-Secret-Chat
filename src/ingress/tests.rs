@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 use crate::{custody::IngressLimits, storage::Storage};
-use grammers_mtsender::DurableIngressHook;
+use grammers_mtsender::{DurableIngressHook, IngressReceiptKind};
 use grammers_session::updates::MessageBoxes;
 use grammers_tl_types::{self as tl, Serializable};
 use std::{sync::Arc, time::Duration};
