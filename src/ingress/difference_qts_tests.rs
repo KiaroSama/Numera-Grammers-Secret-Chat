@@ -324,3 +324,72 @@ async fn canceled_account_difference_request_leaves_durable_ingress_healthy() {
     assert!(!ingress.is_failed());
     assert!(ingress.core.lock().unwrap().issued.is_empty());
 }
+
+#[tokio::test]
+async fn startup_machine_begin_difference_persists_without_rewinding_frontier() {
+    let (_dir, ingress, _pool) = fixture(32).await;
+    let empty_req = request(40).to_bytes();
+    let empty_resp = tl::enums::updates::Difference::Empty(tl::types::updates::DifferenceEmpty {
+        date: 123,
+        seq: 1,
+    })
+    .to_bytes();
+    let permit = ingress.guard_request(2, &empty_req).unwrap();
+    ingress
+        .guard_result(permit, 2, &empty_req, &empty_resp)
+        .unwrap();
+
+    let before = ingress.checkpoint().unwrap();
+    let mut machine = MessageBoxes::from_durable_checkpoint(&before).unwrap();
+    assert!(machine.get_difference().is_none());
+    machine.begin_durable_difference(None).unwrap();
+    let after = machine.durable_checkpoint().unwrap();
+    let receipt = ingress
+        .commit(
+            &before,
+            &after,
+            IngressReceiptKind::Machine,
+            &[],
+            &Default::default(),
+        )
+        .unwrap();
+    assert!(receipt.is_none());
+    assert!(!ingress.is_failed());
+    assert_eq!((state_of(&ingress).pts, state_of(&ingress).qts), (10, 40));
+    let restored = MessageBoxes::from_durable_checkpoint(&ingress.checkpoint().unwrap()).unwrap();
+    assert!(restored.get_difference().is_some());
+
+    let diff_req = request(40).to_bytes();
+    let diff_resp = tl::enums::updates::Difference::Difference(tl::types::updates::Difference {
+        new_messages: vec![],
+        new_encrypted_messages: vec![
+            tl::types::EncryptedMessageService {
+                random_id: 41,
+                chat_id: 7,
+                date: 124,
+                bytes: vec![41],
+            }
+            .into(),
+        ],
+        other_updates: vec![],
+        chats: vec![],
+        topics: None,
+        users: vec![],
+        state: tl::types::updates::State {
+            pts: 10,
+            qts: 41,
+            date: 124,
+            seq: 1,
+            unread_count: 0,
+        }
+        .into(),
+    })
+    .to_bytes();
+    let permit = ingress.guard_request(2, &diff_req).unwrap();
+    ingress
+        .guard_result(permit, 2, &diff_req, &diff_resp)
+        .unwrap();
+    assert!(!ingress.is_failed());
+    assert_eq!(state_of(&ingress).qts, 41);
+    assert_eq!(ingress.replay().unwrap().len(), 1);
+}

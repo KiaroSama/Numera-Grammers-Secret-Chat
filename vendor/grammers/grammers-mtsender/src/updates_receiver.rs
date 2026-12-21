@@ -36,6 +36,7 @@ pub struct UpdatesReceiver {
     updates: mpsc::Receiver<UpdatesLike>,
     buffer: VecDeque<UpdateAndPeers>,
     should_get_state: bool,
+    should_catch_up: bool,
 }
 
 async fn prepare_channel_difference(
@@ -130,6 +131,11 @@ impl UpdatesReceiver {
         let should_get_state = message_box.is_empty()
             && message_box.session_state().date == 0
             && session.peer(PeerId::self_user()).await?.is_some();
+        let initial_state = message_box.session_state();
+        let should_catch_up = durable.is_some()
+            && configuration.catch_up
+            && !should_get_state
+            && (initial_state.pts > 0 || initial_state.qts > 0);
         handle.claim_durable_receiver(durable.is_some())?;
 
         Ok(UpdatesReceiver {
@@ -141,6 +147,7 @@ impl UpdatesReceiver {
             updates,
             buffer,
             should_get_state,
+            should_catch_up,
         })
     }
 
@@ -182,6 +189,11 @@ impl UpdatesReceiver {
                     // `message_box` will try to correct its state as updates arrive.
                 }
             }
+        }
+
+        if self.should_catch_up {
+            self.begin_account_difference().await?;
+            self.should_catch_up = false;
         }
 
         loop {
@@ -433,6 +445,16 @@ impl UpdatesReceiver {
         })
         .await
     }
+    async fn begin_account_difference(&mut self) -> Result<(), InvocationError> {
+        self.transition(IngressReceiptKind::Machine, Vec::new(), |machine| {
+            let state = machine.session_state();
+            if state.pts > 0 || state.qts > 0 {
+                let _ = machine.begin_durable_difference(None);
+            }
+            ((), None)
+        })
+        .await
+    }
     async fn end_channel_difference(
         &mut self,
         channel_id: i64,
@@ -610,7 +632,18 @@ mod tests {
         ) -> Result<(), IngressRefused> {
             self.active_permits.fetch_sub(1, Ordering::AcqRel);
             let id = u32::from_le_bytes(request[..4].try_into().map_err(|_| IngressRefused)?);
-            if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID {
+            if id == <tl::functions::updates::GetState as tl::Identifiable>::CONSTRUCTOR_ID {
+                let tl::enums::updates::State::State(state) =
+                    tl::enums::updates::State::from_bytes(response).map_err(|_| IngressRefused)?;
+                let mut guard = self.checkpoint.lock().unwrap();
+                let mut machine =
+                    MessageBoxes::from_durable_checkpoint(&guard).map_err(|_| IngressRefused)?;
+                machine.set_state(state);
+                *guard = machine.durable_checkpoint().map_err(|_| IngressRefused)?;
+                self.notify.notify_one();
+            } else if id
+                == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID
+            {
                 let diff = tl::enums::updates::Difference::from_bytes(response)
                     .map_err(|_| IngressRefused)?;
                 let mut guard = self.checkpoint.lock().unwrap();
@@ -873,6 +906,304 @@ mod tests {
         assert_eq!(persisted.channels.len(), 1);
         assert_eq!(active_permits.load(Ordering::Acquire), 0);
         assert_eq!(cancelled_permits.load(Ordering::Acquire), 1);
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    fn idle_checkpoint(state: UpdatesState) -> Vec<u8> {
+        let mut machine = MessageBoxes::load(state.clone());
+        let _ = machine.apply_difference(
+            tl::types::updates::DifferenceEmpty {
+                date: state.date.max(1),
+                seq: state.seq,
+            }
+            .into(),
+        );
+        let bytes = machine.durable_checkpoint().unwrap();
+        assert!(
+            MessageBoxes::from_durable_checkpoint(&bytes)
+                .unwrap()
+                .get_difference()
+                .is_none()
+        );
+        bytes
+    }
+
+    fn encrypted_diff_bytes(qts: i32, pts: i32, date: i32, seq: i32) -> Vec<u8> {
+        let diff: tl::enums::updates::Difference = tl::types::updates::Difference {
+            new_messages: vec![],
+            new_encrypted_messages: vec![
+                tl::types::EncryptedMessageService {
+                    random_id: qts as i64,
+                    chat_id: 7,
+                    date,
+                    bytes: vec![qts as u8],
+                }
+                .into(),
+            ],
+            other_updates: vec![],
+            chats: vec![],
+            topics: None,
+            users: vec![],
+            state: tl::types::updates::State {
+                pts,
+                qts,
+                date,
+                seq,
+                unread_count: 0,
+            }
+            .into(),
+        }
+        .into();
+        diff.to_bytes()
+    }
+
+    #[tokio::test]
+    async fn durable_idle_checkpoint_triggers_startup_account_difference_when_catch_up_enabled() {
+        let session = build_session(5).await;
+        let idle = idle_checkpoint(UpdatesState {
+            pts: 10,
+            qts: 40,
+            date: 123,
+            seq: 1,
+            channels: vec![],
+        });
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            idle,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID {
+                calls.fetch_add(1, Ordering::AcqRel);
+                Ok(encrypted_diff_bytes(41, 10, 124, 1))
+            } else {
+                panic!("unexpected constructor id: {id:#x}");
+            }
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: true },
+        )
+        .await
+        .unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .expect("startup catch-up must invoke GetDifference immediately")
+            .unwrap();
+        assert_eq!(first.0.len(), 1);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 1);
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (10, 41));
+
+        tx.send(encrypted_update(42, 2)).await.unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.0.len(), 1);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 1);
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (10, 42));
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    #[tokio::test]
+    async fn durable_idle_checkpoint_skips_startup_difference_when_catch_up_disabled() {
+        let session = build_session(5).await;
+        let idle = idle_checkpoint(UpdatesState {
+            pts: 10,
+            qts: 40,
+            date: 123,
+            seq: 1,
+            channels: vec![],
+        });
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            idle,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID {
+                calls.fetch_add(1, Ordering::AcqRel);
+            }
+            panic!("unexpected RPC when catch_up=false: {id:#x}");
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: false },
+        )
+        .await
+        .unwrap();
+        tx.send(encrypted_update(41, 2)).await.unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.0.len(), 1);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 0);
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (10, 41));
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    #[tokio::test]
+    async fn durable_pristine_zero_checkpoint_uses_get_state_not_get_difference() {
+        let session = Arc::new(MemorySession::default());
+        session.set_home_dc_id(2).await.unwrap();
+        session
+            .cache_peer(PeerInfo::User {
+                id: 7,
+                auth: Some(PeerAuth::from_hash(11)),
+                bot: Some(false),
+                is_self: Some(true),
+            })
+            .await
+            .unwrap();
+        let pristine = MessageBoxes::new().durable_checkpoint().unwrap();
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            pristine,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let state_calls = Arc::new(AtomicUsize::new(0));
+        let diff_calls = Arc::new(AtomicUsize::new(0));
+        let sc = Arc::clone(&state_calls);
+        let dc = Arc::clone(&diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id == <tl::functions::updates::GetState as tl::Identifiable>::CONSTRUCTOR_ID {
+                sc.fetch_add(1, Ordering::AcqRel);
+                let state: tl::enums::updates::State = tl::types::updates::State {
+                    pts: 10,
+                    qts: 40,
+                    date: 123,
+                    seq: 1,
+                    unread_count: 0,
+                }
+                .into();
+                Ok(state.to_bytes())
+            } else if id
+                == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID
+            {
+                dc.fetch_add(1, Ordering::AcqRel);
+                panic!("pristine checkpoint must not invoke GetDifference");
+            } else {
+                panic!("unexpected constructor id: {id:#x}");
+            }
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: true },
+        )
+        .await
+        .unwrap();
+        tx.send(encrypted_update(41, 2)).await.unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.0.len(), 1);
+        assert_eq!(state_calls.load(Ordering::Acquire), 1);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 0);
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (10, 41));
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    #[tokio::test]
+    async fn durable_channel_only_zero_account_checkpoint_does_not_invent_common_cursor() {
+        let session = build_session(5).await;
+        let mut machine = MessageBoxes::new();
+        machine.try_set_channel_state(43, 5);
+        let channel_only = machine.durable_checkpoint().unwrap();
+        assert_eq!(machine.session_state().pts, 0);
+        assert_eq!(machine.session_state().qts, 0);
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            channel_only,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id == <tl::functions::updates::GetDifference as tl::Identifiable>::CONSTRUCTOR_ID {
+                calls.fetch_add(1, Ordering::AcqRel);
+            }
+            panic!("channel-only zero-account checkpoint must not invoke RPC: {id:#x}");
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: true },
+        )
+        .await
+        .unwrap();
+        tx.send(encrypted_update(1, 1)).await.unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.0.len(), 1);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 0);
+        let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
+            .unwrap()
+            .session_state();
+        assert_eq!((persisted.pts, persisted.qts), (0, 1));
+        assert_eq!(persisted.channels.len(), 1);
         drop(receiver);
         let _ = pool.handle.quit();
     }
