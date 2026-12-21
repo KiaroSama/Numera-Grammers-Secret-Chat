@@ -391,5 +391,10 @@ async fn startup_machine_begin_difference_persists_without_rewinding_frontier() 
         .unwrap();
     assert!(!ingress.is_failed());
     assert_eq!(state_of(&ingress).qts, 41);
-    assert_eq!(ingress.replay().unwrap().len(), 1);
+    let replayed = ingress.replay().unwrap();
+    let updates: Vec<_> = replayed
+        .iter()
+        .flat_map(|(_, output)| output.0.iter())
+        .collect();
+    assert_eq!(updates.len(), 1);
 }

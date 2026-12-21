@@ -549,11 +549,11 @@ mod tests {
     use grammers_session::{
         Session,
         storages::MemorySession,
-        types::{ChannelState, PeerAuth, PeerId, PeerInfo, UpdateState, UpdatesState},
+        types::{ChannelState, PeerAuth, PeerInfo, UpdateState, UpdatesState},
     };
     use std::sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     };
     use std::time::Duration;
     use tokio::sync::Notify;
@@ -561,6 +561,8 @@ mod tests {
     struct TestHook {
         checkpoint: Mutex<Vec<u8>>,
         pending: Mutex<Vec<UpdatesLike>>,
+        replayed: Mutex<Vec<(u64, UpdateAndPeers)>>,
+        next_receipt: AtomicU64,
         notify: Arc<Notify>,
         active_permits: Arc<AtomicUsize>,
         cancelled_permits: Arc<AtomicUsize>,
@@ -575,6 +577,8 @@ mod tests {
             Self {
                 checkpoint: Mutex::new(checkpoint),
                 pending: Mutex::new(Vec::new()),
+                replayed: Mutex::new(Vec::new()),
+                next_receipt: AtomicU64::new(1),
                 notify: Arc::new(Notify::new()),
                 active_permits,
                 cancelled_permits,
@@ -602,7 +606,7 @@ mod tests {
             Ok(self.checkpoint.lock().unwrap().clone())
         }
         fn replay(&self) -> Result<Vec<(u64, UpdateAndPeers)>, IngressRefused> {
-            Ok(Vec::new())
+            Ok(self.replayed.lock().unwrap().clone())
         }
         fn commit(
             &self,
@@ -652,7 +656,11 @@ mod tests {
                 machine
                     .begin_durable_difference(None)
                     .map_err(|_| IngressRefused)?;
-                let _ = machine.apply_difference(diff);
+                let output = machine.apply_difference(diff);
+                if !output.0.is_empty() {
+                    let id = self.next_receipt.fetch_add(1, Ordering::AcqRel);
+                    self.replayed.lock().unwrap().push((id, output));
+                }
                 *guard = machine.durable_checkpoint().map_err(|_| IngressRefused)?;
                 self.notify.notify_one();
             }
