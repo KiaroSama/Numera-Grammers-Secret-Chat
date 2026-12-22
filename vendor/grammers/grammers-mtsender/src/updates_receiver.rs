@@ -866,10 +866,26 @@ mod tests {
             assert!(persisted.channels.is_empty(), "{name}");
             assert_eq!((persisted.pts, persisted.qts), (10, 42), "{name}");
             drop(receiver);
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            wait_for_permit_cancel(&active_permits, &cancelled_permits, 1).await;
             assert_eq!(active_permits.load(Ordering::Acquire), 0, "{name}");
             assert_eq!(cancelled_permits.load(Ordering::Acquire), 1, "{name}");
             let _ = pool.handle.quit();
+        }
+    }
+
+    async fn wait_for_permit_cancel(
+        active_permits: &AtomicUsize,
+        cancelled_permits: &AtomicUsize,
+        expected_cancelled: usize,
+    ) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while active_permits.load(Ordering::Acquire) != 0
+            || cancelled_permits.load(Ordering::Acquire) != expected_cancelled
+        {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -912,6 +928,7 @@ mod tests {
             .session_state();
         assert_eq!((persisted.pts, persisted.qts), (10, 40));
         assert_eq!(persisted.channels.len(), 1);
+        wait_for_permit_cancel(&active_permits, &cancelled_permits, 1).await;
         assert_eq!(active_permits.load(Ordering::Acquire), 0);
         assert_eq!(cancelled_permits.load(Ordering::Acquire), 1);
         drop(receiver);
