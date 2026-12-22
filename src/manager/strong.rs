@@ -229,8 +229,9 @@ impl<T: Transport> StrongSecretChatManager<T> {
     }
     async fn replay(&self) -> Result<bool> {
         self.ready()?;
-        let mut progressed = false;
+        let mut progressed = self.inner.ingress.sweep_nonsecret_and_prune()?;
         for batch in self.inner.ingress.pending_batches()? {
+            let mut batch_progressed = false;
             let output = batch.updates()?;
             for (index, (update, _peers)) in output.0.into_iter().enumerate() {
                 self.ready()?;
@@ -247,7 +248,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
                 };
                 let Some(id) = id else {
                     self.inner.ingress.acknowledge_nonsecret(batch.id, index)?;
-                    progressed = true;
+                    batch_progressed = true;
                     continue;
                 };
                 if id == 0 {
@@ -256,7 +257,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
                 let is_message = matches!(&update, tl::enums::Update::NewEncryptedMessage(_));
                 if is_message {
                     if !self.message_ready(batch.id, index)? {
-                        progressed |= self.inner.ingress.row_applied(batch.id, index)?;
+                        batch_progressed |= self.inner.ingress.row_applied(batch.id, index)?;
                         continue;
                     }
                 } else if self.inner.manager.status(id).is_ok()
@@ -286,7 +287,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
                             .acknowledge_unknown_discarded(batch.id, index, false)?;
                         Ok(true)
                     })?;
-                    progressed |= settled;
+                    batch_progressed |= settled;
                     if !settled && let tl::enums::Update::Encryption(update) = update {
                         // A request RPC may still reveal this chat ID. Keep its terminal
                         // update unacknowledged, while allowing healthy later rows to run.
@@ -327,10 +328,10 @@ impl<T: Transport> StrongSecretChatManager<T> {
                     .await?;
                 let applied = self.inner.ingress.row_applied(batch.id, index)?;
                 if is_message && matches!(result, Err(Error::Storage | Error::InvalidState)) {
-                    return result.map(|()| progressed);
+                    return result.map(|()| progressed || batch_progressed);
                 }
                 if applied {
-                    progressed = true;
+                    batch_progressed = true;
                     continue;
                 }
                 let deferred = if is_message {
@@ -343,13 +344,16 @@ impl<T: Transport> StrongSecretChatManager<T> {
                 };
                 if deferred {
                     if is_message {
-                        progressed |= self.inner.ingress.row_applied(batch.id, index)?;
+                        batch_progressed |= self.inner.ingress.row_applied(batch.id, index)?;
                     }
                     continue;
                 }
                 return Err(result.err().unwrap_or(Error::IngressUnavailable));
             }
-            self.inner.ingress.prune_completed()?;
+            if batch_progressed {
+                progressed = true;
+                self.inner.ingress.prune_completed()?;
+            }
         }
         Ok(progressed)
     }

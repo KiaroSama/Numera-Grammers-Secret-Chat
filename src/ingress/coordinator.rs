@@ -54,12 +54,13 @@ impl Core {
         self.backend.binding().check_client_key(client)
     }
     pub fn persist(&mut self, mut state: State, ledger: Ledger) -> Result<()> {
-        ledger
-            .validate(&self.limits)
+        let encoded = ledger
+            .encode_validated(&self.limits)
             .inspect_err(|_| tracing::warn!(step = "validate", "DurableIngress persist failed"))?;
-        ledger
-            .save(&mut state)
-            .inspect_err(|_| tracing::warn!(step = "save", "DurableIngress persist failed"))?;
+        state.private_records.insert(
+            super::ledger::RECORD.into(),
+            crate::storage::SecretRecord::new(encoded),
+        );
         if let Err(error) = self.backend.commit(&state) {
             tracing::warn!(step = "commit", "DurableIngress persist failed");
             self.failed = true;
@@ -462,6 +463,48 @@ impl DurableIngress {
     /// refusal state and must not accept further guarded queue operations.
     pub fn is_failed(&self) -> bool {
         self.core.lock().map(|core| core.failed).unwrap_or(true)
+    }
+    /// Mark all unapplied non-secret rows across retained batches and prune
+    /// completed batches in a single encrypted persist commit.
+    pub(crate) fn sweep_nonsecret_and_prune(&self) -> Result<bool> {
+        let mut core = self.core.lock().map_err(|_| Error::Storage)?;
+        if core.stopped || core.released {
+            return Err(Error::IngressUnavailable);
+        }
+        let mut to_mark: Vec<(u64, usize, [u8; 32])> = Vec::new();
+        let mut has_completed = false;
+        for batch in &core.ledger.batches {
+            let output = batch.updates()?;
+            let count = output.0.len();
+            if batch.cursor >= count {
+                has_completed = true;
+                continue;
+            }
+            for (index, (update, _)) in output.0.into_iter().enumerate() {
+                if index < batch.cursor || batch.applied.contains(&index) {
+                    continue;
+                }
+                if matches!(
+                    update,
+                    tl::enums::Update::Encryption(_) | tl::enums::Update::NewEncryptedMessage(_)
+                ) {
+                    continue;
+                }
+                let hash = sha2::Sha256::digest(update.to_bytes()).into();
+                to_mark.push((batch.id, index, hash));
+            }
+        }
+        if to_mark.is_empty() && !has_completed {
+            return Ok(false);
+        }
+        let mut ledger = core.ledger.clone();
+        for (batch_id, index, hash) in to_mark {
+            ledger.mark(batch_id, index, &hash)?;
+        }
+        ledger.prune_completed()?;
+        let state = core.state.clone();
+        core.persist(state, ledger)?;
+        Ok(true)
     }
     pub fn prune_completed(&self) -> Result<()> {
         let mut core = self.core.lock().map_err(|_| Error::Storage)?;

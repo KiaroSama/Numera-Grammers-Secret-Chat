@@ -156,3 +156,56 @@ async fn startup_replay_defers_nonready_rows_until_chat_is_ready() {
     }
     soon(recovered.stop()).await.unwrap();
 }
+
+fn nonsecret_update(user_id: i64) -> tl::enums::Update {
+    tl::types::UpdateUserStatus {
+        user_id,
+        status: tl::enums::UserStatus::Empty,
+    }
+    .into()
+}
+
+#[tokio::test]
+async fn bulk_nonsecret_sweep_prunes_large_cloud_backlog_in_single_commit() {
+    let f = started().await;
+    install(&f, 7);
+    capture(&f, vec![], 2).await;
+    capture(&f, (1..=25).map(nonsecret_update).collect(), 3).await;
+    let mut mixed: Vec<tl::enums::Update> = (100..110).map(nonsecret_update).collect();
+    mixed.push(update(
+        7,
+        41,
+        81,
+        frame(0, 81, "delivered after bulk sweep"),
+    ));
+    capture(&f, mixed, 4).await;
+    assert_eq!(f.ingress.pending_batches().unwrap().len(), 3);
+
+    soon(f.manager.drain_ingress()).await.unwrap();
+    assert!(!f.ingress.is_failed());
+    assert!(f.ingress.pending_batches().unwrap().is_empty());
+    let held = f.manager.pending_deliveries(7).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(message(&held[0]).message.random_id(), 81);
+    soon(f.manager.stop()).await.unwrap();
+}
+
+#[tokio::test]
+async fn bulk_nonsecret_sweep_preserves_paused_chat_row_and_is_idle_noop() {
+    let f = started().await;
+    let mut paused = chat(7);
+    paused.paused = true;
+    f.manager.test_install_chat(paused).unwrap();
+    capture(&f, (1..=10).map(nonsecret_update).collect(), 2).await;
+    let mut mixed: Vec<tl::enums::Update> = (20..25).map(nonsecret_update).collect();
+    mixed.push(update(7, 41, 81, frame(0, 81, "held while paused")));
+    capture(&f, mixed, 3).await;
+
+    assert!(f.ingress.sweep_nonsecret_and_prune().unwrap());
+    let remaining = f.ingress.pending_batches().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].applied.len(), 5);
+    assert!(!f.ingress.row_applied(remaining[0].id, 5).unwrap());
+    assert!(!f.ingress.sweep_nonsecret_and_prune().unwrap());
+    soon(f.manager.stop()).await.unwrap();
+}

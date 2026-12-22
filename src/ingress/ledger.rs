@@ -158,6 +158,9 @@ impl Ledger {
         Ok(qts)
     }
     pub fn validate(&self, limits: &IngressLimits) -> Result<()> {
+        self.encode_validated(limits).map(|_| ())
+    }
+    pub fn encode_validated(&self, limits: &IngressLimits) -> Result<Vec<u8>> {
         limits.validate()?;
         if self.version != 1
             || self.next_id == 0
@@ -228,7 +231,14 @@ impl Ledger {
                 return Err(reject("validate_batch_cursor", Error::InvalidState));
             }
         }
-        self.check_size(limits)
+        if self.batches.len() + self.inputs.len() > limits.records {
+            return Err(Error::Capacity);
+        }
+        let encoded = serde_json::to_vec(self).map_err(|_| Error::InvalidState)?;
+        if encoded.len() > limits.bytes {
+            return Err(Error::Capacity);
+        }
+        Ok(encoded)
     }
     pub fn check_size(&self, limits: &IngressLimits) -> Result<()> {
         if self.batches.len() + self.inputs.len() > limits.records
