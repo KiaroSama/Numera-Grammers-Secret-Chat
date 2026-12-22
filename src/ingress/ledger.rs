@@ -134,13 +134,6 @@ impl Ledger {
         ledger.validate(limits)?;
         Ok(ledger)
     }
-    pub fn save(&self, state: &mut State) -> Result<()> {
-        state.private_records.insert(
-            RECORD.into(),
-            SecretRecord::new(serde_json::to_vec(self).map_err(|_| Error::InvalidState)?),
-        );
-        Ok(())
-    }
     pub fn checkpoint(&self) -> Result<&[u8]> {
         self.checkpoint
             .as_ref()

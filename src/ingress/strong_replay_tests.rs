@@ -169,8 +169,14 @@ fn nonsecret_update(user_id: i64) -> tl::enums::Update {
 async fn bulk_nonsecret_sweep_prunes_large_cloud_backlog_in_single_commit() {
     let f = started().await;
     install(&f, 7);
-    capture(&f, vec![], 2).await;
-    capture(&f, (1..=25).map(nonsecret_update).collect(), 3).await;
+    let (tx, mut receiver) = super::super::test_fixture::receiver(&f.ingress, &f.pool).await;
+    super::super::test_fixture::capture(
+        &mut receiver,
+        &tx,
+        envelope((1..=25).map(nonsecret_update).collect(), 2),
+    )
+    .await;
+    super::super::test_fixture::capture(&mut receiver, &tx, envelope(vec![], 0)).await;
     let mut mixed: Vec<tl::enums::Update> = (100..110).map(nonsecret_update).collect();
     mixed.push(update(
         7,
@@ -178,7 +184,8 @@ async fn bulk_nonsecret_sweep_prunes_large_cloud_backlog_in_single_commit() {
         81,
         frame(0, 81, "delivered after bulk sweep"),
     ));
-    capture(&f, mixed, 4).await;
+    super::super::test_fixture::capture(&mut receiver, &tx, envelope(mixed, 3)).await;
+    drop(receiver);
     assert_eq!(f.ingress.pending_batches().unwrap().len(), 3);
 
     soon(f.manager.drain_ingress()).await.unwrap();
@@ -196,10 +203,17 @@ async fn bulk_nonsecret_sweep_preserves_paused_chat_row_and_is_idle_noop() {
     let mut paused = chat(7);
     paused.paused = true;
     f.manager.test_install_chat(paused).unwrap();
-    capture(&f, (1..=10).map(nonsecret_update).collect(), 2).await;
+    let (tx, mut receiver) = super::super::test_fixture::receiver(&f.ingress, &f.pool).await;
+    super::super::test_fixture::capture(
+        &mut receiver,
+        &tx,
+        envelope((1..=10).map(nonsecret_update).collect(), 2),
+    )
+    .await;
     let mut mixed: Vec<tl::enums::Update> = (20..25).map(nonsecret_update).collect();
     mixed.push(update(7, 41, 81, frame(0, 81, "held while paused")));
-    capture(&f, mixed, 3).await;
+    super::super::test_fixture::capture(&mut receiver, &tx, envelope(mixed, 3)).await;
+    drop(receiver);
 
     assert!(f.ingress.sweep_nonsecret_and_prune().unwrap());
     let remaining = f.ingress.pending_batches().unwrap();
