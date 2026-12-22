@@ -1,6 +1,6 @@
 use super::{
     EncryptedIngressStorage, application,
-    ledger::{IngressBatch, Ledger},
+    ledger::{CaptureOutcome, IngressBatch, Ledger, has_secret_updates, is_secret_update},
 };
 use crate::{
     binding::AuthorizationBinding,
@@ -19,8 +19,32 @@ use grammers_session::{
 };
 use grammers_tl_types::{self as tl, Serializable};
 use sha2::Digest;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
+
+const LARGE_LEDGER_LOG_BYTES: usize = 1_000_000;
+const VOLATILE_ID_BIT: u64 = 1u64 << 63;
+
+fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
+    let checkpoint_bytes = ledger.checkpoint.as_ref().map_or(0, |c| c.as_bytes().len());
+    let (entries, gap_updates, getting_diff) = ledger
+        .checkpoint
+        .as_ref()
+        .and_then(|c| {
+            grammers_session::updates::MessageBoxes::from_durable_checkpoint(c.as_bytes()).ok()
+        })
+        .map_or((0, 0, 0), |m| m.durable_shape());
+    tracing::info!(
+        event,
+        batches = ledger.batches.len(),
+        checkpoint_bytes,
+        ledger_bytes,
+        entries,
+        gap_updates,
+        getting_diff,
+        "DurableIngress ledger shape"
+    );
+}
 
 pub(super) struct Core {
     pub backend: EncryptedIngressStorage,
@@ -38,6 +62,8 @@ pub(super) struct Core {
     pub storage_claimed: bool,
     pub(super) issued: BTreeMap<u64, (i32, [u8; 32])>,
     pub(super) next_permit: u64,
+    pub(super) volatile_replay: VecDeque<(u64, UpdateAndPeers)>,
+    pub(super) next_volatile_id: u64,
 }
 impl Core {
     pub fn ready(&self) -> Result<()> {
@@ -57,6 +83,7 @@ impl Core {
         let encoded = ledger
             .encode_validated(&self.limits)
             .inspect_err(|_| tracing::warn!(step = "validate", "DurableIngress persist failed"))?;
+        let encoded_len = encoded.len();
         state.private_records.insert(
             super::ledger::RECORD.into(),
             crate::storage::SecretRecord::new(encoded),
@@ -65,6 +92,9 @@ impl Core {
             tracing::warn!(step = "commit", "DurableIngress persist failed");
             self.failed = true;
             return Err(error);
+        }
+        if encoded_len >= LARGE_LEDGER_LOG_BYTES {
+            log_ledger_shape("persist", &ledger, encoded_len);
         }
         self.state = state;
         self.ledger = ledger;
@@ -95,7 +125,7 @@ impl Core {
     ) -> Result<Option<u64>> {
         self.ready()?;
         let mut ledger = self.ledger.clone();
-        let id = ledger.capture(
+        let outcome = ledger.capture(
             (before, after),
             kind,
             envelope,
@@ -103,8 +133,29 @@ impl Core {
             output,
             &self.limits,
         )?;
-        self.persist(self.state.clone(), ledger)?;
-        Ok(id)
+        match outcome {
+            CaptureOutcome::Unchanged => {}
+            CaptureOutcome::CheckpointOnly | CaptureOutcome::Batch(_) => {
+                self.persist(self.state.clone(), ledger)?;
+            }
+        }
+        match outcome {
+            CaptureOutcome::Batch(id) => Ok(Some(id)),
+            CaptureOutcome::Unchanged | CaptureOutcome::CheckpointOnly
+                if kind == IngressReceiptKind::ChannelDifference
+                    && !has_secret_updates(output)
+                    && !output.0.is_empty() =>
+            {
+                let id = self.next_volatile_id;
+                self.next_volatile_id = id.wrapping_add(1) | VOLATILE_ID_BIT;
+                if self.volatile_replay.len() >= self.limits.records {
+                    self.volatile_replay.pop_front();
+                }
+                self.volatile_replay.push_back((id, output.clone()));
+                Ok(Some(id))
+            }
+            CaptureOutcome::Unchanged | CaptureOutcome::CheckpointOnly => Ok(None),
+        }
     }
 }
 /// Owns the encrypted receipt journal and its single secret-protocol writer.
@@ -123,6 +174,11 @@ impl DurableIngress {
         }
         let state = backend.load()?.ok_or(Error::InvalidState)?;
         let ledger = Ledger::load(&state, &limits)?;
+        let initial_bytes = state
+            .private_records
+            .get(super::ledger::RECORD)
+            .map_or(0, |record| record.as_bytes().len());
+        log_ledger_shape("open", &ledger, initial_bytes);
         let owner = u64::from_le_bytes(random_bytes()?);
         Ok(Arc::new(Self {
             core: Mutex::new(Core {
@@ -141,6 +197,8 @@ impl DurableIngress {
                 storage_claimed: false,
                 issued: BTreeMap::new(),
                 next_permit: 1,
+                volatile_replay: VecDeque::new(),
+                next_volatile_id: VOLATILE_ID_BIT,
             }),
             owner,
             prepare_lock: tokio::sync::Mutex::new(()),
@@ -468,10 +526,10 @@ impl DurableIngress {
     /// completed batches in a single encrypted persist commit.
     pub(crate) fn sweep_nonsecret_and_prune(&self) -> Result<bool> {
         let mut core = self.core.lock().map_err(|_| Error::Storage)?;
-        if core.stopped || core.released {
+        if core.stopped || core.released || core.failed {
             return Err(Error::IngressUnavailable);
         }
-        let mut to_mark: Vec<(u64, usize, [u8; 32])> = Vec::new();
+        let mut to_mark: BTreeMap<u64, Vec<(usize, [u8; 32])>> = BTreeMap::new();
         let mut has_completed = false;
         for batch in &core.ledger.batches {
             let output = batch.updates()?;
@@ -480,26 +538,27 @@ impl DurableIngress {
                 has_completed = true;
                 continue;
             }
+            let mut rows = Vec::new();
             for (index, (update, _)) in output.0.into_iter().enumerate() {
                 if index < batch.cursor || batch.applied.contains(&index) {
                     continue;
                 }
-                if matches!(
-                    update,
-                    tl::enums::Update::Encryption(_) | tl::enums::Update::NewEncryptedMessage(_)
-                ) {
+                if is_secret_update(&update) {
                     continue;
                 }
                 let hash = sha2::Sha256::digest(update.to_bytes()).into();
-                to_mark.push((batch.id, index, hash));
+                rows.push((index, hash));
+            }
+            if !rows.is_empty() {
+                to_mark.insert(batch.id, rows);
             }
         }
         if to_mark.is_empty() && !has_completed {
             return Ok(false);
         }
         let mut ledger = core.ledger.clone();
-        for (batch_id, index, hash) in to_mark {
-            ledger.mark(batch_id, index, &hash)?;
+        for (batch_id, rows) in &to_mark {
+            ledger.mark_batch_indices(*batch_id, rows)?;
         }
         ledger.prune_completed()?;
         let state = core.state.clone();

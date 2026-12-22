@@ -53,6 +53,8 @@ use tracing::{debug, info, trace};
 
 use crate::types::{ChannelState, UpdatesState};
 
+const MAX_CHANNEL_POSSIBLE_GAP_UPDATES: usize = 64;
+
 fn next_updates_deadline() -> Instant {
     Instant::now() + defs::NO_UPDATES_TIMEOUT
 }
@@ -533,6 +535,8 @@ impl MessageBoxes {
             }
 
             let mut gap_deadline = None;
+            let info_key = info.key;
+            let mut overflow_channel_gap = false;
             self.force_update_entry(
                 LiveEntry {
                     key: info.key,
@@ -568,14 +572,18 @@ impl MessageBoxes {
                                 "gap on update",
                             );
 
-                            entry
-                                .possible_gap
-                                .get_or_insert_with(|| PossibleGap {
-                                    deadline: Instant::now() + POSSIBLE_GAP_TIMEOUT,
-                                    updates: Vec::new(),
-                                })
-                                .updates
-                                .push(update.clone());
+                            let gap = entry.possible_gap.get_or_insert_with(|| PossibleGap {
+                                deadline: Instant::now() + POSSIBLE_GAP_TIMEOUT,
+                                updates: Vec::new(),
+                            });
+                            if matches!(info.key, Key::Channel(_))
+                                && gap.updates.len() >= MAX_CHANNEL_POSSIBLE_GAP_UPDATES
+                            {
+                                entry.possible_gap = None;
+                                overflow_channel_gap = true;
+                            } else {
+                                gap.updates.push(update.clone());
+                            }
                         }
                     };
 
@@ -608,7 +616,11 @@ impl MessageBoxes {
                 },
             );
 
-            self.next_deadline = self.next_deadline.min(gap_deadline.unwrap_or(deadline));
+            if overflow_channel_gap {
+                self.try_begin_get_diff(info_key);
+            } else {
+                self.next_deadline = self.next_deadline.min(gap_deadline.unwrap_or(deadline));
+            }
         }
 
         if !result.is_empty() && !have_unresolved_gaps {

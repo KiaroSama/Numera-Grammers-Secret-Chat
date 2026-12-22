@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "../../tests/support_protocol/custody_controls.rs"]
 pub(crate) mod review;
 const CONTROL: &str = "custody/v1";
+const MAX_CLOCK_SKEW_MS: u64 = 60_000;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseReason {
@@ -181,15 +182,13 @@ fn validate_controls(
         return Err(Error::InvalidState);
     }
     let timestamp = now()?;
+    let max_age = timestamp.saturating_add(MAX_CLOCK_SKEW_MS);
     for (id, chat) in &state.chats {
         let control = controls.get(id).ok_or(Error::InvalidState)?;
         if control.ages.len() > records
             || control.lost && control.pause.is_none()
             || control.ages.keys().cloned().collect::<BTreeSet<_>>() != identities(chat)
-            || control
-                .ages
-                .values()
-                .any(|age| *age == 0 || *age > timestamp)
+            || control.ages.values().any(|age| *age == 0 || *age > max_age)
         {
             return Err(Error::InvalidState);
         }

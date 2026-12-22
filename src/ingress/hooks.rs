@@ -102,9 +102,10 @@ impl DurableIngressHook for DurableIngress {
         self.checkpoint().map_err(|_| refuse("restore:checkpoint"))
     }
     fn replay(&self) -> std::result::Result<Vec<(u64, UpdateAndPeers)>, IngressRefused> {
-        let core = self.core.lock().map_err(|_| refuse("replay:lock"))?;
+        let mut core = self.core.lock().map_err(|_| refuse("replay:lock"))?;
         core.ready().map_err(|_| refuse("replay:ready"))?;
-        core.ledger
+        let mut replayed = core
+            .ledger
             .batches
             .iter()
             .map(|batch| {
@@ -117,7 +118,9 @@ impl DurableIngressHook for DurableIngress {
                 });
                 Ok((batch.id, output))
             })
-            .collect()
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        replayed.extend(core.volatile_replay.drain(..));
+        Ok(replayed)
     }
     fn commit(
         &self,

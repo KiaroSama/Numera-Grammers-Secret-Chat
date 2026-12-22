@@ -109,7 +109,7 @@ pub(crate) fn materialized_output_gets_a_fresh_receipt() {
             &limits,
         )
         .unwrap()
-        .unwrap();
+        .batch_id();
     let output = machine.process_updates(cloud()).unwrap();
     let after = machine.durable_checkpoint().unwrap();
     let second = ledger
@@ -122,9 +122,12 @@ pub(crate) fn materialized_output_gets_a_fresh_receipt() {
             &limits,
         )
         .unwrap()
+        .batch_id()
         .unwrap();
+    assert_eq!(first, None);
     assert_ne!(
-        first, second,
+        first,
+        Some(second),
         "an already observed empty receipt ID cannot hide new output"
     );
     assert_eq!(ledger.batches.len(), 1);

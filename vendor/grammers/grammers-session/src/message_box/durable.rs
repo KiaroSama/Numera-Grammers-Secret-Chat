@@ -171,6 +171,20 @@ fn load_deadline(deadline: i64, now: Instant, wall: i64) -> Result<Instant> {
         .ok_or(CustodyCodecError)
 }
 impl MessageBoxes {
+    /// Return whether the secondary (`qts`) entry currently holds an unresolved possible gap.
+    pub fn has_secondary_gap(&self) -> bool {
+        self.entry(Key::Secondary)
+            .is_some_and(|entry| entry.possible_gap.is_some())
+    }
+    /// Return shape-only counts `(entries, buffered_gap_updates, getting_diff_count)`.
+    pub fn durable_shape(&self) -> (usize, usize, usize) {
+        let gap_updates = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.possible_gap.as_ref().map(|gap| gap.updates.len()))
+            .sum();
+        (self.entries.len(), gap_updates, self.getting_diff_for.len())
+    }
     /// Prepare a caller-issued difference against existing durable counters.
     /// Unknown channel counters are not invented from the outgoing request.
     pub fn begin_durable_difference(&mut self, channel: Option<(i64, i32)>) -> Result<()> {

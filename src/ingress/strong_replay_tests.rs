@@ -186,7 +186,7 @@ async fn bulk_nonsecret_sweep_prunes_large_cloud_backlog_in_single_commit() {
     ));
     super::super::test_fixture::capture(&mut receiver, &tx, envelope(mixed, 3)).await;
     drop(receiver);
-    assert_eq!(f.ingress.pending_batches().unwrap().len(), 3);
+    assert_eq!(f.ingress.pending_batches().unwrap().len(), 2);
 
     soon(f.manager.drain_ingress()).await.unwrap();
     assert!(!f.ingress.is_failed());
@@ -221,5 +221,167 @@ async fn bulk_nonsecret_sweep_preserves_paused_chat_row_and_is_idle_noop() {
     assert_eq!(remaining[0].applied.len(), 5);
     assert!(!f.ingress.row_applied(remaining[0].id, 5).unwrap());
     assert!(!f.ingress.sweep_nonsecret_and_prune().unwrap());
+    soon(f.manager.stop()).await.unwrap();
+}
+
+#[tokio::test]
+async fn machine_noop_commit_skips_redundant_disk_write() {
+    use grammers_mtsender::{DurableIngressHook, IngressReceiptKind};
+    let f = started().await;
+    let before = f.ingress.checkpoint().unwrap();
+    f.ingress
+        .core
+        .lock()
+        .unwrap()
+        .backend
+        .fail_next_commit(crate::storage::CommitFault::BeforeReplace);
+    let result = f
+        .ingress
+        .commit(
+            &before,
+            &before,
+            IngressReceiptKind::Machine,
+            &[],
+            &(vec![], vec![], vec![]),
+        )
+        .unwrap();
+    assert!(result.is_none());
+    assert!(!f.ingress.is_failed());
+    // Confirm the fault was never consumed by the no-op Machine commit.
+    let manual = {
+        use crate::storage::Storage;
+        let mut core = f.ingress.core.lock().unwrap();
+        let state = core.state.clone();
+        core.backend.commit(&state)
+    };
+    assert!(
+        manual.is_err(),
+        "injected BeforeReplace fault must remain armed after a no-op Machine commit"
+    );
+}
+
+#[tokio::test]
+async fn channel_difference_without_secret_updates_skips_ledger_batch_and_replays_once() {
+    use grammers_mtsender::DurableIngressHook;
+    use grammers_session::updates::MessageBoxes;
+    let f = started().await;
+    let mut machine = MessageBoxes::load(grammers_session::types::UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![grammers_session::types::ChannelState { id: 77, pts: 5 }],
+    });
+    let _ =
+        machine.apply_difference(tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into());
+    machine.end_channel_difference_for(
+        77,
+        grammers_session::updates::PrematureEndReason::TemporaryServerIssues,
+    );
+    let seeded = machine.durable_checkpoint().unwrap();
+    {
+        let mut core = f.ingress.core.lock().unwrap();
+        let mut ledger = core.ledger.clone();
+        ledger.checkpoint = Some(crate::storage::SecretRecord::new(seeded));
+        let state = core.state.clone();
+        core.persist(state, ledger).unwrap();
+    }
+    let request = tl::functions::updates::GetChannelDifference {
+        force: false,
+        channel: tl::types::InputChannel {
+            channel_id: 77,
+            access_hash: 99,
+        }
+        .into(),
+        filter: tl::enums::ChannelMessagesFilter::Empty,
+        pts: 5,
+        limit: 100,
+    }
+    .to_bytes();
+    let response: tl::enums::updates::ChannelDifference = tl::types::updates::ChannelDifference {
+        r#final: true,
+        pts: 6,
+        timeout: None,
+        new_messages: vec![tl::enums::Message::Empty(tl::types::MessageEmpty {
+            id: 1,
+            peer_id: Some(tl::types::PeerChannel { channel_id: 77 }.into()),
+        })],
+        other_updates: vec![],
+        chats: vec![],
+        users: vec![],
+        topics: None,
+    }
+    .into();
+    let permit = f.ingress.guard_request(2, &request).unwrap();
+    f.ingress
+        .guard_result(permit, 2, &request, &response.to_bytes())
+        .unwrap();
+    assert!(!f.ingress.is_failed());
+    assert!(
+        f.ingress.pending_batches().unwrap().is_empty(),
+        "non-secret channel difference must not retain an IngressBatch"
+    );
+    let restored = MessageBoxes::from_durable_checkpoint(&f.ingress.checkpoint().unwrap()).unwrap();
+    assert_eq!(restored.session_state().channels[0].pts, 6);
+    let first = f.ingress.replay().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1.0.len(), 1);
+    assert!(
+        f.ingress.replay().unwrap().is_empty(),
+        "volatile channel replay must drain after single delivery"
+    );
+    soon(f.manager.stop()).await.unwrap();
+}
+
+#[tokio::test]
+async fn empty_live_nonsecret_update_consumes_input_without_retaining_batch() {
+    use grammers_mtsender::DurableIngressHook;
+    let f = started().await;
+    let empty_live = envelope(vec![], 0);
+    f.ingress.stage_live(2, &empty_live).unwrap();
+    assert_eq!(f.ingress.pending_live().unwrap().len(), 1);
+    let (tx, mut receiver) = super::super::test_fixture::receiver(&f.ingress, &f.pool).await;
+    drop(tx);
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), receiver.next()).await;
+    drop(receiver);
+    assert!(!f.ingress.is_failed());
+    assert!(f.ingress.pending_live().unwrap().is_empty());
+    assert!(
+        f.ingress.pending_batches().unwrap().is_empty(),
+        "empty non-secondary live update must not retain an IngressBatch"
+    );
+    soon(f.manager.stop()).await.unwrap();
+}
+
+#[tokio::test]
+async fn backward_clock_skew_within_tolerance_validates_while_far_future_fails() {
+    let f = started().await;
+    let (tx, mut receiver) = super::super::test_fixture::receiver(&f.ingress, &f.pool).await;
+    super::super::test_fixture::capture(&mut receiver, &tx, envelope(vec![nonsecret_update(1)], 2))
+        .await;
+    drop(receiver);
+    let limits = f.ingress.limits().unwrap();
+    let base = serde_json::to_value(&f.ingress.core.lock().unwrap().ledger).unwrap();
+
+    let mut slight_future = base.clone();
+    slight_future["batches"][0]["created_ms"] =
+        (super::super::ledger::now().unwrap() + 5_000).into();
+    let ledger: super::super::ledger::Ledger = serde_json::from_value(slight_future).unwrap();
+    assert!(
+        ledger.encode_validated(&limits).is_ok(),
+        "5s backward clock skew must be tolerated"
+    );
+
+    let mut far_future = base;
+    far_future["batches"][0]["created_ms"] =
+        (super::super::ledger::now().unwrap() + 120_000).into();
+    let ledger: super::super::ledger::Ledger = serde_json::from_value(far_future).unwrap();
+    assert!(
+        matches!(
+            ledger.encode_validated(&limits),
+            Err(crate::error::Error::InvalidState)
+        ),
+        "120s future timestamp must still fail closed"
+    );
     soon(f.manager.stop()).await.unwrap();
 }

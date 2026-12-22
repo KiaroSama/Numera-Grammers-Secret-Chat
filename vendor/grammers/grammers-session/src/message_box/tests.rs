@@ -720,3 +720,55 @@ fn test_common_and_channel_difference_do_not_duplicate_message() {
 
     assert_eq!(updates.len(), 1);
 }
+
+#[test]
+fn channel_possible_gap_overflow_triggers_diff_instead_of_bloating_checkpoint() {
+    let mut message_boxes = MessageBoxes::load(UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![ChannelState { id: 77, pts: 1 }],
+    });
+    // Clear startup getting_diff_for entries so live out-of-order channel updates
+    // enter the possible_gap buffer.
+    let _ = message_boxes.apply_difference(tl::enums::updates::Difference::Empty(
+        tl::types::updates::DifferenceEmpty { date: 123, seq: 1 },
+    ));
+    message_boxes.end_channel_difference_for(77, PrematureEndReason::TemporaryServerIssues);
+    assert!(message_boxes.get_channel_difference().is_none());
+
+    for pts in 10..75 {
+        let message = tl::enums::Message::Empty(tl::types::MessageEmpty {
+            id: pts,
+            peer_id: Some(tl::enums::Peer::Channel(tl::types::PeerChannel {
+                channel_id: 77,
+            })),
+        });
+        let updates = UpdatesLike::Updates(tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![tl::enums::Update::NewChannelMessage(
+                tl::types::UpdateNewChannelMessage {
+                    message,
+                    pts,
+                    pts_count: 1,
+                },
+            )],
+            users: vec![],
+            chats: vec![],
+            date: 124,
+            seq: 2,
+        }));
+        let _ = message_boxes.process_updates(updates);
+    }
+
+    assert!(
+        message_boxes.get_channel_difference().is_some(),
+        "overflowing channel possible_gap must trigger getChannelDifference instead of growing unboundedly"
+    );
+    let checkpoint = message_boxes.durable_checkpoint().unwrap();
+    assert!(
+        checkpoint.len() < 4096,
+        "checkpoint should not retain 65 buffered channel gap updates, got {} bytes",
+        checkpoint.len()
+    );
+}
