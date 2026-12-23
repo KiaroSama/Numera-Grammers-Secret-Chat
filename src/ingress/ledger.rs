@@ -39,6 +39,47 @@ pub(super) fn is_secret_update(update: &tl::enums::Update) -> bool {
 pub(super) fn has_secret_updates(output: &UpdateAndPeers) -> bool {
     output.0.iter().any(|(update, _)| is_secret_update(update))
 }
+
+pub(super) fn is_channel_only_update(update: &tl::enums::Update) -> bool {
+    matches!(
+        update,
+        tl::enums::Update::NewChannelMessage(_)
+            | tl::enums::Update::EditChannelMessage(_)
+            | tl::enums::Update::DeleteChannelMessages(_)
+            | tl::enums::Update::ReadChannelInbox(_)
+            | tl::enums::Update::ReadChannelOutbox(_)
+            | tl::enums::Update::ReadChannelDiscussionInbox(_)
+            | tl::enums::Update::ReadChannelDiscussionOutbox(_)
+            | tl::enums::Update::ChannelMessageViews(_)
+            | tl::enums::Update::ChannelMessageForwards(_)
+            | tl::enums::Update::ChannelTooLong(_)
+            | tl::enums::Update::PinnedChannelMessages(_)
+            | tl::enums::Update::ChannelReadMessagesContents(_)
+            | tl::enums::Update::ChannelWebPage(_)
+            | tl::enums::Update::Channel(_)
+    )
+}
+
+pub(super) fn is_channel_only_output(output: &UpdateAndPeers) -> bool {
+    !output.0.is_empty() && output.0.iter().all(|(u, _)| is_channel_only_update(u))
+}
+
+pub(super) fn is_channel_only_live(input: &grammers_session::updates::UpdatesLike) -> bool {
+    use grammers_session::updates::UpdatesLike;
+    match input {
+        UpdatesLike::AffectedChannelMessages { .. } => true,
+        UpdatesLike::Updates(tl::enums::Updates::Updates(batch)) => {
+            !batch.updates.is_empty() && batch.updates.iter().all(is_channel_only_update)
+        }
+        UpdatesLike::Updates(tl::enums::Updates::Combined(batch)) => {
+            !batch.updates.is_empty() && batch.updates.iter().all(is_channel_only_update)
+        }
+        UpdatesLike::Updates(tl::enums::Updates::UpdateShort(short)) => {
+            is_channel_only_update(&short.update)
+        }
+        _ => false,
+    }
+}
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiptKind {
@@ -422,14 +463,14 @@ impl Ledger {
             });
         }
         if kind == ReceiptKind::Live
-            && output.0.is_empty()
+            && (output.0.is_empty() || is_channel_only_output(output))
             && !next.has_secondary_gap()
             && !self.batches.iter().any(|batch| batch.identity == identity)
         {
             self.receipt_frontier = Some(next_qts);
             self.checkpoint = Some(SecretRecord::new(after.to_vec()));
             self.check_size(limits)
-                .map_err(|e| reject("live_empty_size_after", e))?;
+                .map_err(|e| reject("live_volatile_size_after", e))?;
             return Ok(if before == after && input.is_none() {
                 CaptureOutcome::Unchanged
             } else {

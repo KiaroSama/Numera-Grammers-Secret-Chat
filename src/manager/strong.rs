@@ -260,10 +260,19 @@ impl<T: Transport> StrongSecretChatManager<T> {
                         batch_progressed |= self.inner.ingress.row_applied(batch.id, index)?;
                         continue;
                     }
-                } else if self.inner.manager.status(id).is_ok()
-                    && self.inner.manager.pause_status(id)?.paused
-                {
-                    continue;
+                } else if self.inner.manager.status(id).is_ok() {
+                    let pause = self.inner.manager.pause_status(id)?;
+                    if pause.paused {
+                        if !pause.resumable
+                            && self
+                                .inner
+                                .ingress
+                                .acknowledge_tombstone_encryption(batch.id, index)?
+                        {
+                            batch_progressed = true;
+                        }
+                        continue;
+                    }
                 }
                 if matches!(&update,tl::enums::Update::Encryption(e)if matches!(&e.chat,tl::enums::EncryptedChat::Discarded(_)))
                     && self.inner.manager.status(id).is_err()

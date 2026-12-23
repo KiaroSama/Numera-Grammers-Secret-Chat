@@ -1,6 +1,9 @@
 use super::{
     EncryptedIngressStorage, application,
-    ledger::{CaptureOutcome, IngressBatch, Ledger, has_secret_updates, is_secret_update},
+    ledger::{
+        CaptureOutcome, IngressBatch, Ledger, has_secret_updates, is_channel_only_output,
+        is_secret_update,
+    },
 };
 use crate::{
     binding::AuthorizationBinding,
@@ -34,7 +37,7 @@ fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
             grammers_session::updates::MessageBoxes::from_durable_checkpoint(c.as_bytes()).ok()
         })
         .map_or((0, 0, 0), |m| m.durable_shape());
-    tracing::info!(
+    tracing::warn!(
         event,
         batches = ledger.batches.len(),
         checkpoint_bytes,
@@ -44,6 +47,27 @@ fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
         getting_diff,
         "DurableIngress ledger shape"
     );
+}
+
+fn is_unresumable_tombstone(state: &State, id: i32) -> bool {
+    if state
+        .chats
+        .get(&id)
+        .is_some_and(|chat| chat.state == ChatState::Closed)
+    {
+        return true;
+    }
+    let Some(record) = state.private_records.get("custody/v1") else {
+        return false;
+    };
+    let Ok(controls) = serde_json::from_slice::<serde_json::Value>(record.as_bytes()) else {
+        return false;
+    };
+    controls
+        .get(id.to_string())
+        .and_then(|entry| entry.get("lost"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 pub(super) struct Core {
@@ -63,6 +87,7 @@ pub(super) struct Core {
     pub(super) issued: BTreeMap<u64, (i32, [u8; 32])>,
     pub(super) next_permit: u64,
     pub(super) volatile_replay: VecDeque<(u64, UpdateAndPeers)>,
+    pub(super) volatile_live: VecDeque<grammers_session::updates::UpdatesLike>,
     pub(super) next_volatile_id: u64,
 }
 impl Core {
@@ -142,9 +167,10 @@ impl Core {
         match outcome {
             CaptureOutcome::Batch(id) => Ok(Some(id)),
             CaptureOutcome::Unchanged | CaptureOutcome::CheckpointOnly
-                if kind == IngressReceiptKind::ChannelDifference
+                if (kind == IngressReceiptKind::ChannelDifference
                     && !has_secret_updates(output)
-                    && !output.0.is_empty() =>
+                    && !output.0.is_empty())
+                    || (kind == IngressReceiptKind::Live && is_channel_only_output(output)) =>
             {
                 let id = self.next_volatile_id;
                 self.next_volatile_id = id.wrapping_add(1) | VOLATILE_ID_BIT;
@@ -178,7 +204,9 @@ impl DurableIngress {
             .private_records
             .get(super::ledger::RECORD)
             .map_or(0, |record| record.as_bytes().len());
-        log_ledger_shape("open", &ledger, initial_bytes);
+        if initial_bytes >= LARGE_LEDGER_LOG_BYTES {
+            log_ledger_shape("open", &ledger, initial_bytes);
+        }
         let owner = u64::from_le_bytes(random_bytes()?);
         Ok(Arc::new(Self {
             core: Mutex::new(Core {
@@ -198,6 +226,7 @@ impl DurableIngress {
                 issued: BTreeMap::new(),
                 next_permit: 1,
                 volatile_replay: VecDeque::new(),
+                volatile_live: VecDeque::new(),
                 next_volatile_id: VOLATILE_ID_BIT,
             }),
             owner,
@@ -395,7 +424,7 @@ impl DurableIngress {
             return Err(Error::IngressUnavailable);
         }
         match core.state.chats.get(&id) {
-            Some(chat) if chat.state == ChatState::Closed => {}
+            Some(_) if is_unresumable_tombstone(&core.state, id) => {}
             Some(chat) => {
                 return Ok(
                     !chat.paused && matches!(chat.state, ChatState::Ready | ChatState::Rekeying)
@@ -406,6 +435,33 @@ impl DurableIngress {
         }
         core.mark_row(batch, index, update)?;
         Ok(false)
+    }
+    /// Retire a late encrypted chat update belonging to an unresumable closed tombstone.
+    pub(crate) fn acknowledge_tombstone_encryption(
+        &self,
+        batch: u64,
+        index: usize,
+    ) -> Result<bool> {
+        let mut core = self.core.lock().map_err(|_| Error::Storage)?;
+        if core.stopped || core.released || core.failed {
+            return Err(Error::IngressUnavailable);
+        }
+        let row = core
+            .ledger
+            .batches
+            .iter()
+            .find(|row| row.id == batch)
+            .ok_or(Error::InvalidState)?;
+        let output = row.updates()?;
+        let update = &output.0.get(index).ok_or(Error::InvalidState)?.0;
+        let tl::enums::Update::Encryption(enc) = update else {
+            return Ok(false);
+        };
+        if !is_unresumable_tombstone(&core.state, enc.chat.id()) {
+            return Ok(false);
+        }
+        core.mark_row(batch, index, update)?;
+        Ok(true)
     }
     /// Non-secret updates have no secret-protocol mutation to couple. This does
     /// not settle any external cloud-send/callback obligation.

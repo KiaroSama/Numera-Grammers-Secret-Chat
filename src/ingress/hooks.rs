@@ -74,6 +74,45 @@ impl DurableIngressHook for DurableIngress {
             core.failed = true;
             return Err(refuse("stage_live:dc_mismatch"));
         }
+        if super::ledger::is_channel_only_live(input) {
+            if core.ledger.paused {
+                core.failed = true;
+                return Err(refuse_with(
+                    "stage_live:channel_paused",
+                    "live",
+                    &crate::error::Error::Paused,
+                ));
+            }
+            let encoded = grammers_session::updates::durable::encode_live(input).map_err(|_| {
+                refuse_with(
+                    "stage_live:channel_encode",
+                    "live",
+                    &crate::error::Error::Capacity,
+                )
+            })?;
+            if encoded.len() > core.limits.batch_bytes {
+                core.failed = true;
+                return Err(refuse_with(
+                    "stage_live:channel_batch_bytes",
+                    "live",
+                    &crate::error::Error::Capacity,
+                ));
+            }
+            let owned =
+                grammers_session::updates::durable::decode_live(&encoded).map_err(|_| {
+                    refuse_with(
+                        "stage_live:channel_decode",
+                        "live",
+                        &crate::error::Error::InvalidState,
+                    )
+                })?;
+            if core.volatile_live.len() >= core.limits.records {
+                core.volatile_live.pop_front();
+            }
+            core.volatile_live.push_back(owned);
+            self.notification.notify_one();
+            return Ok(());
+        }
         let mut ledger = core.ledger.clone();
         let state = core.state.clone();
         let result = grammers_session::updates::durable::encode_live(input)
@@ -89,11 +128,14 @@ impl DurableIngressHook for DurableIngress {
     fn pending_live(
         &self,
     ) -> std::result::Result<Vec<grammers_session::updates::UpdatesLike>, IngressRefused> {
-        let core = self.core.lock().map_err(|_| refuse("pending_live:lock"))?;
+        let mut core = self.core.lock().map_err(|_| refuse("pending_live:lock"))?;
         core.ready().map_err(|_| refuse("pending_live:ready"))?;
-        core.ledger
+        let mut pending = core
+            .ledger
             .pending_live()
-            .map_err(|_| refuse("pending_live:decode"))
+            .map_err(|_| refuse("pending_live:decode"))?;
+        pending.extend(core.volatile_live.drain(..));
+        Ok(pending)
     }
     fn receipt_notification(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.notification)

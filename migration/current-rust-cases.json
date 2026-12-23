@@ -2366,7 +2366,10 @@
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::machine_noop_commit_skips_redundant_disk_write",
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_difference_without_secret_updates_skips_ledger_batch_and_replays_once",
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::empty_live_nonsecret_update_consumes_input_without_retaining_batch",
-    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::backward_clock_skew_within_tolerance_validates_while_far_future_fails"
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::backward_clock_skew_within_tolerance_validates_while_far_future_fails",
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_only_live_update_skips_disk_staging_and_batch_retention",
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::unresumable_closed_tombstone_retires_late_encryption_and_message_rows",
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_only_classifiers_exclude_secret_and_account_updates"
   ],
   "platform_excluded": {
     "rust-windows-2025-x86_64-1.100.1-release": [

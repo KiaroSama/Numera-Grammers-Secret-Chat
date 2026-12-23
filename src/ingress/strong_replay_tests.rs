@@ -385,3 +385,179 @@ async fn backward_clock_skew_within_tolerance_validates_while_far_future_fails()
     );
     soon(f.manager.stop()).await.unwrap();
 }
+
+fn channel_live_update(channel_id: i64, pts: i32) -> grammers_session::updates::UpdatesLike {
+    grammers_session::updates::UpdatesLike::Updates(
+        tl::types::Updates {
+            updates: vec![
+                tl::types::UpdateNewChannelMessage {
+                    message: tl::enums::Message::Empty(tl::types::MessageEmpty {
+                        id: pts,
+                        peer_id: Some(tl::types::PeerChannel { channel_id }.into()),
+                    }),
+                    pts,
+                    pts_count: 1,
+                }
+                .into(),
+            ],
+            users: vec![],
+            chats: vec![],
+            date: 124,
+            seq: 0,
+        }
+        .into(),
+    )
+}
+
+#[tokio::test]
+async fn channel_only_live_update_skips_disk_staging_and_batch_retention() {
+    use grammers_session::updates::MessageBoxes;
+    let f = started().await;
+    let mut machine = MessageBoxes::load(grammers_session::types::UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![grammers_session::types::ChannelState { id: 77, pts: 5 }],
+    });
+    let _ =
+        machine.apply_difference(tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into());
+    machine.end_channel_difference_for(
+        77,
+        grammers_session::updates::PrematureEndReason::TemporaryServerIssues,
+    );
+    let seeded = machine.durable_checkpoint().unwrap();
+    {
+        let mut core = f.ingress.core.lock().unwrap();
+        let mut ledger = core.ledger.clone();
+        ledger.checkpoint = Some(crate::storage::SecretRecord::new(seeded));
+        let state = core.state.clone();
+        core.persist(state, ledger).unwrap();
+    }
+    // Channel-only live updates bypass disk staging and batch retention; processing
+    // advances the durable channel checkpoint once (1 commit, not 3).
+    {
+        use grammers_mtsender::DurableIngressHook;
+        f.ingress
+            .stage_live(2, &channel_live_update(77, 6))
+            .unwrap();
+    }
+    assert!(!f.ingress.is_failed());
+    assert!(
+        f.ingress
+            .core
+            .lock()
+            .unwrap()
+            .ledger
+            .pending_live()
+            .unwrap()
+            .is_empty(),
+        "channel-only live update must not be persisted in ledger.inputs"
+    );
+    let (_tx, mut receiver) = super::super::test_fixture::receiver(&f.ingress, &f.pool).await;
+    let delivered = tokio::time::timeout(std::time::Duration::from_secs(2), receiver.next())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(delivered.0.len(), 1);
+    assert!(!f.ingress.is_failed());
+    assert!(
+        f.ingress.pending_batches().unwrap().is_empty(),
+        "channel-only live update must not retain an IngressBatch"
+    );
+    let after = MessageBoxes::from_durable_checkpoint(&f.ingress.checkpoint().unwrap()).unwrap();
+    assert_eq!(after.session_state().channels[0].pts, 6);
+    drop(receiver);
+    // Inject a disk fault before drop (matching machine_noop_commit_skips_redundant_disk_write)
+    // to prove stage_live performs ZERO disk writes for channel-only updates and leaves the fault armed.
+    f.ingress
+        .core
+        .lock()
+        .unwrap()
+        .backend
+        .fail_next_commit(crate::storage::CommitFault::BeforeReplace);
+    {
+        use grammers_mtsender::DurableIngressHook;
+        f.ingress
+            .stage_live(2, &channel_live_update(77, 7))
+            .unwrap();
+    }
+    assert!(!f.ingress.is_failed());
+    assert!(
+        f.ingress
+            .core
+            .lock()
+            .unwrap()
+            .ledger
+            .pending_live()
+            .unwrap()
+            .is_empty(),
+        "channel-only live update must not be persisted in ledger.inputs"
+    );
+    let manual = {
+        use crate::storage::Storage;
+        let mut core = f.ingress.core.lock().unwrap();
+        let state = core.state.clone();
+        core.backend.commit(&state)
+    };
+    assert!(
+        manual.is_err(),
+        "BeforeReplace fault must remain armed after volatile stage_live"
+    );
+}
+
+#[tokio::test]
+async fn unresumable_closed_tombstone_retires_late_encryption_and_message_rows() {
+    let f = started().await;
+    install(&f, 7);
+    f.manager.close(7).await.unwrap();
+    let pause = f.manager.pause_status(7).unwrap();
+    assert!(pause.paused);
+    assert!(!pause.resumable);
+    let discarded = tl::types::UpdateEncryption {
+        chat: tl::types::EncryptedChatDiscarded {
+            history_deleted: false,
+            id: 7,
+        }
+        .into(),
+        date: 124,
+    }
+    .into();
+    capture(
+        &f,
+        vec![discarded, update(7, 41, 81, frame(0, 81, "late message"))],
+        2,
+    )
+    .await;
+    assert_eq!(f.ingress.pending_batches().unwrap().len(), 1);
+    soon(f.manager.drain_ingress()).await.unwrap();
+    assert!(
+        f.ingress.pending_batches().unwrap().is_empty(),
+        "unresumable closed tombstone must retire late encryption and message rows"
+    );
+    soon(f.manager.stop()).await.unwrap();
+}
+
+#[test]
+fn channel_only_classifiers_exclude_secret_and_account_updates() {
+    use super::super::ledger::{is_channel_only_live, is_channel_only_update};
+    let ch = channel_live_update(77, 6);
+    assert!(is_channel_only_live(&ch));
+    assert!(!is_channel_only_live(&envelope(vec![], 0)));
+    assert!(!is_channel_only_live(&envelope(
+        vec![nonsecret_update(1)],
+        2
+    )));
+    let enc = tl::types::UpdateEncryption {
+        chat: tl::types::EncryptedChatDiscarded {
+            history_deleted: false,
+            id: 7,
+        }
+        .into(),
+        date: 124,
+    }
+    .into();
+    assert!(!is_channel_only_update(&enc));
+    assert!(!is_channel_only_update(&update(7, 41, 81, vec![])));
+    assert!(!is_channel_only_update(&nonsecret_update(1)));
+}

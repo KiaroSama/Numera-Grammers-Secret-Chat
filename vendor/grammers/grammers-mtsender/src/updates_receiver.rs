@@ -261,6 +261,19 @@ impl UpdatesReceiver {
                 continue;
             }
 
+            if get_channel_diff.is_some() {
+                match self.updates.try_recv() {
+                    Ok(updates) => {
+                        self.process_socket_updates(updates).await?;
+                        continue;
+                    }
+                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                        break Err(InvocationError::Dropped("updates channel was closed"));
+                    }
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
+                }
+            }
+
             if let Some(request) = get_channel_diff {
                 let channel_id = requested_channel_id(&request.channel)?;
                 let maybe_response = self.invoke(&request).await;
@@ -797,6 +810,8 @@ mod tests {
                 delivered += batch.0.len();
             }
             assert_eq!(delivered, 2);
+            // Poll once more after live updates drain so the pending channel diff runs.
+            let _ = tokio::time::timeout(Duration::from_millis(50), receiver.next()).await;
             assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
             let state = receiver.message_box.session_state();
             assert!(state.channels.is_empty(), "{name}");
@@ -859,6 +874,8 @@ mod tests {
                 delivered += batch.0.len();
             }
             assert_eq!(delivered, 2);
+            // Poll once more after live updates drain so the pending channel diff runs.
+            let _ = tokio::time::timeout(Duration::from_millis(50), receiver.next()).await;
             assert_eq!(channel_calls.load(Ordering::Acquire), 1, "{name}");
             let persisted = MessageBoxes::from_durable_checkpoint(&hook.checkpoint.lock().unwrap())
                 .unwrap()
@@ -1229,6 +1246,66 @@ mod tests {
             .session_state();
         assert_eq!((persisted.pts, persisted.qts), (0, 1));
         assert_eq!(persisted.channels.len(), 1);
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    #[tokio::test]
+    async fn live_socket_update_preempts_pending_channel_difference() {
+        let session = build_session(5).await;
+        let mut machine = MessageBoxes::load(session.updates_state().await.unwrap());
+        let _ = machine
+            .apply_difference(tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into());
+        // Channel 77 remains in getting_diff_for while account diff is idle.
+        assert!(machine.get_difference().is_none());
+        assert!(machine.get_channel_difference().is_some());
+        let baseline = machine.durable_checkpoint().unwrap();
+
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            baseline,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let channel_diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&channel_diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id
+                == <tl::functions::updates::GetChannelDifference as tl::Identifiable>::CONSTRUCTOR_ID
+            {
+                calls.fetch_add(1, Ordering::AcqRel);
+            }
+            Err(rpc_err(400, "PERSISTENT_TIMESTAMP_EMPTY"))
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: false },
+        )
+        .await
+        .unwrap();
+        // Queue a live secret-chat update before polling next().
+        // Notice: `UpdateNewEncryptedMessage` has `Key::Secondary`, which is NOT blocked
+        // by `Key::Channel(77)` in `getting_diff_for`, so it must arrive immediately.
+        tx.send(encrypted_update(41, 2)).await.unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.0.len(), 1);
+        assert_eq!(
+            channel_diff_calls.load(Ordering::Acquire),
+            0,
+            "live socket update must preempt pending getChannelDifference"
+        );
         drop(receiver);
         let _ = pool.handle.quit();
     }
