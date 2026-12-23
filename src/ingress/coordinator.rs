@@ -49,6 +49,45 @@ fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
     );
 }
 
+#[cold]
+#[inline(never)]
+fn warn_unmaterialized_live_encrypted(before: &[u8], after: &[u8], envelope: &[u8]) {
+    if !grammers_session::updates::durable::decode_live(envelope)
+        .is_ok_and(|live| live_has_encrypted_message(&live))
+    {
+        return;
+    }
+    let before_qts = grammers_session::updates::MessageBoxes::from_durable_checkpoint(before)
+        .ok()
+        .map_or(0, |m| m.session_state().qts);
+    let after_box = grammers_session::updates::MessageBoxes::from_durable_checkpoint(after).ok();
+    let after_qts = after_box.as_ref().map_or(0, |m| m.session_state().qts);
+    let has_secondary_gap = after_box
+        .as_ref()
+        .is_some_and(grammers_session::updates::MessageBoxes::has_secondary_gap);
+    let getting_diff_secondary = after_box
+        .as_ref()
+        .is_some_and(grammers_session::updates::MessageBoxes::getting_diff_secondary);
+    let getting_diff_total = after_box.as_ref().map_or(0, |m| m.durable_shape().2);
+    tracing::warn!(
+        before_qts,
+        after_qts,
+        has_secondary_gap,
+        getting_diff_secondary,
+        getting_diff_total,
+        "DurableIngress live encrypted message yielded no immediate output"
+    );
+}
+
+#[cold]
+#[inline(never)]
+fn warn_deferred_or_retired_encrypted(reason: &'static str) {
+    tracing::warn!(
+        reason,
+        "DurableIngress deferred or retired encrypted message row"
+    );
+}
+
 fn is_unresumable_tombstone(state: &State, id: i32) -> bool {
     if state
         .chats
@@ -158,33 +197,8 @@ impl Core {
             output,
             &self.limits,
         )?;
-        if kind == IngressReceiptKind::Live
-            && !output_has_encrypted_message(output)
-            && grammers_session::updates::durable::decode_live(envelope)
-                .is_ok_and(|live| live_has_encrypted_message(&live))
-        {
-            let before_qts =
-                grammers_session::updates::MessageBoxes::from_durable_checkpoint(before)
-                    .ok()
-                    .map_or(0, |m| m.session_state().qts);
-            let after_box =
-                grammers_session::updates::MessageBoxes::from_durable_checkpoint(after).ok();
-            let after_qts = after_box.as_ref().map_or(0, |m| m.session_state().qts);
-            let has_secondary_gap = after_box
-                .as_ref()
-                .is_some_and(grammers_session::updates::MessageBoxes::has_secondary_gap);
-            let getting_diff_secondary = after_box
-                .as_ref()
-                .is_some_and(grammers_session::updates::MessageBoxes::getting_diff_secondary);
-            let getting_diff_total = after_box.as_ref().map_or(0, |m| m.durable_shape().2);
-            tracing::warn!(
-                before_qts,
-                after_qts,
-                has_secondary_gap,
-                getting_diff_secondary,
-                getting_diff_total,
-                "DurableIngress live encrypted message yielded no immediate output"
-            );
+        if kind == IngressReceiptKind::Live && !output_has_encrypted_message(output) {
+            warn_unmaterialized_live_encrypted(before, after, envelope);
         }
         match outcome {
             CaptureOutcome::Unchanged => {}
@@ -453,34 +467,26 @@ impl DurableIngress {
         }
         match core.state.chats.get(&id) {
             Some(_) if is_unresumable_tombstone(&core.state, id) => {
-                tracing::warn!(
-                    reason = "tombstone",
-                    "DurableIngress deferred or retired encrypted message row"
-                );
+                warn_deferred_or_retired_encrypted("tombstone");
             }
             Some(chat) => {
                 let ready =
                     !chat.paused && matches!(chat.state, ChatState::Ready | ChatState::Rekeying);
                 if !ready {
-                    tracing::warn!(
-                        reason = if chat.paused { "paused" } else { "not_ready" },
-                        "DurableIngress deferred or retired encrypted message row"
-                    );
+                    warn_deferred_or_retired_encrypted(if chat.paused {
+                        "paused"
+                    } else {
+                        "not_ready"
+                    });
                 }
                 return Ok(ready);
             }
             None if core.creation_pending(creating) => {
-                tracing::warn!(
-                    reason = "creating",
-                    "DurableIngress deferred or retired encrypted message row"
-                );
+                warn_deferred_or_retired_encrypted("creating");
                 return Ok(false);
             }
             None => {
-                tracing::warn!(
-                    reason = "unknown_chat",
-                    "DurableIngress deferred or retired encrypted message row"
-                );
+                warn_deferred_or_retired_encrypted("unknown_chat");
             }
         }
         core.mark_row(batch, index, update)?;

@@ -8,6 +8,17 @@ use grammers_tl_types as tl;
 use sha2::Digest;
 use std::sync::Arc;
 
+#[cold]
+#[inline(never)]
+fn warn_empty_secondary_difference(kind: &'static str, before_qts: i32, after_qts: i32) {
+    tracing::warn!(
+        kind,
+        before_qts,
+        after_qts,
+        "DurableIngress difference returned no encrypted messages"
+    );
+}
+
 fn refuse(stage: &'static str) -> IngressRefused {
     tracing::warn!(stage, "DurableIngress refused");
     IngressRefused
@@ -353,11 +364,10 @@ impl DurableIngressHook for DurableIngress {
                     .map_err(|_| refuse("guard_result:begin_difference"))?;
                 let output = machine.apply_difference(response);
                 if before_has_secondary && let Some(diff_kind) = empty_diff_kind {
-                    tracing::warn!(
-                        kind = diff_kind,
+                    warn_empty_secondary_difference(
+                        diff_kind,
                         before_qts,
-                        after_qts = machine.session_state().qts,
-                        "DurableIngress difference returned no encrypted messages"
+                        machine.session_state().qts,
                     );
                 }
                 if let Some((is_slice, state_qts, encrypted_count, other_updates_count)) = diff_meta

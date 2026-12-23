@@ -197,18 +197,8 @@ impl UpdatesReceiver {
         }
 
         loop {
-            if self.buffer.is_empty() {
-                if let Some(hook) = &self.durable {
-                    if let Some(input) = hook
-                        .run(|hook| hook.pending_live())
-                        .await?
-                        .into_iter()
-                        .next()
-                    {
-                        self.process_staged_updates(input).await?;
-                        continue;
-                    }
-                }
+            if self.buffer.is_empty() && Box::pin(self.drain_one_pending_live()).await? {
+                continue;
             }
             let (deadline, get_diff, get_channel_diff) = {
                 if let Some(update) = self.buffer.pop_front() {
@@ -262,20 +252,12 @@ impl UpdatesReceiver {
             }
 
             if get_channel_diff.is_some() {
-                if let Some(hook) = &self.durable {
-                    if let Some(input) = hook
-                        .run(|hook| hook.pending_live())
-                        .await?
-                        .into_iter()
-                        .next()
-                    {
-                        self.process_staged_updates(input).await?;
-                        continue;
-                    }
+                if Box::pin(self.drain_one_pending_live()).await? {
+                    continue;
                 }
                 match self.updates.try_recv() {
                     Ok(updates) => {
-                        self.process_socket_updates(updates).await?;
+                        Box::pin(self.process_socket_updates(updates)).await?;
                         continue;
                     }
                     Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
@@ -434,6 +416,22 @@ impl UpdatesReceiver {
             .do_invoke_in_dc(dc_id, request.to_bytes())
             .await
             .and_then(|body| R::Return::from_bytes(&body).map_err(|e| e.into()))
+    }
+
+    async fn drain_one_pending_live(&mut self) -> Result<bool, InvocationError> {
+        let Some(hook) = &self.durable else {
+            return Ok(false);
+        };
+        if let Some(input) = hook
+            .run(|hook| hook.pending_live())
+            .await?
+            .into_iter()
+            .next()
+        {
+            Box::pin(self.process_staged_updates(input)).await?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     async fn process_socket_updates(
