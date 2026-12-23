@@ -176,6 +176,10 @@ impl MessageBoxes {
         self.entry(Key::Secondary)
             .is_some_and(|entry| entry.possible_gap.is_some())
     }
+    /// Return whether the secondary (`qts`) entry is currently fetching account difference.
+    pub fn getting_diff_secondary(&self) -> bool {
+        self.getting_diff_for.contains(&Key::Secondary)
+    }
     /// Return shape-only counts `(entries, buffered_gap_updates, getting_diff_count)`.
     pub fn durable_shape(&self) -> (usize, usize, usize) {
         let gap_updates = self

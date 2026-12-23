@@ -67,6 +67,7 @@ pub(super) fn is_channel_only_output(output: &UpdateAndPeers) -> bool {
 pub(super) fn is_channel_only_live(input: &grammers_session::updates::UpdatesLike) -> bool {
     use grammers_session::updates::UpdatesLike;
     match input {
+        UpdatesLike::Captured(captured) => is_channel_only_live(&captured.update),
         UpdatesLike::AffectedChannelMessages { .. } => true,
         UpdatesLike::Updates(tl::enums::Updates::Updates(batch)) => {
             !batch.updates.is_empty() && batch.updates.iter().all(is_channel_only_update)
@@ -79,6 +80,29 @@ pub(super) fn is_channel_only_live(input: &grammers_session::updates::UpdatesLik
         }
         _ => false,
     }
+}
+
+pub(super) fn live_has_encrypted_message(input: &grammers_session::updates::UpdatesLike) -> bool {
+    use grammers_session::updates::UpdatesLike;
+    let is_enc = |u: &tl::enums::Update| matches!(u, tl::enums::Update::NewEncryptedMessage(_));
+    match input {
+        UpdatesLike::Captured(captured) => live_has_encrypted_message(&captured.update),
+        UpdatesLike::Updates(tl::enums::Updates::UpdateShort(short)) => is_enc(&short.update),
+        UpdatesLike::Updates(tl::enums::Updates::Updates(batch)) => {
+            batch.updates.iter().any(is_enc)
+        }
+        UpdatesLike::Updates(tl::enums::Updates::Combined(batch)) => {
+            batch.updates.iter().any(is_enc)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn output_has_encrypted_message(output: &UpdateAndPeers) -> bool {
+    output
+        .0
+        .iter()
+        .any(|(u, _)| matches!(u, tl::enums::Update::NewEncryptedMessage(_)))
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

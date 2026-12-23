@@ -772,3 +772,158 @@ fn channel_possible_gap_overflow_triggers_diff_instead_of_bloating_checkpoint() 
         checkpoint.len()
     );
 }
+
+fn encrypted_msg_update(qts: i32, random_id: i64) -> UpdatesLike {
+    UpdatesLike::Updates(tl::enums::Updates::Updates(tl::types::Updates {
+        updates: vec![tl::enums::Update::NewEncryptedMessage(
+            tl::types::UpdateNewEncryptedMessage {
+                message: tl::enums::EncryptedMessage::Message(tl::types::EncryptedMessage {
+                    random_id,
+                    chat_id: 7,
+                    date: 124,
+                    bytes: vec![1, 2, 3, 4],
+                    file: tl::enums::EncryptedFile::Empty,
+                }),
+                qts,
+            },
+        )],
+        users: vec![],
+        chats: vec![],
+        date: 124,
+        seq: 0,
+    }))
+}
+
+#[test]
+fn zero_secondary_qts_seeds_on_first_encrypted_message_without_gap() {
+    // 1. set_state with qts == 0 must not trap the first encrypted update in a gap.
+    let mut from_state = MessageBoxes::new();
+    from_state.set_state(state(100, 1, 10, 0));
+    let (updates, _, _) = from_state
+        .process_updates(encrypted_msg_update(315_000_001, 11))
+        .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert!(!from_state.has_secondary_gap());
+    assert_eq!(from_state.session_state().qts, 315_000_001);
+
+    // 2. apply_difference returning state.qts == 0 must not insert a zero Key::Secondary trap.
+    let mut from_diff = MessageBoxes::load(UpdatesState {
+        pts: 10,
+        qts: 0,
+        date: 100,
+        seq: 1,
+        channels: vec![],
+    });
+    let _ = from_diff.apply_difference(tl::enums::updates::Difference::Difference(
+        tl::types::updates::Difference {
+            new_messages: vec![],
+            new_encrypted_messages: vec![],
+            other_updates: vec![],
+            chats: vec![],
+            users: vec![],
+            topics: None,
+            state: tl::enums::updates::State::State(state(101, 1, 11, 0)),
+        },
+    ));
+    let (updates, _, _) = from_diff
+        .process_updates(encrypted_msg_update(315_000_001, 12))
+        .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert!(!from_diff.has_secondary_gap());
+    assert_eq!(from_diff.session_state().qts, 315_000_001);
+
+    // 3. An already-persisted checkpoint containing Key::Secondary { pts: 0 } must also seed.
+    use super::LiveEntry;
+    use super::defs::Key;
+    let mut legacy = MessageBoxes::new();
+    legacy.entries.push(LiveEntry {
+        key: Key::Common,
+        pts: 10,
+        deadline: next_updates_deadline(),
+        possible_gap: None,
+    });
+    legacy.entries.push(LiveEntry {
+        key: Key::Secondary,
+        pts: 0,
+        deadline: next_updates_deadline(),
+        possible_gap: None,
+    });
+    legacy.date = 100;
+    legacy.seq = 1;
+    let raw = legacy.durable_checkpoint().unwrap();
+    let mut restored = MessageBoxes::from_durable_checkpoint(&raw).unwrap();
+    let (updates, _, _) = restored
+        .process_updates(encrypted_msg_update(315_000_001, 13))
+        .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert!(!restored.has_secondary_gap());
+    assert_eq!(restored.session_state().qts, 315_000_001);
+
+    // 4. Positive secondary gaps MUST still enter possible_gap.
+    let (gap_updates, _, _) = restored
+        .process_updates(encrypted_msg_update(315_000_005, 14))
+        .unwrap();
+    assert!(gap_updates.is_empty());
+    assert!(restored.has_secondary_gap());
+    assert_eq!(restored.session_state().qts, 315_000_001);
+}
+
+#[test]
+fn check_deadlines_promotes_secondary_gap_while_channel_diff_active() {
+    use super::defs::Key;
+    reset_time();
+    let mut mb = MessageBoxes::load(UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![ChannelState { id: 77, pts: 5 }],
+    });
+    let _ = mb.apply_difference(tl::enums::updates::Difference::Empty(
+        tl::types::updates::DifferenceEmpty { date: 123, seq: 1 },
+    ));
+    assert!(mb.get_difference().is_none());
+    assert!(mb.get_channel_difference().is_some());
+
+    // Create a secondary gap and advance the fake clock past POSSIBLE_GAP_TIMEOUT.
+    let _ = mb.process_updates(encrypted_msg_update(45, 21)).unwrap();
+    assert!(mb.has_secondary_gap());
+    NOW.with_borrow_mut(|now| {
+        *now = *now + POSSIBLE_GAP_TIMEOUT + Duration::from_millis(10);
+    });
+    assert!(mb.entry(Key::Secondary).unwrap().possible_gap.is_some());
+
+    let _ = mb.check_deadlines();
+    assert!(
+        mb.get_difference().is_some(),
+        "expired Key::Secondary gap must trigger getDifference even while Key::Channel diff is active"
+    );
+    assert!(mb.get_channel_difference().is_some());
+}
+
+#[test]
+fn difference_too_long_retains_secondary_diff_when_pts_advances() {
+    let mut mb = MessageBoxes::load(UpdatesState {
+        pts: 10,
+        qts: 40,
+        date: 123,
+        seq: 1,
+        channels: vec![],
+    });
+    assert!(mb.get_difference().is_some());
+
+    // First TooLong advances pts from 10 -> 50: must keep Key::Secondary getting_diff_for.
+    let _ = mb.apply_difference(tl::enums::updates::Difference::TooLong(
+        tl::types::updates::DifferenceTooLong { pts: 50 },
+    ));
+    let follow_up = mb
+        .get_difference()
+        .expect("Key::Secondary must remain pending after TooLong advances pts");
+    assert_eq!((follow_up.pts, follow_up.qts), (50, 40));
+
+    // Second TooLong with no pts progress must clear Key::Secondary (no infinite loop).
+    let _ = mb.apply_difference(tl::enums::updates::Difference::TooLong(
+        tl::types::updates::DifferenceTooLong { pts: 50 },
+    ));
+    assert!(mb.get_difference().is_none());
+}

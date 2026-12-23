@@ -561,3 +561,61 @@ fn channel_only_classifiers_exclude_secret_and_account_updates() {
     assert!(!is_channel_only_update(&update(7, 41, 81, vec![])));
     assert!(!is_channel_only_update(&nonsecret_update(1)));
 }
+
+#[tokio::test]
+async fn captured_channel_only_live_updates_bypass_disk_and_preserve_fifo_order() {
+    use grammers_mtsender::DurableIngressHook;
+    use grammers_session::updates::UpdatesLike;
+    use grammers_tl_types::Serializable;
+    let f = started().await;
+    let wrap_captured = |pts: i32| {
+        let UpdatesLike::Updates(inner) = channel_live_update(77, pts) else {
+            panic!("expected UpdatesLike::Updates");
+        };
+        UpdatesLike::captured(inner.to_bytes(), None)
+    };
+    let c6 = wrap_captured(6);
+    let c7 = wrap_captured(7);
+    assert!(super::super::ledger::is_channel_only_live(&c6));
+    assert!(super::super::ledger::is_channel_only_live(&c7));
+
+    f.ingress
+        .core
+        .lock()
+        .unwrap()
+        .backend
+        .fail_next_commit(crate::storage::CommitFault::BeforeReplace);
+    f.ingress.stage_live(2, &c6).unwrap();
+    f.ingress.stage_live(2, &c7).unwrap();
+    assert!(!f.ingress.is_failed());
+    assert!(
+        f.ingress
+            .core
+            .lock()
+            .unwrap()
+            .ledger
+            .pending_live()
+            .unwrap()
+            .is_empty(),
+        "captured channel-only live updates must not be persisted in ledger.inputs"
+    );
+    // Drain one volatile item per pending_live() call in FIFO order without dropping item 2.
+    let first = f.ingress.pending_live().unwrap();
+    let second = f.ingress.pending_live().unwrap();
+    let third = f.ingress.pending_live().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(third.is_empty());
+    let pts_of = |item: &UpdatesLike| match item {
+        UpdatesLike::Captured(c) => match c.update.as_ref() {
+            UpdatesLike::Updates(tl::enums::Updates::Updates(u)) => match &u.updates[0] {
+                tl::enums::Update::NewChannelMessage(m) => m.pts,
+                _ => panic!("expected NewChannelMessage"),
+            },
+            _ => panic!("expected Updates"),
+        },
+        _ => panic!("expected Captured"),
+    };
+    assert_eq!(pts_of(&first[0]), 6);
+    assert_eq!(pts_of(&second[0]), 7);
+}

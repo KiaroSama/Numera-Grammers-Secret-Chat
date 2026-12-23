@@ -248,7 +248,26 @@ impl MessageBoxes {
         let now = Instant::now();
 
         if !self.getting_diff_for.is_empty() {
-            return self.next_deadline;
+            let mut promoted = false;
+            let keys_to_promote: Vec<Key> = self
+                .entries
+                .iter()
+                .filter(|entry| {
+                    matches!(entry.key, Key::Common | Key::Secondary)
+                        && !self.getting_diff_for.contains(&entry.key)
+                        && now >= entry.effective_deadline()
+                })
+                .map(|entry| entry.key)
+                .collect();
+            for key in keys_to_promote {
+                debug!(
+                    "deadline for forcibly fetching account updates met while channel diff active"
+                );
+                self.getting_diff_for.push(key);
+                self.update_entry(key, |entry| entry.possible_gap = None);
+                promoted = true;
+            }
+            return if promoted { now } else { self.next_deadline };
         }
 
         if now >= self.next_deadline {
@@ -331,12 +350,14 @@ impl MessageBoxes {
             deadline,
             possible_gap: None,
         });
-        self.set_entry(LiveEntry {
-            key: Key::Secondary,
-            pts: state.qts,
-            deadline,
-            possible_gap: None,
-        });
+        if state.qts != NO_PTS {
+            self.set_entry(LiveEntry {
+                key: Key::Secondary,
+                pts: state.qts,
+                deadline,
+                possible_gap: None,
+            });
+        }
         self.date = state.date;
         self.seq = state.seq;
         self.next_deadline = deadline;
@@ -545,47 +566,53 @@ impl MessageBoxes {
                     possible_gap: None,
                 },
                 |entry| {
-                    match (entry.pts + info.count).cmp(&info.pts) {
-                        // Apply
-                        Ordering::Equal => {
-                            entry.pts = info.pts;
-                            entry.deadline = deadline;
-                            result.push((update, mk_state(Some(info.into()))));
-                        }
-                        // Ignore
-                        Ordering::Greater => {
-                            debug!(
-                                key = ?info.key,
-                                local = ?entry.pts,
-                                count = ?info.count,
-                                remote = ?info.pts,
-                                "skipping update",
-                            );
-                        }
-                        Ordering::Less => {
-                            // TODO store chats too?
-                            info!(
-                                key = ?info.key,
-                                local = ?entry.pts,
-                                count = ?info.count,
-                                remote = ?info.pts,
-                                "gap on update",
-                            );
-
-                            let gap = entry.possible_gap.get_or_insert_with(|| PossibleGap {
-                                deadline: Instant::now() + POSSIBLE_GAP_TIMEOUT,
-                                updates: Vec::new(),
-                            });
-                            if matches!(info.key, Key::Channel(_))
-                                && gap.updates.len() >= MAX_CHANNEL_POSSIBLE_GAP_UPDATES
-                            {
-                                entry.possible_gap = None;
-                                overflow_channel_gap = true;
-                            } else {
-                                gap.updates.push(update.clone());
+                    if entry.key == Key::Secondary && entry.pts == NO_PTS && info.pts > NO_PTS {
+                        entry.pts = info.pts;
+                        entry.deadline = deadline;
+                        result.push((update, mk_state(Some(info.into()))));
+                    } else {
+                        match (entry.pts + info.count).cmp(&info.pts) {
+                            // Apply
+                            Ordering::Equal => {
+                                entry.pts = info.pts;
+                                entry.deadline = deadline;
+                                result.push((update, mk_state(Some(info.into()))));
                             }
-                        }
-                    };
+                            // Ignore
+                            Ordering::Greater => {
+                                debug!(
+                                    key = ?info.key,
+                                    local = ?entry.pts,
+                                    count = ?info.count,
+                                    remote = ?info.pts,
+                                    "skipping update",
+                                );
+                            }
+                            Ordering::Less => {
+                                // TODO store chats too?
+                                info!(
+                                    key = ?info.key,
+                                    local = ?entry.pts,
+                                    count = ?info.count,
+                                    remote = ?info.pts,
+                                    "gap on update",
+                                );
+
+                                let gap = entry.possible_gap.get_or_insert_with(|| PossibleGap {
+                                    deadline: Instant::now() + POSSIBLE_GAP_TIMEOUT,
+                                    updates: Vec::new(),
+                                });
+                                if matches!(info.key, Key::Channel(_))
+                                    && gap.updates.len() >= MAX_CHANNEL_POSSIBLE_GAP_UPDATES
+                                {
+                                    entry.possible_gap = None;
+                                    overflow_channel_gap = true;
+                                } else {
+                                    gap.updates.push(update.clone());
+                                }
+                            }
+                        };
+                    }
 
                     if let Some(mut gap) = entry.possible_gap.take() {
                         gap.updates.sort_by_key(|u| -update_sort_key(u));
@@ -674,6 +701,7 @@ impl MessageBoxes {
                 || self.getting_diff_for.contains(&Key::Secondary)
         );
         let finish: bool;
+        let mut keep_secondary = false;
         let result = match difference {
             tl::enums::updates::Difference::Empty(diff) => {
                 debug!(
@@ -719,6 +747,9 @@ impl MessageBoxes {
                     "handling too-long difference (pts = {}); no longer getting diff",
                     diff.pts
                 );
+                let old_pts = self.entry(Key::Common).map(|e| e.pts).unwrap_or(NO_PTS);
+                keep_secondary =
+                    self.getting_diff_for.contains(&Key::Secondary) && diff.pts > old_pts;
                 finish = true;
                 // the deadline will be reset once the diff ends
                 self.set_pts(Key::Common, diff.pts);
@@ -728,7 +759,9 @@ impl MessageBoxes {
 
         if finish {
             self.try_end_get_diff(Key::Common);
-            self.try_end_get_diff(Key::Secondary);
+            if !keep_secondary {
+                self.try_end_get_diff(Key::Secondary);
+            }
         }
 
         result
@@ -771,7 +804,9 @@ impl MessageBoxes {
         } else {
             state.qts
         };
-        self.set_pts(Key::Secondary, effective_qts);
+        if effective_qts != NO_PTS {
+            self.set_pts(Key::Secondary, effective_qts);
+        }
         let mk_state = |message_box| State {
             date: state.date,
             seq: state.seq,

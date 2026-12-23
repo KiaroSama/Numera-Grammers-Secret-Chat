@@ -262,6 +262,17 @@ impl UpdatesReceiver {
             }
 
             if get_channel_diff.is_some() {
+                if let Some(hook) = &self.durable {
+                    if let Some(input) = hook
+                        .run(|hook| hook.pending_live())
+                        .await?
+                        .into_iter()
+                        .next()
+                    {
+                        self.process_staged_updates(input).await?;
+                        continue;
+                    }
+                }
                 match self.updates.try_recv() {
                     Ok(updates) => {
                         self.process_socket_updates(updates).await?;
@@ -1305,6 +1316,63 @@ mod tests {
             channel_diff_calls.load(Ordering::Acquire),
             0,
             "live socket update must preempt pending getChannelDifference"
+        );
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
+
+    #[tokio::test]
+    async fn durable_live_update_preempts_pending_channel_difference() {
+        let session = build_session(5).await;
+        let mut machine = MessageBoxes::load(session.updates_state().await.unwrap());
+        let _ = machine
+            .apply_difference(tl::types::updates::DifferenceEmpty { date: 123, seq: 1 }.into());
+        assert!(machine.get_difference().is_none());
+        assert!(machine.get_channel_difference().is_some());
+        let baseline = machine.durable_checkpoint().unwrap();
+
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            baseline,
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let channel_diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&channel_diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, body| {
+            let id = u32::from_le_bytes(body[..4].try_into().unwrap());
+            if id
+                == <tl::functions::updates::GetChannelDifference as tl::Identifiable>::CONSTRUCTOR_ID
+            {
+                calls.fetch_add(1, Ordering::AcqRel);
+            }
+            Err(rpc_err(400, "PERSISTENT_TIMESTAMP_EMPTY"))
+        });
+        let (_tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: false },
+        )
+        .await
+        .unwrap();
+        // Stage directly through DurableIngressHook (how real socket traffic enters).
+        crate::DurableIngressHook::stage_live(hook.as_ref(), 2, &encrypted_update(41, 2)).unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.0.len(), 1);
+        assert_eq!(
+            channel_diff_calls.load(Ordering::Acquire),
+            0,
+            "durable staged live update must preempt pending getChannelDifference"
         );
         drop(receiver);
         let _ = pool.handle.quit();

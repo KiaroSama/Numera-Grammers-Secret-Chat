@@ -2369,7 +2369,8 @@
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::backward_clock_skew_within_tolerance_validates_while_far_future_fails",
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_only_live_update_skips_disk_staging_and_batch_retention",
     "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::unresumable_closed_tombstone_retires_late_encryption_and_message_rows",
-    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_only_classifiers_exclude_secret_and_account_updates"
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::channel_only_classifiers_exclude_secret_and_account_updates",
+    "unittests src/lib.rs::ingress::strong_tests::strong_replay_tests::captured_channel_only_live_updates_bypass_disk_and_preserve_fifo_order"
   ],
   "platform_excluded": {
     "rust-windows-2025-x86_64-1.100.1-release": [

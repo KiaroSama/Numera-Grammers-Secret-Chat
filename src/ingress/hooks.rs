@@ -134,7 +134,11 @@ impl DurableIngressHook for DurableIngress {
             .ledger
             .pending_live()
             .map_err(|_| refuse("pending_live:decode"))?;
-        pending.extend(core.volatile_live.drain(..));
+        if pending.is_empty()
+            && let Some(item) = core.volatile_live.pop_front()
+        {
+            pending.push(item);
+        }
         Ok(pending)
     }
     fn receipt_notification(&self) -> Arc<tokio::sync::Notify> {
@@ -337,10 +341,25 @@ impl DurableIngressHook for DurableIngress {
                     }
                     _ => {}
                 }
+                let before_has_secondary =
+                    machine.has_secondary_gap() || machine.getting_diff_secondary();
+                let empty_diff_kind = match &response {
+                    tl::enums::updates::Difference::Empty(_) => Some("empty"),
+                    tl::enums::updates::Difference::TooLong(_) => Some("too_long"),
+                    _ => None,
+                };
                 machine
                     .begin_durable_difference(None)
                     .map_err(|_| refuse("guard_result:begin_difference"))?;
                 let output = machine.apply_difference(response);
+                if before_has_secondary && let Some(diff_kind) = empty_diff_kind {
+                    tracing::warn!(
+                        kind = diff_kind,
+                        before_qts,
+                        after_qts = machine.session_state().qts,
+                        "DurableIngress difference returned no encrypted messages"
+                    );
+                }
                 if let Some((is_slice, state_qts, encrypted_count, other_updates_count)) = diff_meta
                     && state_qts < before_qts
                 {
