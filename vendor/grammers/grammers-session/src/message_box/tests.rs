@@ -927,3 +927,98 @@ fn difference_too_long_retains_secondary_diff_when_pts_advances() {
     ));
     assert!(mb.get_difference().is_none());
 }
+
+#[test]
+fn zero_qts_encrypted_message_dispatches_without_rewinding_secondary_frontier() {
+    reset_time();
+    let mut mb = MessageBoxes::new();
+    mb.set_state(state(100, 1, 10, 427_181_692));
+
+    let (updates, _, _) = mb.process_updates(encrypted_msg_update(0, 77)).unwrap();
+    assert_eq!(updates.len(), 1);
+    assert!(matches!(
+        &updates[0].0,
+        tl::enums::Update::NewEncryptedMessage(u) if u.qts == 0
+    ));
+    assert_eq!(mb.session_state().qts, 427_181_692);
+    assert!(!mb.has_secondary_gap());
+}
+
+#[test]
+fn stale_seq_container_retains_encrypted_message_without_rewinding_seq() {
+    reset_time();
+    let mut mb = MessageBoxes::new();
+    mb.set_state(state(12, 34, 56, 40));
+
+    let mixed = UpdatesLike::Updates(
+        tl::types::Updates {
+            updates: vec![
+                update(57),
+                tl::types::UpdateNewEncryptedMessage {
+                    message: tl::types::EncryptedMessageService {
+                        random_id: 99,
+                        chat_id: 7,
+                        date: 100,
+                        bytes: vec![1, 2, 3],
+                    }
+                    .into(),
+                    qts: 41,
+                }
+                .into(),
+            ],
+            users: vec![],
+            chats: vec![],
+            date: 13,
+            seq: 34,
+        }
+        .into(),
+    );
+    let (emitted, _, _) = mb.process_updates(mixed).unwrap();
+    assert_eq!(
+        emitted.len(),
+        1,
+        "encrypted message inside stale seq packet must still be delivered"
+    );
+    assert!(matches!(
+        &emitted[0].0,
+        tl::enums::Update::NewEncryptedMessage(u) if u.qts == 41
+    ));
+    let st = mb.session_state();
+    assert_eq!(st.seq, 34);
+    assert_eq!(st.date, 12);
+    assert_eq!(st.pts, 56);
+    assert_eq!(st.qts, 41);
+
+    // Cloud-only Updates with stale seq must remain skipped.
+    let (cloud_only, _, _) = mb.process_updates(updates(13, 34, 57)).unwrap();
+    assert!(cloud_only.is_empty());
+    assert_eq!(mb.session_state().seq, 34);
+    assert_eq!(mb.session_state().pts, 56);
+}
+
+#[test]
+fn lower_positive_qts_encrypted_message_dispatches_preserving_monotonic_qts() {
+    reset_time();
+    let mut mb = MessageBoxes::new();
+    mb.set_state(state(12, 34, 56, 427_181_692));
+
+    for (qts, rid) in [(100, 88), (427_181_692, 89)] {
+        let (emitted, _, _) = mb.process_updates(encrypted_msg_update(qts, rid)).unwrap();
+        assert_eq!(
+            emitted.len(),
+            1,
+            "lower/equal positive qts encrypted message must still be delivered"
+        );
+        assert!(matches!(
+            emitted[0].1.message_box,
+            Some(super::MessageBox::Secondary { qts: 427_181_692 })
+        ));
+        assert_eq!(mb.session_state().qts, 427_181_692);
+        assert!(!mb.has_secondary_gap());
+    }
+
+    // Negative qts must fail closed and never emit or overwrite the frontier.
+    let (neg, _, _) = mb.process_updates(encrypted_msg_update(-1, 90)).unwrap();
+    assert!(neg.is_empty());
+    assert_eq!(mb.session_state().qts, 427_181_692);
+}

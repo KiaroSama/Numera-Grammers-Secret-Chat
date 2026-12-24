@@ -1375,4 +1375,77 @@ mod tests {
         drop(receiver);
         let _ = pool.handle.quit();
     }
+
+    #[tokio::test]
+    async fn durable_live_encrypted_message_with_zero_or_lower_qts_delivers_monotonically() {
+        let session = build_session(5).await;
+        let mut initial = MessageBoxes::new();
+        initial.set_state(tl::types::updates::State {
+            pts: 10,
+            qts: 427_181_692,
+            date: 123,
+            seq: 5,
+            unread_count: 0,
+        });
+        let pool = SenderPool::new(session, 123);
+        let active_permits = Arc::new(AtomicUsize::new(0));
+        let cancelled_permits = Arc::new(AtomicUsize::new(0));
+        let hook = Arc::new(TestHook::new(
+            initial.durable_checkpoint().unwrap(),
+            Arc::clone(&active_permits),
+            Arc::clone(&cancelled_permits),
+        ));
+        pool.handle
+            .install_durable_ingress(Arc::clone(&hook) as Arc<dyn crate::DurableIngressHook>)
+            .unwrap();
+        let diff_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&diff_calls);
+        let _runner = pool.runner.spawn_mock_rpc(move |_dc, _body| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Ok(
+                tl::enums::updates::Difference::Empty(tl::types::updates::DifferenceEmpty {
+                    date: 124,
+                    seq: 5,
+                })
+                .to_bytes(),
+            )
+        });
+        let (_tx, rx) = mpsc::channel(4);
+        let mut receiver = UpdatesReceiver::create(
+            pool.handle.thin.clone(),
+            pool.handle.session.clone(),
+            rx,
+            UpdatesConfiguration { catch_up: false },
+        )
+        .await
+        .unwrap();
+
+        // 1. Live encrypted message with qts == 0 (NO_PTS sentinel).
+        crate::DurableIngressHook::stage_live(hook.as_ref(), 2, &encrypted_update(0, 6)).unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.0.len(), 1);
+
+        // 2. Live encrypted message with lower positive qts and stale seq.
+        crate::DurableIngressHook::stage_live(hook.as_ref(), 2, &encrypted_update(100, 5)).unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(2), receiver.next())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.0.len(), 1);
+
+        let persisted = MessageBoxes::from_durable_checkpoint(
+            &crate::DurableIngressHook::restore(hook.as_ref()).unwrap(),
+        )
+        .unwrap()
+        .session_state();
+        assert_eq!(persisted.qts, 427_181_692);
+        assert_eq!(persisted.seq, 6);
+        assert_eq!(diff_calls.load(Ordering::Acquire), 0);
+
+        drop(receiver);
+        let _ = pool.handle.quit();
+    }
 }

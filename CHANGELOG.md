@@ -5,6 +5,14 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.8 - 2026-12-24
+
+### Fixed
+
+- Retain and process live `UpdateNewEncryptedMessage` updates inside stale-`seq` `Updates` containers in `MessageBoxes::process_updates_inner` while keeping cloud updates skipped and leaving `self.seq`/`self.date` unchanged.
+- Emit live `UpdateNewEncryptedMessage` updates carrying positive `qts <= entry.pts` tagged with the held monotonic `MessageBox::Secondary { qts: entry.pts }` frontier (refreshing `entry.deadline`), so downstream secret-chat sequence validation deduplicates true replays without silently dropping live encrypted messages or rewinding `qts`. Negative `qts` continues to fail closed.
+- Extend the `#[cold] #[inline(never)]` `DurableIngress` unmaterialized live encrypted message warning with non-secret integer counters (`incoming_qts`, `before_seq`, `incoming_seq_start`, `incoming_seq`).
+
 ## 0.9.2 - 2026-12-21
 
 ### Fixed

@@ -82,19 +82,31 @@ pub(super) fn is_channel_only_live(input: &grammers_session::updates::UpdatesLik
     }
 }
 
-pub(super) fn live_has_encrypted_message(input: &grammers_session::updates::UpdatesLike) -> bool {
+#[cold]
+#[inline(never)]
+pub(super) fn live_encrypted_meta(
+    input: &grammers_session::updates::UpdatesLike,
+) -> Option<(i32, i32, i32)> {
     use grammers_session::updates::UpdatesLike;
-    let is_enc = |u: &tl::enums::Update| matches!(u, tl::enums::Update::NewEncryptedMessage(_));
+    let first_qts = |updates: &[tl::enums::Update]| {
+        updates.iter().find_map(|u| match u {
+            tl::enums::Update::NewEncryptedMessage(m) => Some(m.qts),
+            _ => None,
+        })
+    };
     match input {
-        UpdatesLike::Captured(captured) => live_has_encrypted_message(&captured.update),
-        UpdatesLike::Updates(tl::enums::Updates::UpdateShort(short)) => is_enc(&short.update),
+        UpdatesLike::Captured(captured) => live_encrypted_meta(&captured.update),
+        UpdatesLike::Updates(tl::enums::Updates::UpdateShort(short)) => match &short.update {
+            tl::enums::Update::NewEncryptedMessage(m) => Some((m.qts, 0, 0)),
+            _ => None,
+        },
         UpdatesLike::Updates(tl::enums::Updates::Updates(batch)) => {
-            batch.updates.iter().any(is_enc)
+            first_qts(&batch.updates).map(|qts| (qts, batch.seq, batch.seq))
         }
         UpdatesLike::Updates(tl::enums::Updates::Combined(batch)) => {
-            batch.updates.iter().any(is_enc)
+            first_qts(&batch.updates).map(|qts| (qts, batch.seq_start, batch.seq))
         }
-        _ => false,
+        _ => None,
     }
 }
 

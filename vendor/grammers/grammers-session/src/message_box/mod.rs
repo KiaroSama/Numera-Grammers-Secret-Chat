@@ -469,6 +469,7 @@ impl MessageBoxes {
             message_box,
         };
 
+        let mut skip_seq_advance = false;
         // > For all the other [not `updates` or `updatesCombined`] `Updates` type constructors
         // > there is no need to check `seq` or change a local state.
         if seq_start != NO_SEQ {
@@ -477,11 +478,21 @@ impl MessageBoxes {
                 Ordering::Equal => {}
                 // Ignore
                 Ordering::Greater => {
-                    debug!(
-                        "skipping updates that were already handled at seq = {}",
-                        self.seq
-                    );
-                    return Ok((Vec::new(), users, chats));
+                    if updates
+                        .iter()
+                        .any(|update| matches!(update, tl::enums::Update::NewEncryptedMessage(_)))
+                    {
+                        updates.retain(|update| {
+                            matches!(update, tl::enums::Update::NewEncryptedMessage(_))
+                        });
+                        skip_seq_advance = true;
+                    } else {
+                        debug!(
+                            "skipping updates that were already handled at seq = {}",
+                            self.seq
+                        );
+                        return Ok((Vec::new(), users, chats));
+                    }
                 }
                 Ordering::Less => {
                     debug!(
@@ -578,15 +589,27 @@ impl MessageBoxes {
                                 entry.deadline = deadline;
                                 result.push((update, mk_state(Some(info.into()))));
                             }
-                            // Ignore
+                            // Ignore (except live encrypted messages with positive qts, which
+                            // downstream secret-chat sequence validation deduplicates safely)
                             Ordering::Greater => {
-                                debug!(
-                                    key = ?info.key,
-                                    local = ?entry.pts,
-                                    count = ?info.count,
-                                    remote = ?info.pts,
-                                    "skipping update",
-                                );
+                                if entry.key == Key::Secondary
+                                    && info.pts > NO_PTS
+                                    && matches!(update, tl::enums::Update::NewEncryptedMessage(_))
+                                {
+                                    entry.deadline = deadline;
+                                    result.push((
+                                        update,
+                                        mk_state(Some(MessageBox::Secondary { qts: entry.pts })),
+                                    ));
+                                } else {
+                                    debug!(
+                                        key = ?info.key,
+                                        local = ?entry.pts,
+                                        count = ?info.count,
+                                        remote = ?info.pts,
+                                        "skipping update",
+                                    );
+                                }
                             }
                             Ordering::Less => {
                                 // TODO store chats too?
@@ -650,7 +673,7 @@ impl MessageBoxes {
             }
         }
 
-        if !result.is_empty() && !have_unresolved_gaps {
+        if !result.is_empty() && !have_unresolved_gaps && !skip_seq_advance {
             // > If the updates were applied, local *Updates* state must be updated
             // > with `seq` (unless it's 0) and `date` from the constructor.
             self.date = new_date;

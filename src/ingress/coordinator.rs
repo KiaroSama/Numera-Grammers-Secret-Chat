@@ -2,7 +2,7 @@ use super::{
     EncryptedIngressStorage, application,
     ledger::{
         CaptureOutcome, IngressBatch, Ledger, has_secret_updates, is_channel_only_output,
-        is_secret_update, live_has_encrypted_message, output_has_encrypted_message,
+        is_secret_update, live_encrypted_meta, output_has_encrypted_message,
     },
 };
 use crate::{
@@ -52,14 +52,16 @@ fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
 #[cold]
 #[inline(never)]
 fn warn_unmaterialized_live_encrypted(before: &[u8], after: &[u8], envelope: &[u8]) {
-    if !grammers_session::updates::durable::decode_live(envelope)
-        .is_ok_and(|live| live_has_encrypted_message(&live))
-    {
+    let Ok(live) = grammers_session::updates::durable::decode_live(envelope) else {
         return;
-    }
-    let before_qts = grammers_session::updates::MessageBoxes::from_durable_checkpoint(before)
-        .ok()
-        .map_or(0, |m| m.session_state().qts);
+    };
+    let Some((incoming_qts, incoming_seq_start, incoming_seq)) = live_encrypted_meta(&live) else {
+        return;
+    };
+    let before_box = grammers_session::updates::MessageBoxes::from_durable_checkpoint(before).ok();
+    let before_state = before_box.as_ref().map(|m| m.session_state());
+    let before_qts = before_state.as_ref().map_or(0, |s| s.qts);
+    let before_seq = before_state.as_ref().map_or(0, |s| s.seq);
     let after_box = grammers_session::updates::MessageBoxes::from_durable_checkpoint(after).ok();
     let after_qts = after_box.as_ref().map_or(0, |m| m.session_state().qts);
     let has_secondary_gap = after_box
@@ -70,8 +72,12 @@ fn warn_unmaterialized_live_encrypted(before: &[u8], after: &[u8], envelope: &[u
         .is_some_and(grammers_session::updates::MessageBoxes::getting_diff_secondary);
     let getting_diff_total = after_box.as_ref().map_or(0, |m| m.durable_shape().2);
     tracing::warn!(
+        incoming_qts,
         before_qts,
         after_qts,
+        before_seq,
+        incoming_seq_start,
+        incoming_seq,
         has_secondary_gap,
         getting_diff_secondary,
         getting_diff_total,
