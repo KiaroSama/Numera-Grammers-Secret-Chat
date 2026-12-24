@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn registry_has_published_count_and_legacy_alias() -> Outcome<()> {
         let all = registry()?;
-        assert_eq!(all.len(), 90);
+        assert_eq!(all.len(), 117);
         assert_eq!(all[1]["class"], "DecryptedMessageService8");
         Ok(())
     }
