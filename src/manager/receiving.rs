@@ -89,8 +89,16 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                                 Error::Fingerprint => {
                                     "rekey commitment failed its fingerprint check"
                                 }
+                                Error::InnerMessageRejected => {
+                                    "inner message constructor or TL layout was rejected"
+                                }
                                 _ => "received protocol invariants were violated",
                             };
+                            tracing::warn!(
+                                chat_id = id,
+                                reason,
+                                "Closing secret chat after protocol invariant violation"
+                            );
                             self.close_failed_protocol(id, reason).await?;
                         }
                         return Err(error);

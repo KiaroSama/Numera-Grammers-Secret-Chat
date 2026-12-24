@@ -1,6 +1,6 @@
 [package]
 name = "numera-grammers-secret-chat"
-version = "0.9.8"
+version = "0.9.9"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -264,7 +264,7 @@ sha1 = "0.11.0"
 sha2 = "0.11.3"
 stringprep = { version = "0.1", optional = true }
 subtle = "2.6"
-syn = { version = "2", features = ["full"], optional = true }
+syn = { version = "3", features = ["full"], optional = true }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
@@ -280,7 +280,7 @@ libc = "0.2"
 proc-macro2 = "1"
 proptest = "1"
 # AST audits parse full files even without tools.
-syn = { version = "2", features = ["full", "visit"] }
+syn = { version = "3", features = ["full", "visit"] }
 
 [build-dependencies]
 grammers-tl-gen = { version = "=0.12.0", git = "https://codeberg.org/Lonami/grammers.git", rev = "24326e69044e08bd66e6eb3175f65903be6d1a10" }

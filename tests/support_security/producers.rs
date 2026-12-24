@@ -53,6 +53,7 @@ fn scope(path: &str, selector: &str) -> syn::File {
     assert!(!items.is_empty(), "missing producer {path}/{selector}");
     syn::File {
         shebang: None,
+        frontmatter: None,
         attrs: vec![],
         items,
     }

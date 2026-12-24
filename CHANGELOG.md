@@ -5,6 +5,23 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.9 - 2026-12-24
+
+### Added
+
+- Incoming TL compatibility constructors in `schema/end-to-end.tl` for official Layer 151+ Telegram clients inside `PhotoSize`, `MaskCoords`, `InputStickerSet`, `DocumentAttribute`, and `MessageEntity` (verified against Telegram Android `TLRPC.java`, TDLib `secret_api.tl`, and pinned `grammers` Layer 237 `api.tl`). Existing Layer 144 primary Rust type names and `MAX_LAYER = 144` negotiation remain unchanged.
+- `wire::validate_with_diagnostic` and `wire::WireDiagnostic`, returning only the TL family name and optional 4-byte constructor ID (never payload or key bytes).
+- `PauseReason::Protocol` (`"protocol"` in JSON) for protocol-triggered non-resumable pauses in `CustodyStorage::mark_nonresumable`.
+- Advisory `.github/workflows/workflow-lint.yml` running `actionlint` and `zizmor`.
+
+### Changed
+
+- Log non-secret `family` and hex `constructor_id` on `Error::InnerMessageRejected` in `framing::unwrap`, log `chat_id` and static close reason before `close_failed_protocol` in `SecretChatManager::receive`, and emit a specific `"inner message constructor or TL layout was rejected"` reason.
+- Recognize `DocumentAttribute::StickerMasked` and `DocumentAttribute::VideoModern` (`round_message`) when enforcing media caption rules in `media::reference::forwarded_media`.
+- Split `src/ingress/tests.rs` into `src/ingress/tests/mod.rs` and `src/ingress/tests/frontier.rs` to stay well under the 800-line ceiling while preserving every test identity.
+- Update dependencies: `tokio 1.54.2 -> 1.55.0` and `libc 0.2.191 -> 0.2.192` (PR #66), `thiserror 2.0.21 -> 2.0.24`, and `syn 2 -> 3.0.10`.
+- Switch README Badge #1 (`CI`) and `coverage-badge.json` to semantic green/red status colors, and refresh `docs/architecture.md` and `docs/protocol-reference.md`.
+
 ## 0.9.8 - 2026-12-24
 
 ### Fixed

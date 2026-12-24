@@ -408,7 +408,7 @@ jobs:
 
   source:
     name: Source distribution and Git consumer
-    uses: ./.github/workflows/package-validation.yml
+    uses: ./.github/workflows/package-validation.yml # zizmor: ignore[self-repository]
 
   vendored:
     needs: toolchain
@@ -533,7 +533,8 @@ jobs:
           fi
           mkdir -p coverage-badge
           touch coverage-badge/.nojekyll
-          jq -n --arg msg "${pct}%" '{schemaVersion: 1, label: "coverage", message: $msg, color: "0d9488"}' > coverage-badge/coverage-badge.json
+          badge_color=$(if (( covered * 100 > count * 85 )); then printf 'brightgreen'; else printf 'red'; fi)
+          jq -n --arg msg "${pct}%" --arg color "$badge_color" '{schemaVersion: 1, label: "coverage", message: $msg, color: $color}' > coverage-badge/coverage-badge.json
           log INFO "Generated live coverage badge: ${pct}%"
       - name: Upload live coverage badge artifact for GitHub Pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -593,6 +594,7 @@ jobs:
           "$verifier/bin/Numera-Grammers-Secret-Chat" matrix-evidence records --current-manifest migration/current-rust-cases.json
           "$verifier/bin/Numera-Grammers-Secret-Chat" migration-audit --require-complete
           log INFO 'All current native identities executed with only their declared platform and live exclusions'
+          # shellcheck disable=SC2016
           printf '## Rust CI\n\nCommit: `%s`\n\nAll required jobs and exact current execution inventories passed. Live tests remain explicitly ignored; signing is a separate protected release operation.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   publish_coverage_badge:

@@ -194,7 +194,7 @@ pub fn selected(tree: &syn::File, selector: &str) -> Vec<Item> {
             }
             ("storage_impl", Item::Impl(i))
                 if self_type(i) == name
-                    && i.trait_.as_ref().is_some_and(|(_, p, _)| {
+                    && i.trait_.as_ref().is_some_and(|(p, _)| {
                         p.segments.last().is_some_and(|s| s.ident == "Storage")
                     }) =>
             {
@@ -247,6 +247,7 @@ pub fn check_scope(key: &str) {
                 );
                 let tree = syn::File {
                     shebang: None,
+                    frontmatter: None,
                     attrs: vec![],
                     items,
                 };

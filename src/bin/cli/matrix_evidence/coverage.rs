@@ -77,7 +77,8 @@ fn owned(path: &Path) -> bool {
                 | "ingress/attachment_tests.rs"
                 | "ingress/contract_tests.rs"
                 | "ingress/test_fixture.rs"
-                | "ingress/tests.rs"
+                | "ingress/tests/mod.rs"
+                | "ingress/tests/frontier.rs"
                 | "ingress/strong_tests.rs"
                 | "temporary/tests.rs"
         )

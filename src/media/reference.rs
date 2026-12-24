@@ -231,10 +231,19 @@ pub fn forwarded_media(
     };
     if !caption.is_empty() {
         for attribute in attributes.into_iter().flatten() {
-            if matches!(attribute, enums::DocumentAttribute::Sticker(_)) {
+            if matches!(
+                attribute,
+                enums::DocumentAttribute::Sticker(_) | enums::DocumentAttribute::StickerMasked(_)
+            ) {
                 return Err(Error::MediaCaption { kind: "sticker" });
             }
-            if matches!(attribute,enums::DocumentAttribute::Video(v) if v.round_message) {
+            if matches!(
+                attribute,
+                enums::DocumentAttribute::Video(v) if v.round_message
+            ) || matches!(
+                attribute,
+                enums::DocumentAttribute::VideoModern(v) if v.round_message
+            ) {
                 return Err(Error::MediaCaption { kind: "video_note" });
             }
         }

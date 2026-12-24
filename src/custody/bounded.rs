@@ -21,6 +21,7 @@ pub enum PauseReason {
     Ingress,
     Deadline,
     Callback,
+    Protocol,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -326,7 +327,7 @@ impl<S: Storage> Storage for CustodyStorage<S> {
         self.backend.default_auto_save_folder()
     }
     fn mark_nonresumable(&mut self, id: i32) -> Result<()> {
-        self.pause(id, PauseReason::Operator, true)
+        self.pause(id, PauseReason::Protocol, true)
     }
     fn load(&self) -> Result<Option<State>> {
         Ok(Some(self.state.clone()))

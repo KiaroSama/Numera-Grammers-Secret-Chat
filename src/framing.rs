@@ -54,8 +54,10 @@ pub fn unwrap(body: &[u8]) -> Result<types::DecryptedMessageLayer> {
         return Err(Error::WrapperRejected);
     }
     inspect_header(body)?;
-    crate::wire::validate(body, "DecryptedMessageLayer")
-        .map_err(|_| Error::InnerMessageRejected)?;
+    if let Err(diag) = crate::wire::validate_with_diagnostic(body, "DecryptedMessageLayer") {
+        log_inner_rejection(&diag);
+        return Err(Error::InnerMessageRejected);
+    }
     let mut cursor = Cursor::from_slice(body);
     let enums::DecryptedMessageLayer::Layer(wrapper) =
         enums::DecryptedMessageLayer::deserialize(&mut cursor)
@@ -64,6 +66,22 @@ pub fn unwrap(body: &[u8]) -> Result<types::DecryptedMessageLayer> {
         return Err(Error::WrapperRejected);
     }
     Ok(wrapper)
+}
+
+#[cold]
+#[inline(never)]
+fn log_inner_rejection(diag: &crate::wire::WireDiagnostic) {
+    match diag.constructor_id {
+        Some(id) => tracing::warn!(
+            family = %diag.family,
+            constructor_id = %format_args!("0x{id:08x}"),
+            "Rejected encrypted inner message during TL validation"
+        ),
+        None => tracing::warn!(
+            family = %diag.family,
+            "Rejected encrypted inner message during TL validation"
+        ),
+    }
 }
 /// Refuse an explicit peer announcement that would require MTProto 1.0.
 pub fn require_supported_layer(peer_layer: i32) -> Result<()> {

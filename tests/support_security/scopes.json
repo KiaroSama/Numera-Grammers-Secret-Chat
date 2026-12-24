@@ -426,7 +426,10 @@
         "path": "src/ingress/test_fixture.rs"
       },
       {
-        "path": "src/ingress/tests.rs"
+        "path": "src/ingress/tests/mod.rs"
+      },
+      {
+        "path": "src/ingress/tests/frontier.rs"
       }
     ]
   },
