@@ -41,8 +41,12 @@ pub(super) async fn upload(
         next: 0,
         checksum: Md5::new(),
     });
-    if total > 1 {
-        // Run four bounded workers for all multi-part uploads while keeping
+    // Dispatch part 0 sequentially first so an authorization/binding change on
+    // the initial RPC aborts before fanning out concurrent workers.
+    if !upload_one_part(client, &parts, &guard, id, total, big).await? {
+        guard()?;
+    } else if total > 1 {
+        // Run four bounded workers for remaining multi-part uploads while keeping
         // sequential MD5 updates under `parts.lock()` before each RPC.
         tokio::try_join!(
             worker(client, &parts, &guard, id, total, big),
@@ -50,8 +54,6 @@ pub(super) async fn upload(
             worker(client, &parts, &guard, id, total, big),
             worker(client, &parts, &guard, id, total, big),
         )?;
-    } else {
-        worker(client, &parts, &guard, id, total, big).await?;
     }
     guard()?;
     let key_fingerprint = key.fingerprint();
@@ -81,47 +83,58 @@ async fn worker<S: AsyncRead + Unpin>(
     file_total_parts: i32,
     big: bool,
 ) -> Result<()> {
-    loop {
-        let (file_part, bytes) = {
-            let mut parts = parts.lock().await;
-            guard()?;
-            if parts.remaining == 0 {
-                return Ok(());
-            }
-            let mut bytes = vec![0; parts.remaining.min(PART_SIZE)];
-            let read = parts.reader.read_exact(&mut bytes).await;
-            guard()?;
-            read.map_err(|_| Error::Transport)?;
-            let part = parts.next;
-            parts.next += 1;
-            parts.remaining -= bytes.len();
-            if !big {
-                parts.checksum.update(&bytes);
-            }
-            (part, bytes)
-        };
+    while upload_one_part(client, parts, guard, file_id, file_total_parts, big).await? {}
+    Ok(())
+}
+
+async fn upload_one_part<S: AsyncRead + Unpin>(
+    client: &Client,
+    parts: &Mutex<Parts<S>>,
+    guard: &TransferGuard,
+    file_id: i64,
+    file_total_parts: i32,
+    big: bool,
+) -> Result<bool> {
+    let (file_part, bytes) = {
+        let mut parts = parts.lock().await;
         guard()?;
-        let response = if big {
-            client
-                .invoke(&tl::functions::upload::SaveBigFilePart {
-                    file_id,
-                    file_part,
-                    file_total_parts,
-                    bytes,
-                })
-                .await
-        } else {
-            client
-                .invoke(&tl::functions::upload::SaveFilePart {
-                    file_id,
-                    file_part,
-                    bytes,
-                })
-                .await
-        };
-        guard()?;
-        if !response.map_err(|_| Error::Transport)? {
-            return Err(Error::Transport);
+        if parts.remaining == 0 {
+            return Ok(false);
         }
+        let mut bytes = vec![0; parts.remaining.min(PART_SIZE)];
+        let read = parts.reader.read_exact(&mut bytes).await;
+        guard()?;
+        read.map_err(|_| Error::Transport)?;
+        let part = parts.next;
+        parts.next += 1;
+        parts.remaining -= bytes.len();
+        if !big {
+            parts.checksum.update(&bytes);
+        }
+        (part, bytes)
+    };
+    guard()?;
+    let response = if big {
+        client
+            .invoke(&tl::functions::upload::SaveBigFilePart {
+                file_id,
+                file_part,
+                file_total_parts,
+                bytes,
+            })
+            .await
+    } else {
+        client
+            .invoke(&tl::functions::upload::SaveFilePart {
+                file_id,
+                file_part,
+                bytes,
+            })
+            .await
+    };
+    guard()?;
+    if !response.map_err(|_| Error::Transport)? {
+        return Err(Error::Transport);
     }
+    Ok(true)
 }
