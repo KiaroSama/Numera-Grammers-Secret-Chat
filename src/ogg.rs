@@ -91,3 +91,130 @@ fn field<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<&'a [u8]> {
     *cursor = end;
     Some(data)
 }
+
+const MAX_VOICE_SNIFF_BYTES: usize = 8 * 1024 * 1024;
+const MAX_WAVEFORM_PACKETS: usize = 4096;
+const WAVEFORM_BINS: usize = 100;
+const WAVEFORM_BYTES: usize = 63;
+
+/// Extract Ogg Opus playback duration (seconds) and a 100-bin 5-bit packed
+/// Telegram waveform (`63` bytes) from raw bytes. Returns `None` for non-Opus
+/// streams or streams lacking a positive granule position after `pre_skip`.
+pub fn sniff_voice_metadata(bytes: &[u8]) -> Option<(i32, Vec<u8>)> {
+    let data = &bytes[..bytes.len().min(MAX_VOICE_SNIFF_BYTES)];
+    let mut position = 0usize;
+    let mut serial: Option<[u8; 4]> = None;
+    let mut pre_skip: Option<u16> = None;
+    let mut last_granule: u64 = 0;
+    let mut packet_index = 0usize;
+    let mut current_len = 0usize;
+    let mut packet_sizes = Vec::new();
+    while position < data.len() {
+        let header = data.get(position..position.checked_add(27)?)?;
+        if &header[..4] != b"OggS" || header[4] != 0 {
+            break;
+        }
+        let flags = header[5];
+        let count = usize::from(header[26]);
+        let lacing_end = position.checked_add(27)?.checked_add(count)?;
+        let lacing = data.get(position + 27..lacing_end)?;
+        let body_len = lacing.iter().map(|n| usize::from(*n)).sum::<usize>();
+        let body_end = lacing_end.checked_add(body_len)?;
+        let body = data.get(lacing_end..body_end)?;
+        let page_serial: [u8; 4] = header[14..18].try_into().ok()?;
+        match serial {
+            None => {
+                if flags & 2 == 0 {
+                    return None;
+                }
+                serial = Some(page_serial);
+            }
+            Some(expected) if expected != page_serial => {
+                position = body_end;
+                continue;
+            }
+            Some(_) => {}
+        }
+        let granule = u64::from_le_bytes(header[6..14].try_into().ok()?);
+        if granule != u64::MAX && granule > last_granule {
+            last_granule = granule;
+        }
+        let mut offset = 0usize;
+        for &seg in lacing {
+            let seg_len = usize::from(seg);
+            let chunk = body.get(offset..offset.checked_add(seg_len)?)?;
+            offset += seg_len;
+            if packet_index == 0 && pre_skip.is_none() && current_len == 0 && chunk.len() >= 12 {
+                if !chunk.starts_with(b"OpusHead") {
+                    return None;
+                }
+                pre_skip = Some(u16::from_le_bytes([chunk[10], chunk[11]]));
+            }
+            current_len = current_len.saturating_add(seg_len);
+            if seg < 255 {
+                if packet_index == 0 && pre_skip.is_none() {
+                    return None;
+                }
+                if packet_index >= 2 && packet_sizes.len() < MAX_WAVEFORM_PACKETS {
+                    packet_sizes.push(current_len);
+                }
+                packet_index += 1;
+                current_len = 0;
+            }
+        }
+        position = body_end;
+    }
+    let skip = u64::from(pre_skip?);
+    let samples = last_granule.saturating_sub(skip);
+    if samples == 0 {
+        return None;
+    }
+    let duration = i32::try_from(samples.saturating_add(24_000) / 48_000)
+        .unwrap_or(i32::MAX)
+        .max(1);
+    let waveform = pack_waveform(&packet_sizes);
+    Some((duration, waveform))
+}
+
+/// Bounded streaming wrapper over `sniff_voice_metadata` that always rewinds
+/// `reader` back to its starting position before returning.
+pub fn sniff_voice_metadata_reader(
+    reader: &mut (impl std::io::Read + std::io::Seek + ?Sized),
+    size: u64,
+) -> Option<(i32, Vec<u8>)> {
+    use std::io::Read;
+    let start = reader.stream_position().ok()?;
+    let to_read = usize::try_from(size)
+        .unwrap_or(MAX_VOICE_SNIFF_BYTES)
+        .min(MAX_VOICE_SNIFF_BYTES);
+    let mut buffer = Vec::with_capacity(to_read.min(64 * 1024));
+    let _ = Read::take(&mut *reader, to_read as u64).read_to_end(&mut buffer);
+    let _ = reader.seek(std::io::SeekFrom::Start(start));
+    sniff_voice_metadata(&buffer)
+}
+
+fn pack_waveform(packet_sizes: &[usize]) -> Vec<u8> {
+    let mut bins = [0usize; WAVEFORM_BINS];
+    if !packet_sizes.is_empty() {
+        let len = packet_sizes.len();
+        for (i, bin) in bins.iter_mut().enumerate() {
+            let start = i * len / WAVEFORM_BINS;
+            let end = ((i + 1) * len / WAVEFORM_BINS).max(start + 1).min(len);
+            let peak = packet_sizes[start..end].iter().copied().max().unwrap_or(0);
+            *bin = peak;
+        }
+    }
+    let max_val = bins.iter().copied().max().unwrap_or(0).max(1);
+    let mut packed = vec![0u8; WAVEFORM_BYTES];
+    for (i, &val) in bins.iter().enumerate() {
+        let sample = ((val * 31) / max_val).min(31) as u8;
+        let bit_pos = i * 5;
+        let byte_idx = bit_pos / 8;
+        let bit_off = bit_pos % 8;
+        packed[byte_idx] |= sample << bit_off;
+        if bit_off > 3 && byte_idx + 1 < WAVEFORM_BYTES {
+            packed[byte_idx + 1] |= sample >> (8 - bit_off);
+        }
+    }
+    packed
+}

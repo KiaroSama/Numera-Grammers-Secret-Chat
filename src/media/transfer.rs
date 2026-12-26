@@ -169,22 +169,13 @@ pub(crate) async fn download_bytes_guarded(
             return Err(Error::ManagerStopping);
         }
         guard()?;
-        // An abandoned worker result must scrub plaintext as well as ciphertext.
-        let mut plaintext = zeroize::Zeroizing::new(Vec::new());
-        plaintext
-            .try_reserve_exact(size)
-            .map_err(|_| Error::Capacity)?;
-        crate::files::decrypt_file(
-            &mut encrypted.as_slice(),
-            &mut *plaintext,
-            parts.size,
-            &parts.key,
-        )?;
+        // Decrypt in place inside `encrypted` (already Zeroizing) to halve peak RAM.
+        crate::files::decrypt_in_place(&mut encrypted, parts.size, &parts.key)?;
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::ManagerStopping);
         }
         guard()?;
-        Ok(plaintext)
+        Ok(encrypted)
     })?
     .await
     .map_err(|_| Error::Storage)?

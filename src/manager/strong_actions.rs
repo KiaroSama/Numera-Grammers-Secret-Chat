@@ -305,6 +305,55 @@ impl<T: Transport> StrongSecretChatManager<T> {
             .send_external_document(id, document, reply_to)
             .await
     }
+    /// Send a `DecryptedMessageMediaGeoPoint` map pin with zero file upload.
+    pub async fn send_geo_point(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_geo_point(id, lat, long, reply_to)
+            .await
+    }
+    /// Send a `DecryptedMessageMediaVenue` map pin with title and address.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_venue(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        title: impl Into<String>,
+        address: impl Into<String>,
+        provider: impl Into<String>,
+        venue_id: impl Into<String>,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_venue(id, lat, long, title, address, provider, venue_id, reply_to)
+            .await
+    }
+    /// Send a `DecryptedMessageMediaContact` card with zero file upload.
+    pub async fn send_contact(
+        &self,
+        id: i32,
+        phone_number: impl Into<String>,
+        first_name: impl Into<String>,
+        last_name: impl Into<String>,
+        user_id: i32,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_contact(id, phone_number, first_name, last_name, user_id, reply_to)
+            .await
+    }
     /// Download a cloud-hosted `DecryptedMessageMediaExternalDocument` into bounded RAM.
     pub async fn receive_external_document(
         &self,

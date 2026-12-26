@@ -10,6 +10,7 @@ pub struct MessageReceived {
     pub media: Option<enums::DecryptedMessageMedia>,
     pub file: Option<grammers_tl_types::types::EncryptedFile>,
     pub reply_to: Option<i64>,
+    pub grouped_id: Option<i64>,
     pub media_reference: Option<MediaReference>,
 }
 impl std::fmt::Debug for MessageReceived {
@@ -132,7 +133,7 @@ pub fn message_event(
     use crate::enums::DecryptedMessage as M;
     use grammers_tl_types::Deserializable;
     let seq_no = wrapper.out_seq_no;
-    let (random_id, text, entities, ttl, media, reply_to) = match wrapper.message {
+    let (random_id, text, entities, ttl, media, reply_to, grouped_id) = match wrapper.message {
         M::Message(m) => (
             m.random_id,
             m.message,
@@ -140,6 +141,7 @@ pub fn message_event(
             m.ttl,
             m.media,
             m.reply_to_random_id,
+            m.grouped_id,
         ),
         M::Legacy36b091de(m) => (
             m.random_id,
@@ -148,9 +150,18 @@ pub fn message_event(
             m.ttl,
             m.media,
             m.reply_to_random_id,
+            None,
         ),
-        M::Legacy204d3878(m) => (m.random_id, m.message, None, m.ttl, Some(m.media), None),
-        M::Legacy1f814f1f(m) => (m.random_id, m.message, None, 0, Some(m.media), None),
+        M::Legacy204d3878(m) => (
+            m.random_id,
+            m.message,
+            None,
+            m.ttl,
+            Some(m.media),
+            None,
+            None,
+        ),
+        M::Legacy1f814f1f(m) => (m.random_id, m.message, None, 0, Some(m.media), None, None),
         _ => return Ok(None),
     };
     let file = match file {
@@ -178,6 +189,7 @@ pub fn message_event(
         media,
         file,
         reply_to,
+        grouped_id,
         media_reference,
     }))
 }

@@ -397,6 +397,20 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         amount: usize,
         future: F,
     ) -> transport::BoxFuture<'a, Result<R>> {
+        self.with_file_timeout_operation(id, kind, amount as u64, amount, future)
+    }
+    pub(crate) fn with_file_timeout_operation<
+        'a,
+        R: Send + 'a,
+        F: Future<Output = Result<R>> + Send + 'a,
+    >(
+        &'a self,
+        id: Option<i32>,
+        kind: WorkKind,
+        timeout_bytes: u64,
+        amount: usize,
+        future: F,
+    ) -> transport::BoxFuture<'a, Result<R>> {
         Box::pin(async move {
             if matches!(kind, WorkKind::Create | WorkKind::Accept)
                 && !self.inner.accepting_requests.load(Ordering::Acquire)
@@ -505,13 +519,16 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     }
                 }
             } else {
+                let effective_seconds = if kind == WorkKind::File && timeout_bytes > 1024 * 1024 {
+                    let extra = (timeout_bytes as f64) / (256.0 * 1024.0);
+                    (policy.operation_seconds + extra).min(policy.operation_seconds * 10.0)
+                } else {
+                    policy.operation_seconds
+                };
                 match scope_pending(
                     identity,
                     Arc::clone(&pending),
-                    tokio::time::timeout(
-                        Duration::from_secs_f64(policy.operation_seconds),
-                        cancellable,
-                    ),
+                    tokio::time::timeout(Duration::from_secs_f64(effective_seconds), cancellable),
                 )
                 .await
                 {
@@ -521,16 +538,22 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         Err(Error::Paused)
                     }
                     Err(_) => {
-                        deadline_hit = true;
-                        self.runtime_refuse(
-                            id,
-                            RuntimeRefusal::Deadline,
-                            kind == WorkKind::Receive,
-                        );
-                        guard.armed = mode == StoreMode::Protected
-                            && id.is_none()
-                            && kind == WorkKind::Create;
-                        Err(Error::Paused)
+                        let has_pending = pending.lock().ok().is_some_and(|slot| slot.is_some());
+                        if kind == WorkKind::File && mode != StoreMode::Protected && !has_pending {
+                            guard.armed = false;
+                            Err(Error::Transport)
+                        } else {
+                            deadline_hit = true;
+                            self.runtime_refuse(
+                                id,
+                                RuntimeRefusal::Deadline,
+                                kind == WorkKind::Receive,
+                            );
+                            guard.armed = mode == StoreMode::Protected
+                                && id.is_none()
+                                && kind == WorkKind::Create;
+                            Err(Error::Paused)
+                        }
                     }
                 }
             };

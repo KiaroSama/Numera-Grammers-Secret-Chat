@@ -5,6 +5,27 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.11 - 2026-12-26
+
+### Added
+
+- `files::decrypt_in_place` to decrypt a padded AES-256-IGE ciphertext buffer in place, zeroize trailing padding bytes, and truncate to the exact plaintext length.
+- `grouped_id: Option<i64>` on both `MessageReceived` and `SendFileOptions`, wired end-to-end through `DecryptedMessage.grouped_id` for secret-chat albums.
+- Zero-upload inline media senders on `SecretChatManager` and `StrongSecretChatManager`: `send_geo_point`, `send_venue`, and `send_contact`, backed by shared `send_inline_media` validation (`Error::MediaField`).
+- Pure-Rust Ogg Opus metadata extraction (`ogg::sniff_voice_metadata` and `ogg::sniff_voice_metadata_reader`) that computes playback duration (48 kHz minus `pre_skip`) and a 100-bin 5-bit packed Telegram waveform (`63` bytes), auto-filled on `MediaKind::VoiceNote` when omitted without overwriting caller-supplied values.
+- Best-effort `desktop-export` photo thumbnail helper (`src/media/thumb.rs`) emitting Official Telegram Android-safe JPEG thumbnails (`<= 90px`, `<= 6000 B`) and missing photo dimensions when omitted.
+
+### Changed
+
+- Run 4 concurrent upload workers in `src/media/upload.rs` for all multi-part uploads (`total > 1`, not only files over 10 MiB), keeping sequential ciphertext MD5 updates inside `parts.lock()` before each RPC.
+- Use `files::decrypt_in_place` inside `src/media/transfer.rs::download_bytes_guarded` to eliminate the second full-file `plaintext` allocation and chunk copy (50% lower peak RAM on in-memory downloads; `fast_scan` baseline `my4qqj0q-5b76b818c2` 0.764 s, in-place `my4r3721-9f141974d7` 0.828 s in debug).
+- Scale `WorkKind::File` operation timeout in `src/manager/runtime.rs` when `timeout_bytes > 1 MiB` (`(op + bytes / 256 KiB).min(op * 10.0)`), keeping `<= 1 MiB` exact.
+- Update dev-dependency `proc-macro2` from `1.0.108` to `1.0.112`.
+
+### Fixed
+
+- Return `Error::Transport` without pausing the chat when a pre-commit `WorkKind::File` upload or download times out outside `StoreMode::Protected` before a sequence number is reserved (`pending` is empty). Post-commit timeouts keep `PendingCause::Deadline`.
+
 ## 0.9.10 - 2026-12-26
 
 ### Added

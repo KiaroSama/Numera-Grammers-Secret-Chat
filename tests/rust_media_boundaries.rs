@@ -74,6 +74,7 @@ fn message(reference: &MediaReference) -> MessageReceived {
             key_fingerprint: reference.key_fingerprint,
         }),
         reply_to: None,
+        grouped_id: None,
         media_reference: Some(reference.clone()),
     }
 }

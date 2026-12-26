@@ -41,8 +41,9 @@ pub(super) async fn upload(
         next: 0,
         checksum: Md5::new(),
     });
-    if big {
-        // Match the SDK's four bounded producers while guarding each dispatch.
+    if total > 1 {
+        // Run four bounded workers for all multi-part uploads while keeping
+        // sequential MD5 updates under `parts.lock()` before each RPC.
         tokio::try_join!(
             worker(client, &parts, &guard, id, total, big),
             worker(client, &parts, &guard, id, total, big),

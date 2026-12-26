@@ -119,6 +119,23 @@ pub fn decrypt_file(
     }
     Ok(())
 }
+/// Decrypt a ciphertext buffer in place, validating exact padded length,
+/// zeroizing trailing random padding, and truncating to `size`.
+pub fn decrypt_in_place(buffer: &mut Vec<u8>, size: u64, key: &FileKey) -> Result<()> {
+    let expected = usize::try_from(encrypted_size(size)?).map_err(|_| Error::Capacity)?;
+    let plain = usize::try_from(size).map_err(|_| Error::Capacity)?;
+    if buffer.len() != expected {
+        return Err(Error::Media);
+    }
+    if !buffer.is_empty() {
+        IgeDecryptor::new(&key.key, &key.iv).decrypt_in_place(buffer);
+    }
+    if plain < buffer.len() {
+        buffer[plain..].zeroize();
+        buffer.truncate(plain);
+    }
+    Ok(())
+}
 pub fn save_file(
     source: &mut impl Read,
     path: &std::path::Path,
@@ -266,5 +283,28 @@ mod primitive_tests {
         )
         .unwrap();
         assert_eq!(streamed_plain, data);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn bench_decrypt_in_memory_16mib() {
+        let key = FileKey::new(&[0x42; 32], &[0x24; 32]).unwrap();
+        let size = 1024 * 1024;
+        let data = vec![0x5Au8; size];
+        let mut encrypted = Vec::with_capacity(size + 16);
+        encrypt_file(
+            &mut std::io::Cursor::new(&data),
+            &mut encrypted,
+            size as u64,
+            &key,
+        )
+        .unwrap();
+        let mut total_checksum = 0u8;
+        let mut buffer = Zeroizing::new(encrypted);
+        for _ in 0..2 {
+            decrypt_in_place(&mut buffer, size as u64, &key).unwrap();
+            total_checksum ^= buffer[0] ^ buffer[size - 1];
+        }
+        let _ = total_checksum;
     }
 }

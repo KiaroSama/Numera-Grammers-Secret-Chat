@@ -6,6 +6,8 @@ mod metadata;
 mod reference;
 mod source;
 mod stream;
+#[cfg(feature = "desktop-export")]
+pub(crate) mod thumb;
 mod transfer;
 mod upload;
 mod v4;

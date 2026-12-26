@@ -3,16 +3,13 @@ use crate::{media::validate_external_document, storage::Operation};
 use std::io::Write;
 
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
-    /// Send a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a sticker)
-    /// directly without re-uploading bytes, matching TDLib's `StickersManager`.
-    pub async fn send_external_document(
+    async fn send_inline_media(
         &self,
         id: i32,
-        document: types::DecryptedMessageMediaExternalDocument,
+        media: enums::DecryptedMessageMedia,
         reply_to: Option<i64>,
+        encoded_len: usize,
     ) -> Result<i64> {
-        let _ = validate_external_document(&document)?;
-        let encoded_len = document.to_bytes().len().saturating_add(256);
         self.with_payload_operation(Some(id), runtime::WorkKind::File, encoded_len, async {
             self.ensure_binding().await?;
             let witness = self.witness(id)?;
@@ -37,7 +34,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 random_id,
                 ttl: chat.ttl,
                 message: String::new(),
-                media: Some(enums::DecryptedMessageMedia::ExternalDocument(document)),
+                media: Some(media),
                 entities: None,
                 via_bot_name: None,
                 reply_to_random_id: reply_to,
@@ -55,6 +52,111 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             Ok(random_id)
         })
         .await
+    }
+
+    /// Send a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a sticker)
+    /// directly without re-uploading bytes, matching TDLib's `StickersManager`.
+    pub async fn send_external_document(
+        &self,
+        id: i32,
+        document: types::DecryptedMessageMediaExternalDocument,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        let _ = validate_external_document(&document)?;
+        let encoded_len = document.to_bytes().len().saturating_add(256);
+        self.send_inline_media(
+            id,
+            enums::DecryptedMessageMedia::ExternalDocument(document),
+            reply_to,
+            encoded_len,
+        )
+        .await
+    }
+
+    /// Send a `DecryptedMessageMediaGeoPoint` map pin with zero file upload.
+    pub async fn send_geo_point(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        validate_coords(lat, long)?;
+        let media: enums::DecryptedMessageMedia =
+            types::DecryptedMessageMediaGeoPoint { lat, long }.into();
+        let encoded_len = media.to_bytes().len().saturating_add(256);
+        self.send_inline_media(id, media, reply_to, encoded_len)
+            .await
+    }
+
+    /// Send a `DecryptedMessageMediaVenue` map pin with title and address.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_venue(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        title: impl Into<String>,
+        address: impl Into<String>,
+        provider: impl Into<String>,
+        venue_id: impl Into<String>,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        validate_coords(lat, long)?;
+        let title = title.into();
+        let address = address.into();
+        if title.trim().is_empty() {
+            return Err(Error::MediaField { field: "title" });
+        }
+        if address.trim().is_empty() {
+            return Err(Error::MediaField { field: "address" });
+        }
+        let media: enums::DecryptedMessageMedia = types::DecryptedMessageMediaVenue {
+            lat,
+            long,
+            title,
+            address,
+            provider: provider.into(),
+            venue_id: venue_id.into(),
+        }
+        .into();
+        let encoded_len = media.to_bytes().len().saturating_add(256);
+        self.send_inline_media(id, media, reply_to, encoded_len)
+            .await
+    }
+
+    /// Send a `DecryptedMessageMediaContact` card with zero file upload.
+    pub async fn send_contact(
+        &self,
+        id: i32,
+        phone_number: impl Into<String>,
+        first_name: impl Into<String>,
+        last_name: impl Into<String>,
+        user_id: i32,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        let phone_number = phone_number.into();
+        let first_name = first_name.into();
+        if phone_number.trim().is_empty() {
+            return Err(Error::MediaField {
+                field: "phone_number",
+            });
+        }
+        if first_name.trim().is_empty() {
+            return Err(Error::MediaField {
+                field: "first_name",
+            });
+        }
+        let media: enums::DecryptedMessageMedia = types::DecryptedMessageMediaContact {
+            phone_number,
+            first_name,
+            last_name: last_name.into(),
+            user_id,
+        }
+        .into();
+        let encoded_len = media.to_bytes().len().saturating_add(256);
+        self.send_inline_media(id, media, reply_to, encoded_len)
+            .await
     }
 
     /// Download a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a sticker)
@@ -138,6 +240,16 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         })
         .await
     }
+}
+
+pub(super) fn validate_coords(lat: f64, long: f64) -> Result<()> {
+    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return Err(Error::MediaField { field: "lat" });
+    }
+    if !long.is_finite() || !(-180.0..=180.0).contains(&long) {
+        return Err(Error::MediaField { field: "long" });
+    }
+    Ok(())
 }
 
 pub(super) fn strip_keys(media: &mut Value) {
