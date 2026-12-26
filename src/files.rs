@@ -66,18 +66,20 @@ pub fn encrypt_file(
 ) -> Result<()> {
     let mut cipher = IgeEncryptor::new(&key.key, &key.iv);
     let mut left = size;
+    let initial = (left.min(64 * 1024) as usize).div_ceil(16) * 16;
+    let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
         let count = left.min(64 * 1024) as usize;
         let padded = count.div_ceil(16) * 16;
-        let mut block = Zeroizing::new(vec![0u8; padded]);
+        let chunk = &mut block[..padded];
         source
-            .read_exact(&mut block[..count])
+            .read_exact(&mut chunk[..count])
             .map_err(|_| Error::Media)?;
         if padded > count {
-            getrandom::fill(&mut block[count..]).map_err(|_| Error::Randomness)?;
+            getrandom::fill(&mut chunk[count..]).map_err(|_| Error::Randomness)?;
         }
-        cipher.encrypt_in_place(&mut block);
-        destination.write_all(&block).map_err(|_| Error::Storage)?;
+        cipher.encrypt_in_place(chunk);
+        destination.write_all(chunk).map_err(|_| Error::Storage)?;
         left -= count as u64;
     }
     let mut extra = [0; 1];
@@ -97,14 +99,16 @@ pub fn decrypt_file(
     let mut cipher = IgeDecryptor::new(&key.key, &key.iv);
     let mut left = encrypted_size(size)?;
     let mut remaining = size;
+    let initial = left.min(64 * 1024) as usize;
+    let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
         let count = left.min(64 * 1024) as usize;
-        let mut block = Zeroizing::new(vec![0; count]);
-        source.read_exact(&mut block).map_err(|_| Error::Media)?;
-        cipher.decrypt_in_place(&mut block);
+        let chunk = &mut block[..count];
+        source.read_exact(chunk).map_err(|_| Error::Media)?;
+        cipher.decrypt_in_place(chunk);
         let plain = (remaining.min(count as u64)) as usize;
         destination
-            .write_all(&block[..plain])
+            .write_all(&chunk[..plain])
             .map_err(|_| Error::Storage)?;
         left -= count as u64;
         remaining -= plain as u64;
@@ -218,5 +222,49 @@ mod primitive_tests {
         assert_eq!(refusal, Err(Error::NotRunning));
         assert_eq!(std::fs::read(&target).unwrap(), b"existing destination");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn encrypt_decrypt_and_stream_roundtrip() {
+        use std::io::Cursor;
+        let key = FileKey::new(&[0x42; 32], &[0x24; 32]).unwrap();
+        let data = vec![0x5Au8; 8 * 1024 * 1024 + 7];
+        let mut encrypted = Vec::with_capacity(data.len() + 16);
+        encrypt_file(
+            &mut Cursor::new(&data),
+            &mut encrypted,
+            data.len() as u64,
+            &key,
+        )
+        .unwrap();
+        let mut decrypted = Vec::with_capacity(data.len());
+        decrypt_file(
+            &mut Cursor::new(&encrypted),
+            &mut decrypted,
+            data.len() as u64,
+            &key,
+        )
+        .unwrap();
+        assert_eq!(decrypted, data);
+        let mut reader = crate::media::EncryptingReader::new_with_padding(
+            Cursor::new(&data),
+            data.len() as u64,
+            key.clone(),
+            vec![0x11; 9],
+        )
+        .unwrap();
+        let mut streamed = Vec::with_capacity(encrypted.len());
+        reader.read_to_end(&mut streamed).unwrap();
+        assert_eq!(streamed.len(), encrypted.len());
+        let mut streamed_plain = Vec::with_capacity(data.len());
+        decrypt_file(
+            &mut Cursor::new(&streamed),
+            &mut streamed_plain,
+            data.len() as u64,
+            &key,
+        )
+        .unwrap();
+        assert_eq!(streamed_plain, data);
     }
 }

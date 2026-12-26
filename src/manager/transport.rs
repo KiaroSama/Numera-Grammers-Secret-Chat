@@ -99,6 +99,15 @@ pub trait Transport: Clone + Send + Sync + 'static {
         reference: &'a MediaReference,
         path: &'a Path,
     ) -> BoxFuture<'a, Result<PathBuf>>;
+    /// Download a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a sticker)
+    /// into bounded RAM without creating temporary files.
+    fn download_external_document<'a>(
+        &'a self,
+        _document: &'a crate::types::DecryptedMessageMediaExternalDocument,
+        _maximum: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>>> {
+        Box::pin(async { Err(crate::error::Error::Media) })
+    }
 }
 /// Classify a native SDK invocation failure without retaining its RPC payload.
 pub fn classify_invocation_error(error: grammers_client::InvocationError) -> RpcFailure {

@@ -497,6 +497,26 @@ impl Transport for Fake {
             Ok(path.to_owned())
         })
     }
+    fn download_external_document<'a>(
+        &'a self,
+        document: &'a numera_grammers_secret_chat::types::DecryptedMessageMediaExternalDocument,
+        maximum: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>>> {
+        Box::pin(async move {
+            let size = usize::try_from(document.size).map_err(|_| Error::Media)?;
+            if size > maximum {
+                return Err(Error::Capacity);
+            }
+            let mut world = self.world.lock().unwrap();
+            world.downloads += 1;
+            world.download_dcs.push(document.dc_id);
+            let bytes = world.files.get(&document.id).cloned().ok_or(Error::Media)?;
+            if bytes.len() != size {
+                return Err(Error::Media);
+            }
+            Ok(bytes)
+        })
+    }
 }
 #[allow(dead_code)] // Shared support is also used by protocol-only Strong fixtures.
 pub fn peer(id: i64) -> tl::enums::InputUser {

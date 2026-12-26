@@ -190,6 +190,96 @@ pub(crate) async fn download_bytes_guarded(
     .map_err(|_| Error::Storage)?
 }
 
+/// Validate required metadata for a cloud-hosted `DecryptedMessageMediaExternalDocument`.
+pub fn validate_external_document(
+    document: &crate::types::DecryptedMessageMediaExternalDocument,
+) -> Result<u64> {
+    if document.id == 0 || document.dc_id <= 0 || document.mime_type.is_empty() {
+        return Err(Error::Media);
+    }
+    u64::try_from(document.size).map_err(|_| Error::Media)
+}
+
+struct ExternalDocumentDownloadable {
+    id: i64,
+    access_hash: i64,
+    dc_id: i32,
+    size: usize,
+}
+
+impl grammers_client::media::Downloadable for ExternalDocumentDownloadable {
+    fn to_raw_input_location(&self) -> Option<tl::enums::InputFileLocation> {
+        Some(
+            tl::types::InputDocumentFileLocation {
+                id: self.id,
+                access_hash: self.access_hash,
+                file_reference: Vec::new(),
+                thumb_size: String::new(),
+            }
+            .into(),
+        )
+    }
+    fn size(&self) -> Option<usize> {
+        Some(self.size)
+    }
+    fn dc_id(&self) -> Option<i32> {
+        Some(self.dc_id)
+    }
+}
+
+/// Download a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a secret-chat sticker)
+/// into bounded RAM without creating temporary files.
+pub(crate) async fn download_external_document_guarded(
+    client: &Client,
+    document: &crate::types::DecryptedMessageMediaExternalDocument,
+    maximum: usize,
+    guard: TransferGuard,
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    guard()?;
+    if maximum == 0 {
+        return Err(Error::MediaField { field: "max_bytes" });
+    }
+    let declared = validate_external_document(document)?;
+    let size = usize::try_from(declared).map_err(|_| Error::Capacity)?;
+    if size > maximum {
+        return Err(Error::Capacity);
+    }
+    let target = ExternalDocumentDownloadable {
+        id: document.id,
+        access_hash: document.access_hash,
+        dc_id: document.dc_id,
+        size,
+    };
+    let mut output = zeroize::Zeroizing::new(Vec::new());
+    output
+        .try_reserve(size.min(4 * 1024 * 1024))
+        .map_err(|_| Error::Capacity)?;
+    let mut download = client.iter_download(&target);
+    loop {
+        guard()?;
+        let response = download.next().await;
+        guard()?;
+        let Some(bytes) = response.map_err(|_| Error::Transport)? else {
+            break;
+        };
+        if output
+            .len()
+            .checked_add(bytes.len())
+            .is_none_or(|total| total > maximum)
+        {
+            return Err(Error::Capacity);
+        }
+        output
+            .try_reserve(bytes.len())
+            .map_err(|_| Error::Capacity)?;
+        output.extend_from_slice(&bytes);
+    }
+    if output.len() != size {
+        return Err(Error::Media);
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -292,6 +292,46 @@ impl<T: Transport> StrongSecretChatManager<T> {
         self.ready()?;
         self.inner.manager.save_message_file(message, path).await
     }
+    /// Send a cloud-hosted `DecryptedMessageMediaExternalDocument` (e.g. a sticker) without upload.
+    pub async fn send_external_document(
+        &self,
+        id: i32,
+        document: crate::types::DecryptedMessageMediaExternalDocument,
+        reply_to: Option<i64>,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_external_document(id, document, reply_to)
+            .await
+    }
+    /// Download a cloud-hosted `DecryptedMessageMediaExternalDocument` into bounded RAM.
+    pub async fn receive_external_document(
+        &self,
+        id: i32,
+        document: &crate::types::DecryptedMessageMediaExternalDocument,
+        maximum: usize,
+    ) -> Result<Vec<u8>> {
+        self.ready()?;
+        self.inner
+            .manager
+            .receive_external_document(id, document, maximum)
+            .await
+    }
+    /// Download and atomically save a cloud-hosted `DecryptedMessageMediaExternalDocument`.
+    pub async fn save_external_document(
+        &self,
+        id: i32,
+        document: &crate::types::DecryptedMessageMediaExternalDocument,
+        path: &std::path::Path,
+        maximum: usize,
+    ) -> Result<std::path::PathBuf> {
+        self.ready()?;
+        self.inner
+            .manager
+            .save_external_document(id, document, path, maximum)
+            .await
+    }
     /// Withdraw retained message content without deleting relay obligations.
     pub async fn delete_messages(
         &self,

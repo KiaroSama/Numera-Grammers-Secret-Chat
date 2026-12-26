@@ -383,4 +383,24 @@ impl Transport for GrammersTransport {
             Ok(path)
         })
     }
+    fn download_external_document<'a>(
+        &'a self,
+        document: &'a crate::types::DecryptedMessageMediaExternalDocument,
+        maximum: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>>> {
+        Box::pin(async move {
+            self.check_bound_client()?;
+            let mut bytes = self
+                .io
+                .scope(crate::media::download_external_document_guarded(
+                    self.client(),
+                    document,
+                    maximum,
+                    self.transfer_guard(),
+                ))
+                .await?;
+            self.check_bound_client()?;
+            Ok(std::mem::take(&mut *bytes))
+        })
+    }
 }

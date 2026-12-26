@@ -50,10 +50,11 @@ async fn source() -> (
 async fn capped_receive_refuses_before_download_and_creates_no_file() {
     let (a, b, w, id, reference, content) = source().await;
     let dir = tempfile::tempdir().unwrap();
-    assert!(
+    assert_eq!(
         a.receive_file_with_limit(&reference, content.len() - 1)
             .await
-            .is_err()
+            .unwrap_err(),
+        numera_grammers_secret_chat::error::Error::Capacity
     );
     assert_eq!(w.lock().unwrap().downloads, 0);
     assert_eq!(

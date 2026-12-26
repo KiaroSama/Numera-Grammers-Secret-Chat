@@ -19,6 +19,7 @@ struct CipherReader<R> {
     left: u64,
     padding: Option<Zeroizing<Vec<u8>>>,
     plain: Zeroizing<Vec<u8>>,
+    scratch: Zeroizing<Vec<u8>>,
     ready: Zeroizing<Vec<u8>>,
     offset: usize,
     pub size: u64,
@@ -44,6 +45,7 @@ impl<R: Read> CipherReader<R> {
             left: size,
             padding: Some(padding),
             plain: Zeroizing::new(Vec::new()),
+            scratch: Zeroizing::new(Vec::new()),
             ready: Zeroizing::new(Vec::new()),
             offset: 0,
             size: encrypted,
@@ -57,9 +59,11 @@ impl<R: Read> CipherReader<R> {
         self.offset = 0;
         while self.ready.is_empty() && (self.left > 0 || self.padding.is_some()) {
             let count = self.left.min(64 * 1024) as usize;
-            let mut piece = Zeroizing::new(vec![0; count]);
+            if self.scratch.len() < count {
+                self.scratch.resize(count, 0);
+            }
             let read = if count > 0 {
-                self.source.read(&mut piece)?
+                self.source.read(&mut self.scratch[..count])?
             } else {
                 0
             };
@@ -69,20 +73,26 @@ impl<R: Read> CipherReader<R> {
                     "The media source ended before its declared size",
                 ));
             }
-            piece.truncate(read);
             self.left -= read as u64;
-            self.plain.extend_from_slice(&piece);
+            if !self.plain.is_empty() {
+                self.ready.extend_from_slice(&self.plain);
+                self.plain.zeroize();
+            }
+            self.ready.extend_from_slice(&self.scratch[..read]);
             if self.left == 0
                 && let Some(mut padding) = self.padding.take()
             {
-                self.plain.extend_from_slice(&padding);
+                self.ready.extend_from_slice(&padding);
                 padding.zeroize();
             }
-            let whole = self.plain.len() / 16 * 16;
+            let whole = self.ready.len() / 16 * 16;
+            if whole < self.ready.len() {
+                self.plain.extend_from_slice(&self.ready[whole..]);
+                self.ready[whole..].zeroize();
+                self.ready.truncate(whole);
+            }
             if whole > 0 {
-                let mut block = Zeroizing::new(self.plain.drain(..whole).collect::<Vec<_>>());
-                self.cipher.encrypt_in_place(&mut block);
-                self.ready.extend_from_slice(&block);
+                self.cipher.encrypt_in_place(&mut self.ready);
             }
         }
         Ok(())

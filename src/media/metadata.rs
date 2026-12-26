@@ -27,7 +27,7 @@ impl Metadata {
             (
                 "duration",
                 self.duration,
-                matches!(kind, Video | VideoNote | Audio | VoiceNote),
+                matches!(kind, Video | VideoNote | Audio | VoiceNote | Animation),
             ),
             (
                 "width",
@@ -88,45 +88,93 @@ impl Metadata {
         Ok(metadata)
     }
 }
+/// Build TDLib-compatible `DocumentAttribute` lists for a secret-chat media kind.
 pub fn attributes_for(
     kind: MediaKind,
     name: &str,
     metadata: &Metadata,
 ) -> Result<Vec<enums::DocumentAttribute>> {
+    attributes_for_mime(kind, name, "", metadata)
+}
+/// Build TDLib-compatible `DocumentAttribute` lists with MIME awareness (e.g. MP4 animations).
+///
+/// Attribute choices follow TDLib's `VideosManager`, `VideoNotesManager`, `VoiceNotesManager`,
+/// `AudiosManager`, `AnimationsManager`, and `StickersManager` `get_secret_input_media` methods.
+pub fn attributes_for_mime(
+    kind: MediaKind,
+    name: &str,
+    mime: &str,
+    metadata: &Metadata,
+) -> Result<Vec<enums::DocumentAttribute>> {
     metadata.validate(kind)?;
-    let mut attributes = vec![
-        types::DocumentAttributeFilename {
-            file_name: name.to_owned(),
-        }
-        .into(),
-    ];
+    let mut attributes = Vec::new();
     let (w, h) = (metadata.width.unwrap_or(0), metadata.height.unwrap_or(0));
+    let duration = metadata.duration.unwrap_or(0);
     match kind {
         MediaKind::Photo => attributes.push(types::DocumentAttributeImageSize { w, h }.into()),
         MediaKind::Video | MediaKind::VideoNote => attributes.push(
             types::DocumentAttributeVideo {
                 round_message: kind == MediaKind::VideoNote,
-                duration: metadata.duration.unwrap_or(0),
+                duration,
                 w,
                 h,
             }
             .into(),
         ),
-        MediaKind::Audio | MediaKind::VoiceNote => attributes.push(
+        MediaKind::Audio => {
+            if !name.is_empty() {
+                attributes.push(
+                    types::DocumentAttributeFilename {
+                        file_name: name.to_owned(),
+                    }
+                    .into(),
+                );
+            }
+            attributes.push(
+                types::DocumentAttributeAudio {
+                    voice: false,
+                    duration,
+                    title: metadata.title.clone(),
+                    performer: metadata.performer.clone(),
+                    waveform: None,
+                }
+                .into(),
+            );
+        }
+        MediaKind::VoiceNote => attributes.push(
             types::DocumentAttributeAudio {
-                voice: kind == MediaKind::VoiceNote,
-                duration: metadata.duration.unwrap_or(0),
-                title: metadata.title.clone(),
-                performer: metadata.performer.clone(),
+                voice: true,
+                duration,
+                title: None,
+                performer: None,
                 waveform: metadata.waveform.clone(),
             }
             .into(),
         ),
         MediaKind::Animation => {
-            attributes.push(enums::DocumentAttribute::Animated);
-            if w != 0 || h != 0 {
+            if !name.is_empty() {
+                attributes.push(
+                    types::DocumentAttributeFilename {
+                        file_name: name.to_owned(),
+                    }
+                    .into(),
+                );
+            }
+            if duration > 0 || mime == "video/mp4" {
+                attributes.push(
+                    types::DocumentAttributeVideo {
+                        round_message: false,
+                        duration,
+                        w,
+                        h,
+                    }
+                    .into(),
+                );
+            }
+            if w != 0 && h != 0 {
                 attributes.push(types::DocumentAttributeImageSize { w, h }.into());
             }
+            attributes.push(enums::DocumentAttribute::Animated);
         }
         MediaKind::Sticker => {
             attributes.push(
@@ -136,15 +184,22 @@ pub fn attributes_for(
                 }
                 .into(),
             );
-            if w != 0 || h != 0 {
+            if w != 0 && h != 0 {
                 attributes.push(types::DocumentAttributeImageSize { w, h }.into());
             }
         }
-        MediaKind::Document => {}
+        MediaKind::Document => {
+            attributes.push(
+                types::DocumentAttributeFilename {
+                    file_name: name.to_owned(),
+                }
+                .into(),
+            );
+        }
     }
     Ok(attributes)
 }
-/// Inputs for one validated secret-document constructor.
+/// Inputs for one validated secret-chat media constructor.
 pub struct DocumentMediaInput<'a> {
     pub kind: MediaKind,
     pub name: &'a str,
@@ -155,6 +210,10 @@ pub struct DocumentMediaInput<'a> {
     pub caption: &'a str,
     pub metadata: &'a Metadata,
 }
+/// Build the TDLib-compatible `DecryptedMessageMedia` constructor for an uploaded file.
+///
+/// `MediaKind::Photo` emits `DecryptedMessageMediaPhoto` (matching TDLib `Photo.cpp`) so
+/// official Telegram clients render a photo bubble instead of an uncompressed file.
 pub fn document_media(input: DocumentMediaInput<'_>) -> Result<enums::DecryptedMessageMedia> {
     let DocumentMediaInput {
         kind,
@@ -171,9 +230,44 @@ pub fn document_media(input: DocumentMediaInput<'_>) -> Result<enums::DecryptedM
             kind: kind.as_str(),
         });
     }
-    let attributes = attributes_for(kind, name, metadata)?;
+    metadata.validate(kind)?;
     let (thumb_w, thumb_h) = metadata.thumbnail_size.unwrap_or((0, 0));
     let thumb = metadata.thumbnail.clone().unwrap_or_default();
+    if kind == MediaKind::Photo {
+        let size = i32::try_from(size).map_err(|_| Error::Media)?;
+        let (w, h) = (metadata.width.unwrap_or(0), metadata.height.unwrap_or(0));
+        if layer < 45 {
+            if !caption.is_empty() {
+                return Err(Error::MediaCaption {
+                    kind: kind.as_str(),
+                });
+            }
+            return Ok(types::DecryptedMessageMediaPhotoLegacy32798a8c {
+                thumb,
+                thumb_w,
+                thumb_h,
+                w,
+                h,
+                size,
+                key: key.key().to_vec(),
+                iv: key.iv().to_vec(),
+            }
+            .into());
+        }
+        return Ok(types::DecryptedMessageMediaPhoto {
+            thumb,
+            thumb_w,
+            thumb_h,
+            w,
+            h,
+            size,
+            key: key.key().to_vec(),
+            iv: key.iv().to_vec(),
+            caption: caption.to_owned(),
+        }
+        .into());
+    }
+    let attributes = attributes_for_mime(kind, name, mime, metadata)?;
     if layer < 143 {
         let size = i32::try_from(size).map_err(|_| Error::Media)?;
         Ok(types::DecryptedMessageMediaDocumentLegacy7afe8ae2 {

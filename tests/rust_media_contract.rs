@@ -83,11 +83,10 @@ async fn video_note_sets_round_flag() {
 #[tokio::test]
 async fn photo_has_image_size_attribute() {
     let (_, _, _, _, m) = sent("photo.jpg", None, Metadata::default()).await;
-    assert!(
-        attributes(&m)
-            .iter()
-            .any(|a| matches!(a, enums::DocumentAttribute::ImageSize(_)))
-    );
+    assert!(matches!(
+        m.media.as_ref(),
+        Some(enums::DecryptedMessageMedia::Photo(p)) if p.w == 0 && p.h == 0 && p.size == 5000
+    ));
 }
 #[tokio::test]
 async fn animation_is_marked_animated() {
@@ -120,15 +119,15 @@ async fn explicit_document_overrides_inference() {
 async fn every_kind_keeps_filename() {
     let (a, b, world, id) = established().await;
     let got = collected(&b);
-    for (name, kind) in [
-        ("a.mp3", MediaKind::Audio),
-        ("b.ogg", MediaKind::VoiceNote),
-        ("c.mp4", MediaKind::Video),
-        ("d.mp4", MediaKind::VideoNote),
-        ("e.jpg", MediaKind::Photo),
-        ("f.gif", MediaKind::Animation),
-        ("g.webp", MediaKind::Sticker),
-        ("h.bin", MediaKind::Document),
+    for (name, kind, expects_filename) in [
+        ("a.mp3", MediaKind::Audio, true),
+        ("b.ogg", MediaKind::VoiceNote, false),
+        ("c.mp4", MediaKind::Video, false),
+        ("d.mp4", MediaKind::VideoNote, false),
+        ("e.jpg", MediaKind::Photo, false),
+        ("f.gif", MediaKind::Animation, true),
+        ("g.webp", MediaKind::Sticker, false),
+        ("h.bin", MediaKind::Document, true),
     ] {
         a.send_file(
             id,
@@ -141,11 +140,18 @@ async fn every_kind_keeps_filename() {
         .await
         .unwrap();
         pump(&a, &b, &world).await;
-        assert!(
-            attributes(got.lock().unwrap().last().unwrap())
+        let received = got.lock().unwrap().last().unwrap().clone();
+        if kind == MediaKind::Photo {
+            assert!(matches!(
+                received.media.as_ref(),
+                Some(enums::DecryptedMessageMedia::Photo(_))
+            ));
+        } else {
+            let has_filename = attributes(&received)
                 .iter()
-                .any(|a| matches!(a,enums::DocumentAttribute::Filename(n)if n.file_name==name))
-        );
+                .any(|a| matches!(a, enums::DocumentAttribute::Filename(n) if n.file_name == name));
+            assert_eq!(has_filename, expects_filename, "kind={kind:?}");
+        }
     }
 }
 #[tokio::test]
@@ -320,14 +326,45 @@ async fn photo_metadata_survives() {
         Metadata {
             width: Some(800),
             height: Some(600),
+            thumbnail: Some(jpeg()),
+            thumbnail_size: Some((90, 68)),
             ..Default::default()
         },
     )
     .await;
+    assert!(matches!(
+        m.media.as_ref(),
+        Some(enums::DecryptedMessageMedia::Photo(p))
+            if (p.w, p.h, p.thumb_w, p.thumb_h, p.size) == (800, 600, 90, 68, 5000)
+                && p.thumb == jpeg()
+    ));
+}
+#[tokio::test]
+async fn animation_mp4_accepts_duration_and_emits_video_attr() {
+    let (_, _, _, _, m) = sent(
+        "clip.mp4",
+        Some(MediaKind::Animation),
+        Metadata {
+            duration: Some(3),
+            width: Some(848),
+            height: Some(318),
+            ..Default::default()
+        },
+    )
+    .await;
+    let attrs = attributes(&m);
     assert!(
-        attributes(&m)
+        attrs
             .iter()
-            .any(|a| matches!(a,enums::DocumentAttribute::ImageSize(a)if(a.w,a.h)==(800,600)))
+            .any(|a| matches!(a, enums::DocumentAttribute::Animated))
+    );
+    assert!(attrs.iter().any(
+        |a| matches!(a, enums::DocumentAttribute::Video(v) if !v.round_message && (v.duration, v.w, v.h) == (3, 848, 318))
+    ));
+    assert!(
+        attrs.iter().any(
+            |a| matches!(a, enums::DocumentAttribute::ImageSize(s) if (s.w, s.h) == (848, 318))
+        )
     );
 }
 #[tokio::test]

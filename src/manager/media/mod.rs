@@ -1,3 +1,4 @@
+mod external;
 use super::*;
 use crate::{
     Serializable, enums,
@@ -9,6 +10,7 @@ use crate::{
     storage::{Operation, StoreMode},
     types,
 };
+use external::{media_name, strip_keys};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 #[derive(Clone, Default)]
@@ -72,16 +74,28 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 .mime_type
                 .clone()
                 .unwrap_or_else(|| guess_mime(&source.name));
-            let (mut source, header) = if options.kind.is_none()
-                && matches!(mime.as_str(), "audio/ogg" | "audio/opus" | "audio/x-opus")
-            {
+            let need_ogg = options.kind.is_none()
+                && matches!(mime.as_str(), "audio/ogg" | "audio/opus" | "audio/x-opus");
+            let maybe_photo = matches!(options.kind, Some(MediaKind::Photo))
+                || (options.kind.is_none() && mime.starts_with("image/") && mime != "image/gif");
+            let need_dims = maybe_photo
+                && (options.metadata.width.is_none() || options.metadata.height.is_none());
+            let (mut source, header) = if need_ogg || need_dims {
                 self.peek_file_source(source).await?
             } else {
                 (source, Vec::new())
             };
             let kind =
                 resolve_kind_named(&source.name, options.kind, &mime, &options.caption, &header)?;
-            options.metadata.validate(kind)?;
+            let mut metadata = options.metadata;
+            if kind == MediaKind::Photo
+                && (metadata.width.is_none() || metadata.height.is_none())
+                && let Some((w, h)) = crate::media::sniff_image_dimensions(&header)
+            {
+                metadata.width.get_or_insert(w);
+                metadata.height.get_or_insert(h);
+            }
+            metadata.validate(kind)?;
             let chat = self.sendable(id)?;
             let layer = crate::framing::outgoing_layer(chat.capability_layer);
             if layer < 143 && source.size >= 1u64 << 31 {
@@ -102,7 +116,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 layer: crate::framing::outgoing_layer(chat.capability_layer),
                 key: &key,
                 caption: &options.caption,
-                metadata: &options.metadata,
+                metadata: &metadata,
             })?;
             let random_id = crate::crypto::random_id()?;
             let message = types::DecryptedMessage {
@@ -298,7 +312,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         }
         let size = usize::try_from(reference.size()?).map_err(|_| Error::Capacity)?;
         if size > maximum {
-            return Err(Error::Paused);
+            return Err(Error::Capacity);
         }
         let amount = size.saturating_mul(4).saturating_add(1024);
         self.with_payload_operation(
@@ -619,42 +633,4 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             tracing::warn!(chat_id = id, "Auto-save download admission failed");
         }
     }
-}
-fn strip_keys(media: &mut Value) {
-    if media.get("_").and_then(Value::as_str) == Some("decryptedMessageMediaEmpty") {
-        *media = Value::Null;
-    } else if let Some(object) = media.as_object_mut() {
-        object.remove("key");
-        object.remove("iv");
-    }
-}
-fn media_name(media: &enums::DecryptedMessageMedia) -> String {
-    let attrs = match media {
-        enums::DecryptedMessageMedia::Document(m) => Some(&m.attributes),
-        enums::DecryptedMessageMedia::DocumentLegacy7afe8ae2(m) => Some(&m.attributes),
-        _ => None,
-    };
-    if let Some(attrs) = attrs {
-        for attribute in attrs {
-            if let enums::DocumentAttribute::Filename(name) = attribute
-                && !name.file_name.is_empty()
-            {
-                return crate::autosave::safe_file_name(&name.file_name);
-            }
-        }
-    }
-    let mime = crate::media::file_parts(media)
-        .ok()
-        .and_then(|p| p.mime_type)
-        .unwrap_or_default();
-    format!(
-        "file{}",
-        match mime.as_str() {
-            "image/jpeg" => ".jpg",
-            "video/mp4" => ".mp4",
-            "audio/ogg" => ".ogg",
-            "audio/mpeg" => ".mp3",
-            _ => ".bin",
-        }
-    )
 }

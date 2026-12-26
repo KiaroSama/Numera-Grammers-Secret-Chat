@@ -598,6 +598,9 @@
         "path": "src/media/metadata.rs"
       },
       {
+        "path": "src/media/dimensions.rs"
+      },
+      {
         "path": "src/media/source.rs"
       },
       {
@@ -607,7 +610,10 @@
         "path": "src/media/transfer.rs"
       },
       {
-        "path": "src/manager/media.rs"
+        "path": "src/manager/media/mod.rs"
+      },
+      {
+        "path": "src/manager/media/external.rs"
       },
       {
         "path": "src/media/blocking.rs"

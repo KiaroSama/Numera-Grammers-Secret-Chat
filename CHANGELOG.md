@@ -5,6 +5,25 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 0.9.10 - 2026-12-26
+
+### Added
+
+- `media::sniff_image_dimensions` (`src/media/dimensions.rs`) to read PNG (`IHDR`), JPEG (`SOF0`–`SOF2`), and WebP (`VP8 `/`VP8L`/`VP8X`) dimensions from the 64 KiB peeked header without decoding pixels.
+- Cloud-hosted sticker and document helpers on `SecretChatManager` and `StrongSecretChatManager`: `send_external_document` (zero upload), `receive_external_document` (bounded RAM download, no temp files), and `save_external_document` (atomic write, refused in `StoreMode::Protected`), backed by `media::validate_external_document`, `media::download_external_document_guarded`, and defaulted `Transport::download_external_document`.
+
+### Changed
+
+- Emit native `DecryptedMessageMedia::Photo` (or `PhotoLegacy32798a8c` below layer 45 without a caption) when sending `MediaKind::Photo`, sniffing dimensions automatically when omitted.
+- Align secret-chat document attributes with TDLib: omit `DocumentAttribute::Filename` on `Video`, `VideoNote`, `VoiceNote`, and `Sticker`; allow `duration` on `MediaKind::Animation` and emit `DocumentAttribute::Video` when `duration > 0` or MIME type is `video/mp4`.
+- Split `src/manager/media.rs` into `src/manager/media/mod.rs` and `src/manager/media/external.rs` to stay well under the 800-line ceiling.
+- Reuse zeroized 64 KiB buffers in `files::encrypt_file` and `files::decrypt_file`, and encrypt whole blocks in-place inside `CipherReader::refill` (`src/media/stream.rs`), zeroizing plaintext tail slices before truncation. Measured 2.24x speedup (`0.550s -> 0.245s`) on the 8 MiB + 7 B round-trip workload.
+- Update dev-dependency `proc-macro2` from `1.0.107` to `1.0.108`.
+
+### Fixed
+
+- Return `Error::Capacity` instead of `Error::Paused` when a downloaded file's declared size exceeds the caller's `maximum` bound in `receive_file` / `save_file`.
+
 ## 0.9.9 - 2026-12-24
 
 ### Added

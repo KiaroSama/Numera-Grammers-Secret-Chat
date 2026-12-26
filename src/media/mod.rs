@@ -1,5 +1,6 @@
 //! Secret-chat media metadata, references and same-client file transport.
 pub(crate) mod blocking;
+mod dimensions;
 mod kind;
 mod metadata;
 mod reference;
@@ -9,6 +10,7 @@ mod transfer;
 mod upload;
 mod v4;
 
+pub use dimensions::*;
 pub use kind::*;
 pub use metadata::*;
 pub use reference::*;
