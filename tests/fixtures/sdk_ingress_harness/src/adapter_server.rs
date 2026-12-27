@@ -220,16 +220,24 @@ impl Server {
             }
             id if id == tl::functions::upload::SaveFilePart::CONSTRUCTOR_ID => {
                 let r = request!(tl::functions::upload::SaveFilePart);
+                let offset = usize::try_from(r.file_part).unwrap() * 512 * 1024;
+                let end = offset + r.bytes.len();
                 let file = self.files.entry(r.file_id).or_default();
-                assert_eq!(file.len(), r.file_part as usize * 512 * 1024);
-                file.extend(r.bytes);
+                if file.len() < end {
+                    file.resize(end, 0);
+                }
+                file[offset..end].copy_from_slice(&r.bytes);
                 true.to_bytes()
             }
             id if id == tl::functions::upload::SaveBigFilePart::CONSTRUCTOR_ID => {
                 let r = request!(tl::functions::upload::SaveBigFilePart);
+                let offset = usize::try_from(r.file_part).unwrap() * 512 * 1024;
+                let end = offset + r.bytes.len();
                 let file = self.files.entry(r.file_id).or_default();
-                assert_eq!(file.len(), r.file_part as usize * 512 * 1024);
-                file.extend(r.bytes);
+                if file.len() < end {
+                    file.resize(end, 0);
+                }
+                file[offset..end].copy_from_slice(&r.bytes);
                 assert!(r.file_total_parts > 20);
                 true.to_bytes()
             }

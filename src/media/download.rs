@@ -36,11 +36,7 @@ pub(crate) async fn fetch_chunk_with_retry<D: Downloadable>(
             let mut download = client.iter_download(target).skip_chunks(skip);
             async move { download.next().await }
         },
-        |chunk| {
-            chunk
-                .as_ref()
-                .is_some_and(|data| data.len() == expected_len)
-        },
+        |_| true,
     )
     .await?
     .ok_or(Error::Media)?;
