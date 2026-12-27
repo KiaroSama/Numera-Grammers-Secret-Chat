@@ -172,6 +172,31 @@ impl<T: Transport> StrongSecretChatManager<T> {
         self.ready()?;
         self.inner.manager.set_typing(id, action).await
     }
+    /// Return the active [`TransferConfig`] used for uploads, downloads, and batch helpers.
+    pub fn transfer_config(&self) -> crate::media::TransferConfig {
+        self.inner.manager.transfer_config()
+    }
+    /// Update the active [`TransferConfig`], clamping every field to safe operational bounds.
+    pub fn set_transfer_config(&self, config: crate::media::TransferConfig) -> Result<()> {
+        self.inner.manager.set_transfer_config(config)
+    }
+    /// Upload multiple files concurrently outside the outbound lock, committing in strict `0..N` order.
+    pub async fn send_files_batch(
+        &self,
+        id: i32,
+        items: Vec<BatchFileItem>,
+    ) -> Result<Vec<i64>> {
+        self.ready()?;
+        self.inner.manager.send_files_batch(id, items).await
+    }
+    /// Download and atomically save multiple files concurrently under semaphore backpressure.
+    pub async fn save_files_concurrent(
+        &self,
+        items: Vec<(crate::media::MediaReference, std::path::PathBuf)>,
+    ) -> Result<Vec<std::path::PathBuf>> {
+        self.ready()?;
+        self.inner.manager.save_files_concurrent(items).await
+    }
     /// Upload one validated media source through the same client.
     pub async fn send_file(
         &self,

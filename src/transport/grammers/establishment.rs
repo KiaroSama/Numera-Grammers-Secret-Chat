@@ -265,34 +265,61 @@ impl EstablishmentTransport for GrammersTransport {
             }
             let is_big = ciphertext.len() > BIG_FILE_THRESHOLD;
             let parts = ciphertext.len().div_ceil(PART_SIZE) as i32;
-            for (part, chunk) in ciphertext.chunks(PART_SIZE).enumerate() {
-                let file_id = id;
-                let file_part = part as i32;
-                let bytes = chunk.to_vec();
-                let ok = if is_big {
-                    self.invoke(&upload::SaveBigFilePart {
-                        file_id,
-                        file_part,
-                        file_total_parts: parts,
-                        bytes,
-                    })
-                    .await?
-                } else {
-                    self.invoke(&upload::SaveFilePart {
-                        file_id,
-                        file_part,
-                        bytes,
-                    })
-                    .await?
-                };
-                if !ok {
-                    return Err(rejected(None, "server rejected an encrypted upload part"));
+            let config = crate::media::current_transfer_config();
+            let guard: crate::media::TransferGuard = {
+                let transport = self.clone();
+                std::sync::Arc::new(move || {
+                    transport
+                        .require_current_key()
+                        .map_err(|_| crate::error::Error::Authorization)
+                })
+            };
+            let data = std::sync::Arc::new(ciphertext);
+            // Upload part 0 first so binding failures abort before concurrent fan-out.
+            upload_part_guarded(&self.client, &data, &guard, config, id, 0, parts, is_big).await?;
+            if parts > 1 {
+                let total = parts as usize;
+                let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+                let workers = (total - 1).min(config.upload_workers);
+                let mut set = tokio::task::JoinSet::new();
+                for _ in 0..workers {
+                    let next = std::sync::Arc::clone(&next);
+                    let client = self.client.clone();
+                    let data = std::sync::Arc::clone(&data);
+                    let guard = std::sync::Arc::clone(&guard);
+                    set.spawn(async move {
+                        loop {
+                            let part = next.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            if part >= total {
+                                return Ok::<(), SecretChatError>(());
+                            }
+                            upload_part_guarded(
+                                &client, &data, &guard, config, id, part, parts, is_big,
+                            )
+                            .await?;
+                        }
+                    });
+                }
+                while let Some(joined) = set.join_next().await {
+                    match joined {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(error);
+                        }
+                        Err(_) => {
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(rejected(None, "encrypted upload worker failed"));
+                        }
+                    }
                 }
             }
             let md5_checksum = if is_big {
                 String::new()
             } else {
-                hex::encode(crate::media::md5_digest(&ciphertext))
+                hex::encode(crate::media::md5_digest(&data))
             };
             Ok(EncryptedFileUpload {
                 id,
@@ -312,26 +339,88 @@ impl EstablishmentTransport for GrammersTransport {
                 return Err(rejected(None, "invalid encrypted file location"));
             }
             self.verified_binding_id().await?;
-            // The existing client handles upload.getFile and the account's DC routing.
-            let mut download = self.client.iter_download(&file);
+            let config = crate::media::current_transfer_config();
+            let guard: crate::media::TransferGuard = {
+                let transport = self.clone();
+                std::sync::Arc::new(move || {
+                    transport
+                        .require_current_key()
+                        .map_err(|_| crate::error::Error::Authorization)
+                })
+            };
+            let total_chunks = total.div_ceil(PART_SIZE);
             let mut bytes = Vec::new();
-            while let Some(part) = self
-                .with_current_key(download.next(), "encrypted file download failed")
-                .await?
-            {
-                if part.len() > total - bytes.len() {
-                    return Err(rejected(
-                        None,
-                        "server returned an invalid encrypted file length",
-                    ));
+            bytes
+                .try_reserve_exact(total)
+                .map_err(|_| rejected(None, "insufficient memory for encrypted file"))?;
+            bytes.resize(total, 0);
+            let first_len = total.min(PART_SIZE);
+            let first = crate::media::fetch_chunk_with_retry(
+                &self.client,
+                &file,
+                0,
+                first_len,
+                &guard,
+                config,
+            )
+            .await
+            .map_err(|_| rejected(None, "encrypted file download failed"))?;
+            bytes[..first_len].copy_from_slice(&first);
+            if total_chunks > 1 {
+                let workers = (total_chunks - 1).min(config.download_workers);
+                let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+                let (tx, mut rx) =
+                    tokio::sync::mpsc::channel::<(usize, Vec<u8>)>(config.download_workers);
+                let mut set = tokio::task::JoinSet::new();
+                for _ in 0..workers {
+                    let client = self.client.clone();
+                    let file = file.clone();
+                    let guard = std::sync::Arc::clone(&guard);
+                    let next = std::sync::Arc::clone(&next);
+                    let tx = tx.clone();
+                    set.spawn(async move {
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            if idx >= total_chunks {
+                                return Ok::<(), SecretChatError>(());
+                            }
+                            let len = total.saturating_sub(idx * PART_SIZE).min(PART_SIZE);
+                            let chunk = crate::media::fetch_chunk_with_retry(
+                                &client, &file, idx, len, &guard, config,
+                            )
+                            .await
+                            .map_err(|_| rejected(None, "encrypted file download failed"))?;
+                            if tx.send((idx, chunk)).await.is_err() {
+                                return Ok(());
+                            }
+                        }
+                    });
                 }
-                bytes
-                    .try_reserve(part.len())
-                    .map_err(|_| rejected(None, "insufficient memory for encrypted file"))?;
-                bytes.extend(part);
-            }
-            if bytes.len() != total {
-                return Err(rejected(None, "encrypted file download was truncated"));
+                drop(tx);
+                let mut received = 1usize;
+                while let Some((idx, chunk)) = rx.recv().await {
+                    let start = idx * PART_SIZE;
+                    bytes[start..start + chunk.len()].copy_from_slice(&chunk);
+                    received += 1;
+                }
+                while let Some(joined) = set.join_next().await {
+                    match joined {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(error);
+                        }
+                        Err(_) => {
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(rejected(None, "encrypted download worker failed"));
+                        }
+                    }
+                }
+                if received != total_chunks {
+                    return Err(rejected(None, "encrypted file download was truncated"));
+                }
             }
             Ok(bytes)
         })
@@ -392,6 +481,57 @@ fn input_upload(
         key_fingerprint,
     }
     .into())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upload_part_guarded(
+    client: &grammers_client::Client,
+    data: &[u8],
+    guard: &crate::media::TransferGuard,
+    config: crate::media::TransferConfig,
+    file_id: i64,
+    part: usize,
+    file_total_parts: i32,
+    is_big: bool,
+) -> Result<(), SecretChatError> {
+    let start = part * PART_SIZE;
+    let end = (start + PART_SIZE).min(data.len());
+    let chunk = data[start..end].to_vec();
+    let ok = crate::media::invoke_part_with_retry(
+        guard,
+        config,
+        || {
+            let bytes = chunk.clone();
+            let client = client.clone();
+            async move {
+                if is_big {
+                    client
+                        .invoke(&upload::SaveBigFilePart {
+                            file_id,
+                            file_part: part as i32,
+                            file_total_parts,
+                            bytes,
+                        })
+                        .await
+                } else {
+                    client
+                        .invoke(&upload::SaveFilePart {
+                            file_id,
+                            file_part: part as i32,
+                            bytes,
+                        })
+                        .await
+                }
+            }
+        },
+        |accepted| *accepted,
+    )
+    .await
+    .map_err(|_| rejected(None, "server rejected an encrypted upload part"))?;
+    if !ok {
+        return Err(rejected(None, "server rejected an encrypted upload part"));
+    }
+    Ok(())
 }
 
 fn check_file_size(size: u64) -> Result<usize, SecretChatError> {

@@ -41,6 +41,7 @@ mod saved_downloads;
 mod strong;
 pub mod transport;
 
+pub use crate::media::TransferConfig;
 use crate::{
     autosave::AutoSave,
     chat::{Chat, ChatSnapshot},
@@ -51,7 +52,7 @@ use crate::{
 pub use conversation::SendMessageOptions;
 pub use custody::{BoundedSecretChatManager, TransientSecretChatManager};
 pub use events::{Event, MessageReceived};
-pub use media::SendFileOptions;
+pub use media::{BatchFileItem, SendFileOptions};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     path::PathBuf,
@@ -139,6 +140,7 @@ struct Inner<S: Storage, T: Transport> {
     downloads: saved_downloads::SavedDownloads,
     archive_io: Arc<crate::media::blocking::IoTracker>,
     work: Arc<runtime::WorkBudget>,
+    transfer_config: Mutex<crate::media::TransferConfig>,
     reservation: AtomicU64,
     cancellations: Mutex<BTreeMap<i32, Arc<runtime::Cancellation>>>,
 }
@@ -244,6 +246,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 downloads: Default::default(),
                 archive_io: Arc::default(),
                 work,
+                transfer_config: Mutex::new(crate::media::TransferConfig::default()),
                 reservation: AtomicU64::new(1),
                 cancellations: Mutex::new(BTreeMap::new()),
             }),

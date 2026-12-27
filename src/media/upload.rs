@@ -1,5 +1,8 @@
-//! Bounded native uploads with an authorization check at every RPC boundary.
-use super::{SourceReader, transfer::TransferGuard};
+//! Bounded concurrent native uploads with retry/`FLOOD_WAIT` and per-RPC auth checks.
+use super::{
+    SourceReader, config::current_transfer_config, retry::invoke_part_with_retry,
+    transfer::TransferGuard,
+};
 use crate::{
     error::{Error, Result},
     files::FileKey,
@@ -7,12 +10,14 @@ use crate::{
 use grammers_client::Client;
 use grammers_tl_types as tl;
 use md5::{Digest, Md5};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::Mutex,
+    task::JoinSet,
 };
 
-const PART_SIZE: usize = 512 * 1024;
+pub(crate) const PART_SIZE: usize = 512 * 1024;
 const BIG_FILE_SIZE: usize = 10 * 1024 * 1024;
 
 struct Parts<S> {
@@ -28,6 +33,7 @@ pub(super) async fn upload(
     key: &FileKey,
     guard: TransferGuard,
 ) -> Result<tl::enums::InputEncryptedFile> {
+    let config = current_transfer_config();
     let reader = source.encrypting_reader(key.clone())?;
     let size = usize::try_from(reader.size).map_err(|_| Error::Media)?;
     let total = i32::try_from(size.div_ceil(PART_SIZE)).map_err(|_| Error::Capacity)?;
@@ -35,25 +41,43 @@ pub(super) async fn upload(
     let mut random = [0; 8];
     getrandom::fill(&mut random).map_err(|_| Error::Randomness)?;
     let id = i64::from_le_bytes(random);
-    let parts = Mutex::new(Parts {
+    let parts = Arc::new(Mutex::new(Parts {
         reader,
         remaining: size,
         next: 0,
         checksum: Md5::new(),
-    });
+    }));
     // Dispatch part 0 sequentially first so an authorization/binding change on
     // the initial RPC aborts before fanning out concurrent workers.
-    if !upload_one_part(client, &parts, &guard, id, total, big).await? {
+    if !upload_one_part(client, &parts, &guard, config, id, total, big).await? {
         guard()?;
     } else if total > 1 {
-        // Run four bounded workers for remaining multi-part uploads while keeping
-        // sequential MD5 updates under `parts.lock()` before each RPC.
-        tokio::try_join!(
-            worker(client, &parts, &guard, id, total, big),
-            worker(client, &parts, &guard, id, total, big),
-            worker(client, &parts, &guard, id, total, big),
-            worker(client, &parts, &guard, id, total, big),
-        )?;
+        let workers = (total as usize - 1).min(config.upload_workers);
+        let mut set = JoinSet::new();
+        for _ in 0..workers {
+            let client = client.clone();
+            let parts = Arc::clone(&parts);
+            let guard = Arc::clone(&guard);
+            set.spawn(async move {
+                while upload_one_part(&client, &parts, &guard, config, id, total, big).await? {}
+                Ok::<(), Error>(())
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    set.abort_all();
+                    while set.join_next().await.is_some() {}
+                    return Err(error);
+                }
+                Err(_) => {
+                    set.abort_all();
+                    while set.join_next().await.is_some() {}
+                    return Err(Error::Transport);
+                }
+            }
+        }
     }
     guard()?;
     let key_fingerprint = key.fingerprint();
@@ -65,6 +89,7 @@ pub(super) async fn upload(
         }
         .into()
     } else {
+        let parts = Arc::into_inner(parts).ok_or(Error::Transport)?;
         tl::types::InputEncryptedFileUploaded {
             id,
             parts: total,
@@ -75,22 +100,11 @@ pub(super) async fn upload(
     })
 }
 
-async fn worker<S: AsyncRead + Unpin>(
-    client: &Client,
-    parts: &Mutex<Parts<S>>,
-    guard: &TransferGuard,
-    file_id: i64,
-    file_total_parts: i32,
-    big: bool,
-) -> Result<()> {
-    while upload_one_part(client, parts, guard, file_id, file_total_parts, big).await? {}
-    Ok(())
-}
-
 async fn upload_one_part<S: AsyncRead + Unpin>(
     client: &Client,
     parts: &Mutex<Parts<S>>,
     guard: &TransferGuard,
+    config: super::TransferConfig,
     file_id: i64,
     file_total_parts: i32,
     big: bool,
@@ -113,27 +127,36 @@ async fn upload_one_part<S: AsyncRead + Unpin>(
         }
         (part, bytes)
     };
-    guard()?;
-    let response = if big {
-        client
-            .invoke(&tl::functions::upload::SaveBigFilePart {
-                file_id,
-                file_part,
-                file_total_parts,
-                bytes,
-            })
-            .await
-    } else {
-        client
-            .invoke(&tl::functions::upload::SaveFilePart {
-                file_id,
-                file_part,
-                bytes,
-            })
-            .await
-    };
-    guard()?;
-    if !response.map_err(|_| Error::Transport)? {
+    let ok = invoke_part_with_retry(
+        guard,
+        config,
+        || {
+            let bytes = bytes.clone();
+            async move {
+                if big {
+                    client
+                        .invoke(&tl::functions::upload::SaveBigFilePart {
+                            file_id,
+                            file_part,
+                            file_total_parts,
+                            bytes,
+                        })
+                        .await
+                } else {
+                    client
+                        .invoke(&tl::functions::upload::SaveFilePart {
+                            file_id,
+                            file_part,
+                            bytes,
+                        })
+                        .await
+                }
+            }
+        },
+        |accepted| *accepted,
+    )
+    .await?;
+    if !ok {
         return Err(Error::Transport);
     }
     Ok(true)

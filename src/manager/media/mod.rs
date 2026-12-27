@@ -1,3 +1,4 @@
+mod batch;
 mod external;
 use super::*;
 use crate::{
@@ -10,6 +11,7 @@ use crate::{
     storage::{Operation, StoreMode},
     types,
 };
+pub use batch::BatchFileItem;
 use external::{media_name, strip_keys};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -30,6 +32,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         source: FileSource,
         options: SendFileOptions,
     ) -> Result<i64> {
+        let is_path_source = matches!(source, FileSource::Path { .. });
         let timeout_bytes = match &source {
             FileSource::Bytes { data, .. } => data.len() as u64,
             FileSource::Path { path, .. } => tokio::fs::metadata(path)
@@ -69,9 +72,15 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 let order = self.outbound(id)?;
                 let _order = order.lock().await;
                 let source = self.open_file_source(source).await?;
-                let amount = usize::try_from(source.size)
+                let disk_stream = self.inner.work.policy.is_none()
+                    || matches!(self.protocol(|p| Ok(p.mode())), Ok(mode) if mode != StoreMode::Protected);
+                let source_charge = if disk_stream && is_path_source {
+                    source.size.min(8 * 1024 * 1024)
+                } else {
+                    source.size.saturating_mul(4)
+                };
+                let amount = usize::try_from(source_charge)
                     .unwrap_or(usize::MAX)
-                    .saturating_mul(4)
                     .saturating_add(known_options);
                 let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
                 self.ensure_binding().await?;
@@ -324,19 +333,12 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         message: &MessageReceived,
         path: &Path,
     ) -> Result<PathBuf> {
-        self.with_operation(
-            Some(message.chat_id),
-            runtime::WorkKind::Persistence,
-            async {
-                let reference = MediaReference::new(
-                    message.chat_id,
-                    message.file.as_ref().ok_or(Error::Media)?,
-                    message.media.as_ref().ok_or(Error::Media)?,
-                )?;
-                self.save_file(&reference, path).await
-            },
-        )
-        .await
+        let reference = MediaReference::new(
+            message.chat_id,
+            message.file.as_ref().ok_or(Error::Media)?,
+            message.media.as_ref().ok_or(Error::Media)?,
+        )?;
+        self.save_file(&reference, path).await
     }
     /// Download and decrypt a referenced file in bounded RAM, without disk I/O.
     pub async fn receive_file(&self, reference: &MediaReference) -> Result<Vec<u8>> {
@@ -400,9 +402,12 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
     }
     /// Download and atomically save a file after validating the reference fingerprint.
     pub async fn save_file(&self, reference: &MediaReference, path: &Path) -> Result<PathBuf> {
-        self.with_operation(
+        let timeout_bytes = reference.size().unwrap_or(0);
+        self.with_file_timeout_operation(
             Some(reference.chat_id),
-            runtime::WorkKind::Persistence,
+            runtime::WorkKind::File,
+            timeout_bytes,
+            0,
             async {
                 self.ensure_binding().await?;
                 self.generation()?;

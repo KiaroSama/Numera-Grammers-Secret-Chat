@@ -58,7 +58,7 @@ impl<R: Read> CipherReader<R> {
         self.ready.clear();
         self.offset = 0;
         while self.ready.is_empty() && (self.left > 0 || self.padding.is_some()) {
-            let count = self.left.min(64 * 1024) as usize;
+            let count = self.left.min(512 * 1024) as usize;
             if self.scratch.len() < count {
                 self.scratch.resize(count, 0);
             }

@@ -5,6 +5,30 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 1.0.0 - 2026-12-27
+
+### Added
+
+- `TransferConfig` (`upload_workers: 8`, `download_workers: 8`, `max_concurrent_transfers: 4`, `part_retries: 3`, `max_flood_wait_seconds: 30`) with safe clamping via `sanitized()` and task-local `note_transfer_progress()` for custom transports.
+- `BatchFileItem`, `transfer_config()`, `set_transfer_config()`, `send_files_batch()` (validates upfront, overlaps uploads outside the outbound lock, commits in strict `0..N` order, falls back sequentially in `StoreMode::Protected`), and `save_files_concurrent()` (semaphore-bounded backpressure returning paths in exact input order) on both `SecretChatManager` and `StrongSecretChatManager`.
+- `src/media/retry.rs` with `FLOOD_WAIT`/`FLOOD_PREMIUM_WAIT` guarded sleep slices (`<= 250 ms` checking auth/binding guards), bounded backoff retries for transient RPCs (`>= 500`, `TIMEOUT`, `RPC_CALL_FAIL`, `Dropped`, `Io`), and retries on `Ok(false)` part replies.
+- Single-pass `files::StreamingDecryptSaver` decrypting ordered incoming chunks straight into one atomic staging file (auto-removed on drop/failure) and zeroizing trailing padding.
+- Sliding-window concurrent downloads (`src/media/download.rs`) with `OwnedSemaphorePermit` backpressure capping in-flight plus reorder memory at `download_workers * 512 KiB`, plus concurrent `upload_encrypted_bytes`/`download_encrypted_bytes` on `GrammersTransport`.
+- Integration suite `tests/concurrent_transfers_v100.rs` and benchmark note `docs/benchmarks/transfer-throughput.md`.
+
+### Changed
+
+- Upgrade `src/media/upload.rs` to keep part `0` sequential first (preserving initial binding failure aborts) and dispatch up to `upload_workers` concurrent workers with per-part retry and sequential MD5 under `parts.lock()`.
+- Increase `CipherReader::refill` chunks from `64 KiB` to `512 KiB` (8x fewer blocking spawns) and `files::{encrypt_file, decrypt_file}` buffers from `64 KiB` to `256 KiB` (4x fewer syscalls). `fast-anything` measured `encrypt_decrypt_and_stream_roundtrip` improving from `0.9478434 s` (`my58ju6r-3dc0d7b0e1`) to `0.2832441 s` (`my59byct-64753d54da`, **3.35x faster**).
+- Replace static capped `WorkKind::File` timeout in `src/manager/runtime.rs` with a stall-aware progress deadline (boxing `WorkKind::File` and `cancellable` futures to avoid debug stack overflow).
+- Update `Cargo.toml` dependencies (`getrandom 0.4.4`, `jiff 1.1.1`, `tokio 1.55.0`) and compatible Rust 1.95 lockfile entries while keeping `grammers` pinned at `24326e69` (Layer 237).
+
+### Fixed
+
+- `save_file` now uses `WorkKind::File` stall-aware progress timeouts instead of flat `WorkKind::Persistence`.
+- `save_message_file` delegates directly to `save_file` without double-consuming a `WorkPermit` (succeeds with `policy.tasks == 1`).
+- Non-`Protected` disk-streamed `FileSource::Path` uploads now reserve `size.min(8 MiB)` instead of `size * 4`, avoiding false `Error::Capacity` on large or concurrent uploads while keeping `StoreMode::Protected` fail-closed.
+
 ## 0.9.11 - 2026-12-26
 
 ### Added

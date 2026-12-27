@@ -407,7 +407,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         &'a self,
         id: Option<i32>,
         kind: WorkKind,
-        timeout_bytes: u64,
+        _timeout_bytes: u64,
         amount: usize,
         future: F,
     ) -> transport::BoxFuture<'a, Result<R>> {
@@ -518,28 +518,45 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         Err(Error::Paused)
                     }
                 }
-            } else {
-                let effective_seconds = if kind == WorkKind::File && timeout_bytes > 1024 * 1024 {
-                    let extra = (timeout_bytes as f64) / (256.0 * 1024.0);
-                    (policy.operation_seconds + extra).min(policy.operation_seconds * 10.0)
-                } else {
-                    policy.operation_seconds
-                };
-                match scope_pending(
+            } else if kind == WorkKind::File {
+                let progress = Arc::new(AtomicU64::new(0));
+                let stall_window = Duration::from_secs_f64(policy.operation_seconds);
+                let max_total =
+                    Duration::from_secs_f64((policy.operation_seconds * 120.0).max(3600.0));
+                let started = tokio::time::Instant::now();
+                let outcome = Box::pin(scope_pending(
                     identity,
                     Arc::clone(&pending),
-                    tokio::time::timeout(Duration::from_secs_f64(effective_seconds), cancellable),
-                )
-                .await
-                {
+                    crate::media::scope_transfer(
+                        self.transfer_config(),
+                        Arc::clone(&progress),
+                        async {
+                            let mut cancellable = Box::pin(cancellable);
+                            loop {
+                                tokio::select! {
+                                    res = &mut cancellable => break Ok(res),
+                                    _ = tokio::time::sleep(stall_window) => {
+                                        let made_progress =
+                                            progress.swap(0, Ordering::AcqRel) > 0;
+                                        if !made_progress || started.elapsed() >= max_total {
+                                            break Err(());
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    ),
+                ))
+                .await;
+                match outcome {
                     Ok(Some(result)) => result,
                     Ok(None) => {
                         guard.armed = false;
                         Err(Error::Paused)
                     }
-                    Err(_) => {
+                    Err(()) => {
                         let has_pending = pending.lock().ok().is_some_and(|slot| slot.is_some());
-                        if kind == WorkKind::File && mode != StoreMode::Protected && !has_pending {
+                        if mode != StoreMode::Protected && !has_pending {
                             guard.armed = false;
                             Err(Error::Transport)
                         } else {
@@ -554,6 +571,35 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                                 && kind == WorkKind::Create;
                             Err(Error::Paused)
                         }
+                    }
+                }
+            } else {
+                match Box::pin(scope_pending(
+                    identity,
+                    Arc::clone(&pending),
+                    tokio::time::timeout(
+                        Duration::from_secs_f64(policy.operation_seconds),
+                        cancellable,
+                    ),
+                ))
+                .await
+                {
+                    Ok(Some(result)) => result,
+                    Ok(None) => {
+                        guard.armed = false;
+                        Err(Error::Paused)
+                    }
+                    Err(_) => {
+                        deadline_hit = true;
+                        self.runtime_refuse(
+                            id,
+                            RuntimeRefusal::Deadline,
+                            kind == WorkKind::Receive,
+                        );
+                        guard.armed = mode == StoreMode::Protected
+                            && id.is_none()
+                            && kind == WorkKind::Create;
+                        Err(Error::Paused)
                     }
                 }
             };

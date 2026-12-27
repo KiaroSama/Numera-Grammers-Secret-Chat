@@ -1,5 +1,9 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.0.0
+
+`v1.0.0` is 100% backward-compatible with `v0.9.11` (`Options` and existing trait/method signatures are unchanged). New concurrent transfer controls are additive: `manager.transfer_config()`, `manager.set_transfer_config(TransferConfig::default())`, `manager.send_files_batch(...)`, `manager.save_files_concurrent(...)`, and `media::note_transfer_progress()`. All new multi-part transfers keep part/chunk `0` sequential first so initial binding and key verification fail before spawning workers. In `StoreMode::Protected`, `send_files_batch` runs sequentially to preserve strict RAM budgets.
+
 ## Upgrading to v0.8.0
 
 Use `numera-grammers-secret-chat` in Cargo manifests and `numera_grammers_secret_chat` in Rust

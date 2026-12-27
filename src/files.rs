@@ -66,10 +66,10 @@ pub fn encrypt_file(
 ) -> Result<()> {
     let mut cipher = IgeEncryptor::new(&key.key, &key.iv);
     let mut left = size;
-    let initial = (left.min(64 * 1024) as usize).div_ceil(16) * 16;
+    let initial = (left.min(256 * 1024) as usize).div_ceil(16) * 16;
     let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
-        let count = left.min(64 * 1024) as usize;
+        let count = left.min(256 * 1024) as usize;
         let padded = count.div_ceil(16) * 16;
         let chunk = &mut block[..padded];
         source
@@ -99,10 +99,10 @@ pub fn decrypt_file(
     let mut cipher = IgeDecryptor::new(&key.key, &key.iv);
     let mut left = encrypted_size(size)?;
     let mut remaining = size;
-    let initial = left.min(64 * 1024) as usize;
+    let initial = left.min(256 * 1024) as usize;
     let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
-        let count = left.min(64 * 1024) as usize;
+        let count = left.min(256 * 1024) as usize;
         let chunk = &mut block[..count];
         source.read_exact(chunk).map_err(|_| Error::Media)?;
         cipher.decrypt_in_place(chunk);
@@ -136,6 +136,84 @@ pub fn decrypt_in_place(buffer: &mut Vec<u8>, size: u64, key: &FileKey) -> Resul
     }
     Ok(())
 }
+/// Single-pass streaming AES-IGE decryptor writing directly to an atomic temp file.
+/// Dropping without calling [`Self::finish`] automatically removes the temp file.
+pub(crate) struct StreamingDecryptSaver {
+    cipher: IgeDecryptor,
+    remaining_encrypted: u64,
+    remaining_plain: u64,
+    absolute: std::path::PathBuf,
+    #[cfg(unix)]
+    parent: std::path::PathBuf,
+    temporary: crate::temporary::OwnedTemporary,
+}
+
+impl StreamingDecryptSaver {
+    pub(crate) fn create(
+        path: &std::path::Path,
+        size: u64,
+        key: &FileKey,
+        claimed: i32,
+    ) -> Result<Self> {
+        key.verify(claimed)?;
+        let expected = encrypted_size(size)?;
+        let absolute = std::path::absolute(path).map_err(|_| Error::Storage)?;
+        let parent = absolute.parent().ok_or(Error::Storage)?.to_owned();
+        std::fs::create_dir_all(&parent).map_err(|_| Error::Storage)?;
+        crate::temporary::cleanup(&parent, ".secret-chat-file-");
+        let temporary = crate::temporary::create(&parent, ".secret-chat-file-")?;
+        Ok(Self {
+            cipher: IgeDecryptor::new(&key.key, &key.iv),
+            remaining_encrypted: expected,
+            remaining_plain: size,
+            absolute,
+            #[cfg(unix)]
+            parent,
+            temporary,
+        })
+    }
+
+    pub(crate) fn write_encrypted_chunk(&mut self, chunk: &mut [u8]) -> Result<()> {
+        if !chunk.len().is_multiple_of(16) || (chunk.len() as u64) > self.remaining_encrypted {
+            return Err(Error::Media);
+        }
+        if !chunk.is_empty() {
+            self.cipher.decrypt_in_place(chunk);
+            let plain = (self.remaining_plain.min(chunk.len() as u64)) as usize;
+            let written = self.temporary.write_all(&chunk[..plain]);
+            if plain < chunk.len() {
+                chunk[plain..].zeroize();
+            }
+            written.map_err(|_| Error::Storage)?;
+            self.remaining_encrypted -= chunk.len() as u64;
+            self.remaining_plain -= plain as u64;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        self,
+        before_persist: impl FnOnce() -> Result<()>,
+    ) -> Result<std::path::PathBuf> {
+        if self.remaining_encrypted != 0 || self.remaining_plain != 0 {
+            return Err(Error::Media);
+        }
+        self.temporary
+            .as_file()
+            .sync_all()
+            .map_err(|_| Error::Storage)?;
+        before_persist()?;
+        self.temporary
+            .persist(&self.absolute)
+            .map_err(|_| Error::Storage)?;
+        #[cfg(unix)]
+        std::fs::File::open(&self.parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| Error::Storage)?;
+        Ok(self.absolute)
+    }
+}
+
 pub fn save_file(
     source: &mut impl Read,
     path: &std::path::Path,
@@ -306,5 +384,49 @@ mod primitive_tests {
             total_checksum ^= buffer[0] ^ buffer[size - 1];
         }
         let _ = total_checksum;
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn streaming_decrypt_saver_roundtrip_and_failure_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("streamed.bin");
+        let key = FileKey::generate().unwrap();
+        let data: Vec<u8> = (0..(128 * 1024 + 9)).map(|i| (i % 251) as u8).collect();
+        let mut encrypted = Vec::new();
+        encrypt_file(
+            &mut std::io::Cursor::new(&data),
+            &mut encrypted,
+            data.len() as u64,
+            &key,
+        )
+        .unwrap();
+
+        // Wrong fingerprint rejected upfront.
+        assert!(matches!(
+            StreamingDecryptSaver::create(&target, data.len() as u64, &key, key.fingerprint() ^ 1),
+            Err(Error::Fingerprint)
+        ));
+
+        // Chunked single-pass decrypt succeeds and matches exact bytes.
+        let mut saver =
+            StreamingDecryptSaver::create(&target, data.len() as u64, &key, key.fingerprint())
+                .unwrap();
+        for chunk in encrypted.chunks_mut(64 * 1024) {
+            saver.write_encrypted_chunk(chunk).unwrap();
+        }
+        saver.finish(|| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+
+        // Truncated finish leaves no leftover temp file and preserves target.
+        let missing = dir.path().join("truncated.bin");
+        let mut saver =
+            StreamingDecryptSaver::create(&missing, data.len() as u64, &key, key.fingerprint())
+                .unwrap();
+        let mut first = encrypted[..64 * 1024].to_vec();
+        saver.write_encrypted_chunk(&mut first).unwrap();
+        assert!(matches!(saver.finish(|| Ok(())), Err(Error::Media)));
+        assert!(!missing.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
