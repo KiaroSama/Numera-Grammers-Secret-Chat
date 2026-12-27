@@ -64,6 +64,7 @@ fn managed_module_exports_exact_native_contract() {
     }
     let expected = [
         "Admission",
+        "BatchFileItem",
         "BoundedSecretChatManager",
         "BoxFuture",
         "CoreSecretChatManager",
@@ -80,6 +81,7 @@ fn managed_module_exports_exact_native_contract() {
         "SendMessageOptions",
         "Sent",
         "StrongSecretChatManager",
+        "TransferConfig",
         "TransientSecretChatManager",
         "Transport",
         "classify_invocation_error",
