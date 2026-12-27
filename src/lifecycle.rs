@@ -87,3 +87,50 @@ pub fn temporary_owned_roundtrip(prefix: &str) -> Result<Vec<bool>, SecretChatEr
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_wrappers_cover_valid_and_rejected_paths() {
+        let action = build_service_action("ttl", 60, 0, vec![]).expect("ttl action");
+        assert!(action.is_some());
+        assert!(
+            build_service_action("unknown", 0, 0, vec![])
+                .expect("unknown kind")
+                .is_none()
+        );
+        assert!(matches!(
+            build_service_action("ttl", i64::MAX, 0, vec![]),
+            Err(SecretChatError::ParameterRejected { chat_id: None, .. })
+        ));
+
+        let lock = check_lock_guard(1, 1, false, true).expect("lock check");
+        assert!(lock["generation"].is_null());
+        assert!(lock["current"].is_null());
+        let stopped = check_lock_guard(1, 2, true, false).expect("stopped lock");
+        assert!(stopped["generation"].is_string());
+        assert!(stopped["current"].is_string());
+
+        let early = remember_early_update(1, false, false, false).expect("early update");
+        assert_eq!(early["updated"], true);
+
+        let retained = retained_outbox_content_ids(vec![10, 11, 10], vec![false, true, false])
+            .expect("retained");
+        assert_eq!(retained, vec![10]);
+
+        let hist = receive_history_projection(vec![1, 2, 3], vec![2], 5, false).expect("history");
+        assert_eq!(hist["retained"], serde_json::json!([1, 3]));
+
+        let voice = ogg_looks_like_voice(b"not-ogg").expect("ogg check");
+        assert!(voice.is_null());
+
+        let temp = temporary_owned_roundtrip("lifecycle-unit").expect("temp roundtrip");
+        assert!(!temp.is_empty());
+        assert!(matches!(
+            temporary_owned_roundtrip("bad/prefix"),
+            Err(SecretChatError::ParameterRejected { chat_id: None, .. })
+        ));
+    }
+}

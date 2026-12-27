@@ -123,4 +123,133 @@ mod tests {
         );
         Ok(())
     }
+
+    fn dropped_client() -> Client {
+        let grammers_mtsender::SenderPool { handle, .. } =
+            grammers_mtsender::SenderPool::new(Arc::new(MemorySession::default()), 123);
+        Client::new(handle)
+    }
+
+    fn no_retry_config() -> crate::media::TransferConfig {
+        crate::media::TransferConfig {
+            part_retries: 0,
+            max_flood_wait_seconds: 0,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn validate_external_document_rejects_invalid_fields() {
+        let base = types::DecryptedMessageMediaExternalDocument {
+            id: 1,
+            access_hash: 2,
+            date: 3,
+            mime_type: "image/webp".into(),
+            size: 42,
+            thumb: types::PhotoSizeEmpty { r#type: "s".into() }.into(),
+            dc_id: 2,
+            attributes: Vec::new(),
+        };
+        assert_eq!(validate_external_document(&base), Ok(42));
+        assert_eq!(
+            validate_external_document(&types::DecryptedMessageMediaExternalDocument {
+                id: 0,
+                ..base.clone()
+            }),
+            Err(Error::Media)
+        );
+        assert_eq!(
+            validate_external_document(&types::DecryptedMessageMediaExternalDocument {
+                dc_id: 0,
+                ..base.clone()
+            }),
+            Err(Error::Media)
+        );
+        assert_eq!(
+            validate_external_document(&types::DecryptedMessageMediaExternalDocument {
+                mime_type: String::new(),
+                ..base.clone()
+            }),
+            Err(Error::Media)
+        );
+        assert_eq!(
+            validate_external_document(&types::DecryptedMessageMediaExternalDocument {
+                size: -1,
+                ..base
+            }),
+            Err(Error::Media)
+        );
+    }
+
+    #[tokio::test]
+    async fn upload_and_download_wrappers_fail_fast_on_guard_or_dropped_transport() -> Result<()> {
+        let client = dropped_client();
+        let key = FileKey::generate()?;
+        let mut small = crate::media::FileSource::bytes(vec![0xAB; 64], "small.bin")?.open()?;
+
+        let denied: TransferGuard = Arc::new(|| Err(Error::Authorization));
+        assert_eq!(
+            upload_file_guarded(&client, &mut small, &key, denied)
+                .await
+                .unwrap_err(),
+            Error::Authorization
+        );
+
+        let err = crate::media::config::scope_transfer(
+            no_retry_config(),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            upload_file(&client, &mut small, &key),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+
+        let mut big =
+            crate::media::FileSource::bytes(vec![0xCD; 10 * 1024 * 1024 + 64], "big.bin")?
+                .open()?;
+        let err = crate::media::config::scope_transfer(
+            no_retry_config(),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            upload_file(&client, &mut big, &key),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+
+        let media = types::DecryptedMessageMediaDocument {
+            thumb: Vec::new(),
+            thumb_w: 0,
+            thumb_h: 0,
+            mime_type: "application/octet-stream".into(),
+            size: 64,
+            key: key.key().to_vec(),
+            iv: key.iv().to_vec(),
+            attributes: Vec::new(),
+            caption: String::new(),
+        }
+        .into();
+        let reference = MediaReference::new(
+            7,
+            &tl::types::EncryptedFile {
+                id: 1,
+                access_hash: 2,
+                size: 64,
+                dc_id: 2,
+                key_fingerprint: key.fingerprint(),
+            },
+            &media,
+        )?;
+        let dir = tempfile::tempdir().map_err(|_| Error::Storage)?;
+        let dst = dir.path().join("wrapped.bin");
+        let err = crate::media::config::scope_transfer(
+            no_retry_config(),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            download_file(&client, &reference, &dst),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+        assert!(!dst.exists());
+        Ok(())
+    }
 }

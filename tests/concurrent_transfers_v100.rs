@@ -635,3 +635,30 @@ async fn large_disk_upload_and_single_permit_save_message_file() {
     a.stop().await.unwrap();
     b.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn batch_edge_cases_and_photo_sniffing() {
+    let (a, b, _shared, id) = setup_pair(None).await;
+    assert!(a.send_files_batch(id, Vec::new()).await.unwrap().is_empty());
+    assert!(
+        a.save_files_concurrent(Vec::new())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let png = include_bytes!("../assets/tdexport/images/back.png").to_vec();
+    let ids = a
+        .send_files_batch(
+            id,
+            vec![BatchFileItem {
+                source: FileSource::bytes(png, "icon.png").unwrap(),
+                options: SendFileOptions::default(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    a.stop().await.unwrap();
+    b.stop().await.unwrap();
+}

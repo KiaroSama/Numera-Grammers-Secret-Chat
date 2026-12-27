@@ -428,5 +428,31 @@ mod primitive_tests {
         assert!(matches!(saver.finish(|| Ok(())), Err(Error::Media)));
         assert!(!missing.exists());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // Over-length encrypted chunk and cancelled finish guard both reject cleanly.
+        let over = dir.path().join("over.bin");
+        let mut saver =
+            StreamingDecryptSaver::create(&over, data.len() as u64, &key, key.fingerprint())
+                .unwrap();
+        let mut too_big = vec![0u8; encrypted.len() + 16];
+        assert!(matches!(
+            saver.write_encrypted_chunk(&mut too_big),
+            Err(Error::Media)
+        ));
+        drop(saver);
+        assert!(!over.exists());
+
+        let cancelled = dir.path().join("cancelled.bin");
+        let mut saver =
+            StreamingDecryptSaver::create(&cancelled, data.len() as u64, &key, key.fingerprint())
+                .unwrap();
+        let mut copy = encrypted.clone();
+        saver.write_encrypted_chunk(&mut copy).unwrap();
+        assert!(matches!(
+            saver.finish(|| Err(Error::ManagerStopping)),
+            Err(Error::ManagerStopping)
+        ));
+        assert!(!cancelled.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
