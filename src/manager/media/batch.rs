@@ -28,13 +28,29 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
 
     /// Update the active [`TransferConfig`], clamping every field to safe operational bounds.
     pub fn set_transfer_config(&self, config: TransferConfig) -> Result<()> {
+        let sanitized = config.sanitized();
         let mut slot = self
             .inner
             .transfer_config
             .lock()
             .map_err(|_| Error::Storage)?;
-        *slot = config.sanitized();
+        *slot = sanitized;
+        drop(slot);
+        let mut limiters = self
+            .inner
+            .transfer_limiters
+            .lock()
+            .map_err(|_| Error::Storage)?;
+        *limiters = crate::media::TransferLimiters::new(sanitized);
         Ok(())
+    }
+
+    pub(crate) fn transfer_limiters(&self) -> crate::media::TransferLimiters {
+        self.inner
+            .transfer_limiters
+            .lock()
+            .map(|limiters| limiters.clone())
+            .unwrap_or_default()
     }
 
     /// Upload multiple files concurrently (bounded by `max_concurrent_transfers`) outside the
@@ -69,7 +85,8 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             let maybe_photo = matches!(options.kind, Some(MediaKind::Photo))
                 || (options.kind.is_none() && mime.starts_with("image/") && mime != "image/gif");
             let need_dims = maybe_photo
-                && (options.metadata.width.is_none() || options.metadata.height.is_none());
+                && (options.metadata.width.is_none_or(|w| w == 0)
+                    || options.metadata.height.is_none_or(|h| h == 0));
             let (src, header) = if need_ogg || need_dims {
                 self.peek_file_source(source).await?
             } else {
@@ -80,23 +97,31 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 resolve_kind_named(&source.name, options.kind, &mime, &options.caption, &header)?;
             let mut metadata = std::mem::take(&mut options.metadata);
             if kind == MediaKind::Photo
-                && (metadata.width.is_none() || metadata.height.is_none())
+                && (metadata.width.is_none_or(|w| w == 0) || metadata.height.is_none_or(|h| h == 0))
                 && let Some((w, h)) = crate::media::sniff_image_dimensions(&header)
             {
-                metadata.width.get_or_insert(w);
-                metadata.height.get_or_insert(h);
+                if metadata.width.is_none_or(|v| v == 0) {
+                    metadata.width = Some(w);
+                }
+                if metadata.height.is_none_or(|v| v == 0) {
+                    metadata.height = Some(h);
+                }
             }
             if kind == MediaKind::VoiceNote
-                && (metadata.duration.is_none() || metadata.waveform.is_none())
+                && (metadata.duration.is_none_or(|d| d == 0) || metadata.waveform.is_none())
             {
                 let voice_size = source.size;
                 if let Some((duration, waveform)) =
                     crate::ogg::sniff_voice_metadata_reader(source.reader(), voice_size)
                 {
-                    metadata.duration.get_or_insert(duration);
+                    if metadata.duration.is_none_or(|d| d == 0) {
+                        metadata.duration = Some(duration);
+                    }
                     metadata.waveform.get_or_insert(waveform);
                 }
             }
+            let media_size = source.size;
+            crate::media::apply_mp4_metadata(kind, &mut metadata, source.reader(), media_size);
             #[cfg(feature = "desktop-export")]
             if kind == MediaKind::Photo
                 && metadata.thumbnail.is_none()

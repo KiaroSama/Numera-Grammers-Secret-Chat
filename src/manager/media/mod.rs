@@ -104,7 +104,8 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         && mime.starts_with("image/")
                         && mime != "image/gif");
                 let need_dims = maybe_photo
-                    && (options.metadata.width.is_none() || options.metadata.height.is_none());
+                    && (options.metadata.width.is_none_or(|w| w == 0)
+                        || options.metadata.height.is_none_or(|h| h == 0));
                 let (mut source, header) = if need_ogg || need_dims {
                     self.peek_file_source(source).await?
                 } else {
@@ -119,23 +120,37 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 )?;
                 let mut metadata = options.metadata;
                 if kind == MediaKind::Photo
-                    && (metadata.width.is_none() || metadata.height.is_none())
+                    && (metadata.width.is_none_or(|w| w == 0)
+                        || metadata.height.is_none_or(|h| h == 0))
                     && let Some((w, h)) = crate::media::sniff_image_dimensions(&header)
                 {
-                    metadata.width.get_or_insert(w);
-                    metadata.height.get_or_insert(h);
+                    if metadata.width.is_none_or(|v| v == 0) {
+                        metadata.width = Some(w);
+                    }
+                    if metadata.height.is_none_or(|v| v == 0) {
+                        metadata.height = Some(h);
+                    }
                 }
                 if kind == MediaKind::VoiceNote
-                    && (metadata.duration.is_none() || metadata.waveform.is_none())
+                    && (metadata.duration.is_none_or(|d| d == 0) || metadata.waveform.is_none())
                 {
                     let voice_size = source.size;
                     if let Some((duration, waveform)) =
                         crate::ogg::sniff_voice_metadata_reader(source.reader(), voice_size)
                     {
-                        metadata.duration.get_or_insert(duration);
+                        if metadata.duration.is_none_or(|d| d == 0) {
+                            metadata.duration = Some(duration);
+                        }
                         metadata.waveform.get_or_insert(waveform);
                     }
                 }
+                let media_size = source.size;
+                crate::media::apply_mp4_metadata(
+                    kind,
+                    &mut metadata,
+                    source.reader(),
+                    media_size,
+                );
                 #[cfg(feature = "desktop-export")]
                 if kind == MediaKind::Photo
                     && metadata.thumbnail.is_none()

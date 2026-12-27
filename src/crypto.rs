@@ -102,19 +102,26 @@ pub fn pad_payload(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
 }
 pub fn encrypt_frame(shared_key: &SharedKey, body: &[u8], direction: Direction) -> Result<Vec<u8>> {
     let len = u32::try_from(body.len()).map_err(|_| Error::FrameRejected)?;
-    let mut unpadded = Zeroizing::new(Vec::with_capacity(body.len() + 4));
-    unpadded.extend_from_slice(&len.to_le_bytes());
-    unpadded.extend_from_slice(body);
-    let mut padded = pad_payload(&unpadded)?;
-    let msg_key = compute_msg_key(shared_key, &padded, direction);
+    let unpadded_len = body.len().checked_add(4).ok_or(Error::FrameRejected)?;
+    if unpadded_len > MAX_FRAME_LENGTH - HEADER_LENGTH - 32 {
+        return Err(Error::FrameRejected);
+    }
+    let padding = MIN_PADDING + (16 - (unpadded_len + MIN_PADDING) % 16) % 16;
+    let padded_len = unpadded_len + padding;
+    let mut frame = Vec::with_capacity(HEADER_LENGTH + padded_len);
+    frame.extend_from_slice(&shared_key.fingerprint().to_le_bytes());
+    frame.extend_from_slice(&[0u8; 16]);
+    frame.extend_from_slice(&len.to_le_bytes());
+    frame.extend_from_slice(body);
+    let pad_start = frame.len();
+    frame.resize(HEADER_LENGTH + padded_len, 0);
+    getrandom::fill(&mut frame[pad_start..]).map_err(|_| Error::Randomness)?;
+    let msg_key = compute_msg_key(shared_key, &frame[HEADER_LENGTH..], direction);
+    frame[8..24].copy_from_slice(&msg_key);
     let (key, iv) = derive_keys(shared_key, &msg_key, direction);
     let key = Zeroizing::new(key);
     let iv = Zeroizing::new(iv);
-    ige_encrypt(&mut padded, &key, &iv);
-    let mut frame = Vec::with_capacity(HEADER_LENGTH + padded.len());
-    frame.extend_from_slice(&shared_key.fingerprint().to_le_bytes());
-    frame.extend_from_slice(&msg_key);
-    frame.extend_from_slice(&padded);
+    ige_encrypt(&mut frame[HEADER_LENGTH..], &key, &iv);
     Ok(frame)
 }
 pub fn decrypt_frame(
@@ -152,8 +159,10 @@ pub fn decrypt_frame(
         return Err(Error::FrameRejected);
     }
     // A receive-side 1024-byte padding ceiling rejects valid TDLib frames.
-    let body = Zeroizing::new(plaintext[4..4 + declared].to_vec());
-    Ok(body)
+    plaintext.copy_within(4..4 + declared, 0);
+    plaintext[declared..].zeroize();
+    plaintext.truncate(declared);
+    Ok(plaintext)
 }
 
 impl serde::Serialize for SharedKey {
@@ -185,5 +194,40 @@ impl TryFrom<u8> for Direction {
             8 => Ok(Self::Responder),
             _ => Err(Error::FrameRejected),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypt_and_decrypt_frame_single_alloc_roundtrip() {
+        let shared = SharedKey::from_slice(&[0x5Au8; KEY_LENGTH]).expect("valid key");
+        for size in [0usize, 1, 12, 16, 1024, 65_536] {
+            let body: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            for direction in [Direction::Initiator, Direction::Responder] {
+                let frame = encrypt_frame(&shared, &body, direction).expect("encrypt");
+                assert_eq!((frame.len() - HEADER_LENGTH) % 16, 0);
+                assert_eq!(&frame[..8], &shared.fingerprint().to_le_bytes());
+                let decoded = decrypt_frame(&shared, &frame, direction).expect("decrypt");
+                assert_eq!(&*decoded, body.as_slice());
+            }
+        }
+        // Confirm wire-format parity with `pad_payload` + `compute_msg_key` + `derive_keys`.
+        let sample = b"mtproto-parity-check";
+        let mut unpadded = (sample.len() as u32).to_le_bytes().to_vec();
+        unpadded.extend_from_slice(sample);
+        let mut padded = pad_payload(&unpadded).expect("pad");
+        let msg_key = compute_msg_key(&shared, &padded, Direction::Initiator);
+        let (k, iv) = derive_keys(&shared, &msg_key, Direction::Initiator);
+        ige_encrypt(&mut padded, &k, &iv);
+        let mut expected_frame = Vec::with_capacity(HEADER_LENGTH + padded.len());
+        expected_frame.extend_from_slice(&shared.fingerprint().to_le_bytes());
+        expected_frame.extend_from_slice(&msg_key);
+        expected_frame.extend_from_slice(&padded);
+        let roundtrip =
+            decrypt_frame(&shared, &expected_frame, Direction::Initiator).expect("decrypt parity");
+        assert_eq!(&*roundtrip, sample.as_slice());
     }
 }

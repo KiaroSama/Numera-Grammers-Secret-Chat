@@ -101,6 +101,11 @@ const WAVEFORM_BYTES: usize = 63;
 /// Telegram waveform (`63` bytes) from raw bytes. Returns `None` for non-Opus
 /// streams or streams lacking a positive granule position after `pre_skip`.
 pub fn sniff_voice_metadata(bytes: &[u8]) -> Option<(i32, Vec<u8>)> {
+    let (duration, waveform, _, _) = scan_voice_prefix(bytes)?;
+    Some((duration, waveform))
+}
+
+fn scan_voice_prefix(bytes: &[u8]) -> Option<(i32, Vec<u8>, [u8; 4], u64)> {
     let data = &bytes[..bytes.len().min(MAX_VOICE_SNIFF_BYTES)];
     let mut position = 0usize;
     let mut serial: Option<[u8; 4]> = None;
@@ -165,6 +170,7 @@ pub fn sniff_voice_metadata(bytes: &[u8]) -> Option<(i32, Vec<u8>)> {
         position = body_end;
     }
     let skip = u64::from(pre_skip?);
+    let serial = serial?;
     let samples = last_granule.saturating_sub(skip);
     if samples == 0 {
         return None;
@@ -173,24 +179,78 @@ pub fn sniff_voice_metadata(bytes: &[u8]) -> Option<(i32, Vec<u8>)> {
         .unwrap_or(i32::MAX)
         .max(1);
     let waveform = pack_waveform(&packet_sizes);
-    Some((duration, waveform))
+    Some((duration, waveform, serial, skip))
+}
+
+const TAIL_GRANULE_SCAN_BYTES: u64 = 65_536;
+
+fn scan_tail_granule(tail: &[u8], expected_serial: [u8; 4]) -> Option<u64> {
+    let mut best: Option<u64> = None;
+    let mut pos = 0usize;
+    while let Some(rel) = tail[pos..].windows(4).position(|w| w == b"OggS") {
+        let page = pos + rel;
+        if let Some(header) = tail.get(page..page.saturating_add(27))
+            && header.len() == 27
+            && header[4] == 0
+            && header[14..18] == expected_serial
+        {
+            let count = usize::from(header[26]);
+            let end = page.checked_add(27).and_then(|n| n.checked_add(count));
+            if let Some(lacing_end) = end
+                && let Some(lacing) = tail.get(page + 27..lacing_end)
+            {
+                let body_len = lacing.iter().map(|n| usize::from(*n)).sum::<usize>();
+                if lacing_end.saturating_add(body_len) <= tail.len() {
+                    let granule = u64::from_le_bytes(header[6..14].try_into().ok()?);
+                    if granule != u64::MAX && granule > best.unwrap_or(0) {
+                        best = Some(granule);
+                    }
+                }
+            }
+        }
+        pos = page + 1;
+    }
+    best
 }
 
 /// Bounded streaming wrapper over `sniff_voice_metadata` that always rewinds
-/// `reader` back to its starting position before returning.
+/// `reader` back to its starting position before returning. For streams larger
+/// than `8 MiB`, it also inspects the trailing `64 KiB` to find the final granule.
 pub fn sniff_voice_metadata_reader(
     reader: &mut (impl std::io::Read + std::io::Seek + ?Sized),
     size: u64,
 ) -> Option<(i32, Vec<u8>)> {
-    use std::io::Read;
+    use std::io::{Read, SeekFrom};
     let start = reader.stream_position().ok()?;
     let to_read = usize::try_from(size)
         .unwrap_or(MAX_VOICE_SNIFF_BYTES)
         .min(MAX_VOICE_SNIFF_BYTES);
     let mut buffer = Vec::with_capacity(to_read.min(64 * 1024));
     let _ = Read::take(&mut *reader, to_read as u64).read_to_end(&mut buffer);
-    let _ = reader.seek(std::io::SeekFrom::Start(start));
-    sniff_voice_metadata(&buffer)
+    let mut result = scan_voice_prefix(&buffer);
+    if size > MAX_VOICE_SNIFF_BYTES as u64
+        && let Some((ref mut duration, _, serial, skip)) = result
+    {
+        let tail_len = size.min(TAIL_GRANULE_SCAN_BYTES);
+        let tail_offset = start.saturating_add(size.saturating_sub(tail_len));
+        if reader.seek(SeekFrom::Start(tail_offset)).is_ok() {
+            let mut tail = Vec::with_capacity(tail_len as usize);
+            if Read::take(&mut *reader, tail_len)
+                .read_to_end(&mut tail)
+                .is_ok()
+                && let Some(tail_granule) = scan_tail_granule(&tail, serial)
+            {
+                let samples = tail_granule.saturating_sub(skip);
+                if samples > 0 {
+                    *duration = i32::try_from(samples.saturating_add(24_000) / 48_000)
+                        .unwrap_or(i32::MAX)
+                        .max(1);
+                }
+            }
+        }
+    }
+    let _ = reader.seek(SeekFrom::Start(start));
+    result.map(|(duration, waveform, _, _)| (duration, waveform))
 }
 
 fn pack_waveform(packet_sizes: &[usize]) -> Vec<u8> {
@@ -217,4 +277,105 @@ fn pack_waveform(packet_sizes: &[usize]) -> Vec<u8> {
         }
     }
     packed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Seek, SeekFrom};
+
+    fn ogg_page(serial: [u8; 4], flags: u8, granule: u64, payload: &[u8]) -> Vec<u8> {
+        let mut page = Vec::with_capacity(28 + payload.len());
+        page.extend_from_slice(b"OggS");
+        page.push(0);
+        page.push(flags);
+        page.extend_from_slice(&granule.to_le_bytes());
+        page.extend_from_slice(&serial);
+        page.extend_from_slice(&0u32.to_le_bytes());
+        page.extend_from_slice(&0u32.to_le_bytes());
+        page.push(1);
+        page.push(payload.len() as u8);
+        page.extend_from_slice(payload);
+        page
+    }
+
+    struct SparseOggStream {
+        size: u64,
+        pos: u64,
+        head: Vec<u8>,
+        tail_start: u64,
+        tail: Vec<u8>,
+    }
+
+    impl Read for SparseOggStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos >= self.size {
+                return Ok(0);
+            }
+            let avail = (self.size - self.pos).min(buf.len() as u64) as usize;
+            for (i, byte) in buf[..avail].iter_mut().enumerate() {
+                let offset = self.pos + i as u64;
+                *byte = if offset < self.head.len() as u64 {
+                    self.head[offset as usize]
+                } else if offset >= self.tail_start
+                    && offset - self.tail_start < self.tail.len() as u64
+                {
+                    self.tail[(offset - self.tail_start) as usize]
+                } else {
+                    0
+                };
+            }
+            self.pos += avail as u64;
+            Ok(avail)
+        }
+    }
+
+    impl Seek for SparseOggStream {
+        fn seek(&mut self, style: SeekFrom) -> std::io::Result<u64> {
+            let next = match style {
+                SeekFrom::Start(n) => n as i128,
+                SeekFrom::Current(d) => self.pos as i128 + d as i128,
+                SeekFrom::End(d) => self.size as i128 + d as i128,
+            };
+            if next < 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+            }
+            self.pos = next as u64;
+            Ok(self.pos)
+        }
+    }
+
+    #[test]
+    fn sniffs_tail_granule_for_oversized_ogg_opus_voice_note() {
+        let serial = [0x11, 0x22, 0x33, 0x44];
+        let mut opus_head = b"OpusHead\x01\x01".to_vec();
+        opus_head.extend_from_slice(&312u16.to_le_bytes());
+        opus_head.extend_from_slice(&48_000u32.to_le_bytes());
+        opus_head.extend_from_slice(&0u16.to_le_bytes());
+        opus_head.push(0);
+        let mut opus_tags = b"OpusTags".to_vec();
+        opus_tags.extend_from_slice(&0u32.to_le_bytes());
+        opus_tags.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut head = ogg_page(serial, 0x02, 0, &opus_head);
+        head.extend_from_slice(&ogg_page(serial, 0x00, 0, &opus_tags));
+        // Leading audio page only represents 2 seconds.
+        head.extend_from_slice(&ogg_page(serial, 0x00, 48_000 * 2 + 312, &[0x55; 24]));
+
+        // Final audio page past 8 MiB represents 420 seconds (7 minutes).
+        let total_size = 9 * 1024 * 1024u64;
+        let tail = ogg_page(serial, 0x04, 48_000 * 420 + 312, &[0x66; 24]);
+        let mut stream = SparseOggStream {
+            size: total_size,
+            pos: 0,
+            head,
+            tail_start: total_size - 256,
+            tail,
+        };
+        let (duration, waveform) =
+            sniff_voice_metadata_reader(&mut stream, total_size).expect("tail duration");
+        assert_eq!(duration, 420);
+        assert_eq!(waveform.len(), WAVEFORM_BYTES);
+        assert_eq!(stream.pos, 0);
+    }
 }

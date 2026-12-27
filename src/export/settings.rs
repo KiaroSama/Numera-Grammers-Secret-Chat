@@ -11,15 +11,21 @@ pub enum Format {
     Json,
     Both,
 }
-impl TryFrom<&str> for Format {
-    type Error = ExportError;
-    fn try_from(value: &str) -> Result<Self> {
+impl core::str::FromStr for Format {
+    type Err = ExportError;
+    fn from_str(value: &str) -> Result<Self> {
         match value {
             "html" => Ok(Self::Html),
             "json" => Ok(Self::Json),
             "both" => Ok(Self::Both),
             _ => Err(ExportError::InvalidOptions),
         }
+    }
+}
+impl TryFrom<&str> for Format {
+    type Error = ExportError;
+    fn try_from(value: &str) -> Result<Self> {
+        value.parse()
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

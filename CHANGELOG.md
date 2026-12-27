@@ -5,6 +5,23 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 1.0.1 - 2026-12-28
+
+### Added
+
+- Pure-Rust bounded ISOBMFF MP4 box sniffing (`src/media/mp4.rs`: `Mp4Metadata`, `sniff_mp4_metadata`, `sniff_mp4_metadata_reader`) walking up to 64 top-level boxes, skipping `mdat` via seek, reading `moov` up to `4 MiB`, and extracting `mvhd` v0/v1 duration and `tkhd` v0/v1 16.16 dimensions automatically for `Video`, `VideoNote`, and `Animation` in both `send_file` and `send_files_batch`.
+- Shared per-manager `TransferLimiters` upload/download semaphores (`src/media/config.rs`) capping total concurrent in-flight part RPCs across overlapping single-file and batch transfers at `upload_workers` / `download_workers`.
+- Cold zero-secret `tracing::warn!` failure diagnostics in `src/media/retry.rs` logging only error reason, RPC code/name, retry count, and flood-wait count when a part transfer exhausts retries, receives `Ok(false)` past limit, or fails fatally.
+- Tail-granule scanning (`64 KiB` seek from EOF) in `src/ogg.rs::sniff_voice_metadata_reader` for Ogg Opus voice notes larger than `8 MiB`.
+
+### Changed
+
+- Optimize `src/crypto.rs::encrypt_frame` and `decrypt_frame` to single-allocation in-place framing (keeping `pad_payload` public, preserving constant-time checks and zeroization).
+- Treat `Some(0)` as missing when auto-sniffing `VoiceNote` duration, `Photo` dimensions, and MP4 `duration`/`width`/`height` in `send_file` and `send_files_batch`.
+- Raise `src/ingress/test_fixture.rs` capture timeout from `1s` to `5s` to stabilize cold debug CI runs.
+- Implement `core::str::FromStr` alongside `TryFrom<&str>` for `export::Format` (zero breaking change; satisfies Rust `1.101.0` Clippy `try_from_instead_of_from_str`).
+- Bump pinned toolchain to Rust `1.101.0` (MSRV `1.95` kept) and update `tokio` to `1.55.1` plus compatible patch/minor lockfile updates (`flate2 1.2.0`, `proc-macro2 1.0.113`, `syn 3.0.11`), keeping `tracing-core` pinned at `0.1.36` so `once_cell/std` stays active on Windows MSVC.
+
 ## 1.0.0 - 2026-12-27
 
 ### Added

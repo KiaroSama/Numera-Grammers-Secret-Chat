@@ -527,9 +527,10 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 let outcome = Box::pin(scope_pending(
                     identity,
                     Arc::clone(&pending),
-                    crate::media::scope_transfer(
+                    crate::media::scope_transfer_with_limiters(
                         self.transfer_config(),
                         Arc::clone(&progress),
+                        Some(self.transfer_limiters()),
                         async {
                             let mut cancellable = Box::pin(cancellable);
                             loop {

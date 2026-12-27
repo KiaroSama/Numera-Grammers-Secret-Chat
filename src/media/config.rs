@@ -1,4 +1,4 @@
-//! Transfer concurrency limits and stall-aware progress tracking.
+//! Transfer concurrency limits, global per-manager semaphores, and stall-aware progress tracking.
 use std::{
     future::Future,
     sync::{
@@ -6,6 +6,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use tokio::sync::Semaphore;
 
 /// Tuning knobs for concurrent secret-chat uploads and downloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,9 +48,34 @@ impl TransferConfig {
     }
 }
 
+/// Manager-wide semaphores capping total in-flight upload and download part RPCs
+/// across overlapping single-file and batch transfers.
+#[derive(Clone)]
+pub(crate) struct TransferLimiters {
+    upload: Arc<Semaphore>,
+    download: Arc<Semaphore>,
+}
+
+impl TransferLimiters {
+    pub(crate) fn new(config: TransferConfig) -> Self {
+        let cfg = config.sanitized();
+        Self {
+            upload: Arc::new(Semaphore::new(cfg.upload_workers)),
+            download: Arc::new(Semaphore::new(cfg.download_workers)),
+        }
+    }
+}
+
+impl Default for TransferLimiters {
+    fn default() -> Self {
+        Self::new(TransferConfig::default())
+    }
+}
+
 tokio::task_local! {
     static ACTIVE_CONFIG: TransferConfig;
     static ACTIVE_PROGRESS: Arc<AtomicU64>;
+    static ACTIVE_LIMITERS: TransferLimiters;
 }
 
 pub(crate) fn current_transfer_config() -> TransferConfig {
@@ -59,14 +85,49 @@ pub(crate) fn current_transfer_config() -> TransferConfig {
         .sanitized()
 }
 
+pub(crate) fn current_upload_part_semaphore() -> Option<Arc<Semaphore>> {
+    ACTIVE_LIMITERS
+        .try_with(|limiters| Arc::clone(&limiters.upload))
+        .ok()
+}
+
+pub(crate) fn current_download_part_semaphore() -> Option<Arc<Semaphore>> {
+    ACTIVE_LIMITERS
+        .try_with(|limiters| Arc::clone(&limiters.download))
+        .ok()
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn scope_transfer<F: Future>(
     config: TransferConfig,
     progress: Arc<AtomicU64>,
     future: F,
 ) -> F::Output {
-    ACTIVE_CONFIG
-        .scope(config.sanitized(), ACTIVE_PROGRESS.scope(progress, future))
-        .await
+    scope_transfer_with_limiters(config, progress, None, future).await
+}
+
+pub(crate) async fn scope_transfer_with_limiters<F: Future>(
+    config: TransferConfig,
+    progress: Arc<AtomicU64>,
+    limiters: Option<TransferLimiters>,
+    future: F,
+) -> F::Output {
+    let config = config.sanitized();
+    match limiters {
+        Some(limiters) => {
+            ACTIVE_CONFIG
+                .scope(
+                    config,
+                    ACTIVE_PROGRESS.scope(progress, ACTIVE_LIMITERS.scope(limiters, future)),
+                )
+                .await
+        }
+        None => {
+            ACTIVE_CONFIG
+                .scope(config, ACTIVE_PROGRESS.scope(progress, future))
+                .await
+        }
+    }
 }
 
 /// Record forward transfer progress for the enclosing stall-aware file deadline.
@@ -82,6 +143,7 @@ pub fn note_transfer_progress() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn sanitized_clamps_out_of_range_values() {
@@ -117,5 +179,44 @@ mod tests {
         // Outside scope, calls are safe no-ops and return default config.
         note_transfer_progress();
         assert_eq!(current_transfer_config().upload_workers, 8);
+        assert!(current_upload_part_semaphore().is_none());
+        assert!(current_download_part_semaphore().is_none());
+    }
+
+    #[tokio::test]
+    async fn scope_transfer_with_limiters_caps_in_flight_parts() {
+        let cfg = TransferConfig {
+            upload_workers: 2,
+            download_workers: 3,
+            ..Default::default()
+        };
+        let limiters = TransferLimiters::new(cfg);
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..8 {
+            let limiters = limiters.clone();
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            set.spawn(async move {
+                let progress = Arc::new(AtomicU64::new(0));
+                scope_transfer_with_limiters(cfg, progress, Some(limiters), async {
+                    let up = current_upload_part_semaphore().expect("upload limiter must exist");
+                    let _down =
+                        current_download_part_semaphore().expect("download limiter must exist");
+                    let _permit = up.acquire_owned().await.expect("permit");
+                    let now = active.fetch_add(1, Ordering::AcqRel) + 1;
+                    peak.fetch_max(now, Ordering::AcqRel);
+                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                    active.fetch_sub(1, Ordering::AcqRel);
+                })
+                .await;
+            });
+        }
+        while set.join_next().await.is_some() {}
+        assert!(peak.load(Ordering::Acquire) <= 2);
+        assert!(peak.load(Ordering::Acquire) >= 1);
+        assert_eq!(limiters.upload.available_permits(), 2);
+        assert_eq!(limiters.download.available_permits(), 3);
     }
 }

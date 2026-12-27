@@ -59,6 +59,24 @@ fn backoff_for(attempt: usize) -> Duration {
     Duration::from_millis(RETRY_BACKOFF_MS[idx])
 }
 
+#[cold]
+fn log_transfer_failure(
+    reason: &'static str,
+    code: Option<i32>,
+    name: Option<&str>,
+    retries: usize,
+    flood_waits: usize,
+) {
+    tracing::warn!(
+        reason,
+        rpc_code = ?code,
+        rpc_name = ?name,
+        retries,
+        flood_waits,
+        "secret media part transfer failed"
+    );
+}
+
 /// Retry a single part RPC on `FLOOD_WAIT`, transient transport errors, or `false` replies.
 pub(crate) async fn invoke_part_with_retry<T, F, Fut>(
     guard: &TransferGuard,
@@ -83,6 +101,7 @@ where
                     return Ok(value);
                 }
                 if retries >= config.part_retries {
+                    log_transfer_failure("rejected_false", None, None, retries, flood_waits);
                     return Err(Error::Transport);
                 }
                 let delay = backoff_for(retries);
@@ -101,7 +120,28 @@ where
                         retries += 1;
                         sleep_guarded(delay, guard).await?;
                     }
-                    _ => return Err(Error::Transport),
+                    kind => {
+                        let (reason, code, name) = match (&error, kind) {
+                            (InvocationError::Rpc(rpc), TransferRetry::FloodWait(_)) => (
+                                "flood_wait_exhausted",
+                                Some(rpc.code),
+                                Some(rpc.name.as_str()),
+                            ),
+                            (InvocationError::Rpc(rpc), TransferRetry::Transient) => (
+                                "rpc_transient_exhausted",
+                                Some(rpc.code),
+                                Some(rpc.name.as_str()),
+                            ),
+                            (InvocationError::Rpc(rpc), TransferRetry::Fatal) => {
+                                ("rpc_fatal", Some(rpc.code), Some(rpc.name.as_str()))
+                            }
+                            (InvocationError::Dropped(_), _) => ("dropped_exhausted", None, None),
+                            (InvocationError::Io(_), _) => ("io_exhausted", None, None),
+                            (_, _) => ("transport_fatal", None, None),
+                        };
+                        log_transfer_failure(reason, code, name, retries, flood_waits);
+                        return Err(Error::Transport);
+                    }
                 }
             }
         }

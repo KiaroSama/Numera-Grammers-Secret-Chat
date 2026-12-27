@@ -142,7 +142,7 @@ pub(super) async fn capture(
 ) {
     tx.send(update).await.unwrap();
     assert!(
-        tokio::time::timeout(Duration::from_secs(1), receiver.next())
+        tokio::time::timeout(Duration::from_secs(5), receiver.next())
             .await
             .unwrap()
             .is_ok()

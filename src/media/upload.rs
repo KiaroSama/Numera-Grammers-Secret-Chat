@@ -1,6 +1,8 @@
 //! Bounded concurrent native uploads with retry/`FLOOD_WAIT` and per-RPC auth checks.
 use super::{
-    SourceReader, config::current_transfer_config, retry::invoke_part_with_retry,
+    SourceReader,
+    config::{current_transfer_config, current_upload_part_semaphore},
+    retry::invoke_part_with_retry,
     transfer::TransferGuard,
 };
 use crate::{
@@ -109,6 +111,10 @@ async fn upload_one_part<S: AsyncRead + Unpin>(
     file_total_parts: i32,
     big: bool,
 ) -> Result<bool> {
+    let _global_permit = match current_upload_part_semaphore() {
+        Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+        None => None,
+    };
     let (file_part, bytes) = {
         let mut parts = parts.lock().await;
         guard()?;

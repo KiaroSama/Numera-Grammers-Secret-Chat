@@ -1,7 +1,10 @@
 //! Bounded sliding-window concurrent downloads with retry/`FLOOD_WAIT` and one-pass decryption.
 use super::{
-    MediaReference, config::current_transfer_config, retry::invoke_part_with_retry,
-    transfer::TransferGuard, upload::PART_SIZE,
+    MediaReference,
+    config::{current_download_part_semaphore, current_transfer_config},
+    retry::invoke_part_with_retry,
+    transfer::TransferGuard,
+    upload::PART_SIZE,
 };
 use crate::{
     error::{Error, Result},
@@ -29,6 +32,10 @@ pub(crate) async fn fetch_chunk_with_retry<D: Downloadable>(
     config: super::TransferConfig,
 ) -> Result<Vec<u8>> {
     let skip = i32::try_from(chunk_index).map_err(|_| Error::Capacity)?;
+    let _global_permit = match current_download_part_semaphore() {
+        Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+        None => None,
+    };
     let bytes = invoke_part_with_retry(
         guard,
         config,

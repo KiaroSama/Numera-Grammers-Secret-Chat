@@ -141,6 +141,7 @@ struct Inner<S: Storage, T: Transport> {
     archive_io: Arc<crate::media::blocking::IoTracker>,
     work: Arc<runtime::WorkBudget>,
     transfer_config: Mutex<crate::media::TransferConfig>,
+    transfer_limiters: Mutex<crate::media::TransferLimiters>,
     reservation: AtomicU64,
     cancellations: Mutex<BTreeMap<i32, Arc<runtime::Cancellation>>>,
 }
@@ -247,6 +248,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 archive_io: Arc::default(),
                 work,
                 transfer_config: Mutex::new(crate::media::TransferConfig::default()),
+                transfer_limiters: Mutex::new(crate::media::TransferLimiters::default()),
                 reservation: AtomicU64::new(1),
                 cancellations: Mutex::new(BTreeMap::new()),
             }),

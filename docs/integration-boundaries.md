@@ -1,5 +1,9 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.0.1
+
+`v1.0.1` is 100% backward-compatible with `v1.0.0`. Global per-manager `TransferLimiters` automatically cap total in-flight upload and download part RPCs across overlapping single-file and batch transfers at `upload_workers` / `download_workers` without changing caller APIs. Pure-Rust MP4 box sniffing (`media::sniff_mp4_metadata`, `media::sniff_mp4_metadata_reader`) fills missing or zero `duration`, `width`, and `height` on `Video`, `VideoNote`, and `Animation` uploads, and `VoiceNote` sniffing now treats `Some(0)` as missing and scans the tail `64 KiB` of `> 8 MiB` Ogg Opus streams. Callers running `tracing` subscribers now see non-secret `warn` events on exhausted or fatal part RPC failures.
+
 ## Upgrading to v1.0.0
 
 `v1.0.0` is 100% backward-compatible with `v0.9.11` (`Options` and existing trait/method signatures are unchanged). New concurrent transfer controls are additive: `manager.transfer_config()`, `manager.set_transfer_config(TransferConfig::default())`, `manager.send_files_batch(...)`, `manager.save_files_concurrent(...)`, and `media::note_transfer_progress()`. All new multi-part transfers keep part/chunk `0` sequential first so initial binding and key verification fail before spawning workers. In `StoreMode::Protected`, `send_files_batch` runs sequentially to preserve strict RAM budgets.

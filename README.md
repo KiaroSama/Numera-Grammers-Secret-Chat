@@ -12,7 +12,7 @@
 [![GPL-3.0-or-later](https://img.shields.io/github/license/KiaroSama/Numera-Grammers-Secret-Chat?style=flat-square&color=2563eb)](LICENSE)
 [![Latest repository tag](https://img.shields.io/github/v/tag/KiaroSama/Numera-Grammers-Secret-Chat?sort=semver&style=flat-square&color=ea580c&label=tag)](https://github.com/KiaroSama/Numera-Grammers-Secret-Chat/tags)
 [![Native first-party, vendor, and scanner tests](https://img.shields.io/badge/tests-native%20%7C%20vendor%20%7C%20scanner-0f766e?style=flat-square)](#verification-and-testing)
-[![Rust 1.100.1 toolchain, edition 2024, MSRV 1.95](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Rust 1.101.0 toolchain, edition 2024, MSRV 1.95](https://img.shields.io/badge/Rust-1.101.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![Supported platforms: 64-bit Linux and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-0891b2?style=flat-square)](.github/workflows/rust.yml)
 [![Install from Git or signed release archives](https://img.shields.io/badge/install-Git%20%7C%20release-4f46e5?style=flat-square)](#build-and-use)
 [![Protocol reference, architecture, and ADRs](https://img.shields.io/badge/docs-protocol%20%7C%20architecture-0284c7?style=flat-square)](docs/architecture.md)
@@ -41,7 +41,7 @@
 
 ## Build and use
 
-The repository uses Rust edition 2024 (MSRV 1.95, pinned to `1.100.1` in [rust-toolchain.toml](rust-toolchain.toml)) and vendors `grammers-client`, `grammers-mtsender`, and `grammers-session` under [vendor/grammers/](vendor/grammers/README.md) pinned to `24326e69044e08bd66e6eb3175f65903be6d1a10` (Layer 237).
+The repository uses Rust edition 2024 (MSRV 1.95, pinned to `1.101.0` in [rust-toolchain.toml](rust-toolchain.toml)) and vendors `grammers-client`, `grammers-mtsender`, and `grammers-session` under [vendor/grammers/](vendor/grammers/README.md) pinned to `24326e69044e08bd66e6eb3175f65903be6d1a10` (Layer 237).
 
 Add the crate to a Rust application by Git tag or commit:
 
