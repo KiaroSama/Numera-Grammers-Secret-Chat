@@ -1,7 +1,10 @@
 //! Bounded sliding-window concurrent downloads with retry/`FLOOD_WAIT` and one-pass decryption.
 use super::{
     MediaReference,
-    config::{current_download_part_semaphore, current_transfer_config},
+    config::{
+        capture_transfer_scope, current_download_part_semaphore, current_transfer_config,
+        scope_captured,
+    },
     retry::invoke_part_with_retry,
     transfer::TransferGuard,
     upload::PART_SIZE,
@@ -67,6 +70,7 @@ pub(crate) async fn download_file_guarded(
 ) -> Result<PathBuf> {
     guard()?;
     let config = current_transfer_config();
+    let transfer_scope = capture_transfer_scope();
     let parts = reference.validate()?;
     parts.key.verify(reference.key_fingerprint)?;
     let expected =
@@ -116,7 +120,8 @@ pub(crate) async fn download_file_guarded(
             let next_index = Arc::clone(&next_index);
             let window_sem = Arc::clone(&window_sem);
             let tx = tx.clone();
-            set.spawn(async move {
+            let scope = transfer_scope.clone();
+            set.spawn(scope_captured(scope, async move {
                 loop {
                     let Ok(permit) = window_sem.clone().acquire_owned().await else {
                         return Ok::<(), Error>(());
@@ -134,7 +139,7 @@ pub(crate) async fn download_file_guarded(
                         return Ok(());
                     }
                 }
-            });
+            }));
         }
         drop(tx);
 
@@ -146,20 +151,28 @@ pub(crate) async fn download_file_guarded(
                 break;
             };
             pending.insert(idx, (chunk, permit));
-            while let Some((mut ordered, permit)) = pending.remove(&next_needed) {
+            // Drain every already-received contiguous chunk so one blocking turn
+            // decrypts and writes the whole batch instead of bouncing per 512 KiB.
+            let mut batch: Vec<(Vec<u8>, tokio::sync::OwnedSemaphorePermit)> = Vec::new();
+            while let Some(item) = pending.remove(&next_needed) {
+                batch.push(item);
+                next_needed += 1;
+            }
+            if !batch.is_empty() {
                 let write_guard = Arc::clone(&guard);
-                saver = super::blocking::spawn(move |cancelled| {
-                    if cancelled.load(Ordering::Acquire) {
-                        return Err(Error::ManagerStopping);
+                let (updated, _permits) = super::blocking::spawn(move |cancelled| {
+                    for (ordered, _) in batch.iter_mut() {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(Error::ManagerStopping);
+                        }
+                        write_guard()?;
+                        saver.write_encrypted_chunk(ordered)?;
                     }
-                    write_guard()?;
-                    saver.write_encrypted_chunk(&mut ordered)?;
-                    Ok(saver)
+                    Ok((saver, batch))
                 })?
                 .await
                 .map_err(|_| Error::Storage)??;
-                drop(permit);
-                next_needed += 1;
+                saver = updated;
             }
         }
         while let Some(joined) = set.join_next().await {
@@ -204,6 +217,7 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
 ) -> Result<Zeroizing<Vec<u8>>> {
     guard()?;
     let config = current_transfer_config();
+    let transfer_scope = capture_transfer_scope();
     let total_chunks = expected.div_ceil(PART_SIZE);
     let mut buffer = Zeroizing::new(Vec::new());
     buffer
@@ -229,7 +243,8 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
         let guard = Arc::clone(guard);
         let next_index = Arc::clone(&next_index);
         let tx = tx.clone();
-        set.spawn(async move {
+        let scope = transfer_scope.clone();
+        set.spawn(scope_captured(scope, async move {
             loop {
                 let idx = next_index.fetch_add(1, Ordering::AcqRel);
                 if idx >= total_chunks {
@@ -242,7 +257,7 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
                     return Ok(());
                 }
             }
-        });
+        }));
     }
     drop(tx);
     let mut received = 1usize;

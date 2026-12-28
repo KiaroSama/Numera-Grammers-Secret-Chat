@@ -1,5 +1,14 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.0.2
+
+`v1.0.2` is 100% backward-compatible with `v1.0.1` (no public API or storage changes). Multi-part uploads and downloads (`> 512 KiB`) now explicitly pass `TransferScope` into spawned `JoinSet` workers so stall-window progress heartbeats and global per-manager semaphores work reliably. Uploads pipeline disk reads, AES-IGE encryption, and MD5 hashing ahead of network RPCs, and downloads batch contiguous ready chunks into a single blocking decrypt/write turn. Routine `DurableIngress` warnings are rate-limited to once per 60 seconds (or per `256 KiB` ledger growth) with repeats logged at `debug`.
+
+### Official Telegram Android interop notes
+
+- **`Unknown artist` on voice notes and video notes:** In official Telegram Android (`DrKLO/Telegram`), `TLRPC.TL_message_secret` (`0x555555fa`) serializes `from_id.user_id` as a 32-bit integer (`readInt32` / `writeInt32`). Accounts with IDs above `2,147,483,647` (for example `6607216251`) are truncated locally, so `MessageObject.getMusicAuthor()` cannot resolve the sender and falls back to `Unknown artist`. Older accounts with IDs fitting in signed 32-bit int (such as `235801474`) keep showing the sender's name across restarts. This is an upstream Android storage limit, not a wire-attribute defect.
+- **Round-video corner watermark:** Official Telegram Android's instant camera bakes the paper-plane icon and curved `TELEGRAM` text into the four outer corners of the `480x480` H.264 stream. Secret chats deliver those encrypted bytes untouched.
+
 ## Upgrading to v1.0.1
 
 `v1.0.1` is 100% backward-compatible with `v1.0.0`. Global per-manager `TransferLimiters` automatically cap total in-flight upload and download part RPCs across overlapping single-file and batch transfers at `upload_workers` / `download_workers` without changing caller APIs. Pure-Rust MP4 box sniffing (`media::sniff_mp4_metadata`, `media::sniff_mp4_metadata_reader`) fills missing or zero `duration`, `width`, and `height` on `Video`, `VideoNote`, and `Animation` uploads, and `VoiceNote` sniffing now treats `Some(0)` as missing and scans the tail `64 KiB` of `> 8 MiB` Ogg Opus streams. Callers running `tracing` subscribers now see non-secret `warn` events on exhausted or fatal part RPC failures.

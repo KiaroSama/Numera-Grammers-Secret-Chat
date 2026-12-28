@@ -186,7 +186,17 @@ impl<T: Transport> StrongSecretChatManager<T> {
                 Err(_) => Err(Error::IngressUnavailable),
             };
             if result.is_err() {
-                tracing::warn!("Committed ingress replay awaits recovery");
+                static LAST_REPLAY_WARN_SECS: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                if crate::ingress::rate_limit::allow_warn_interval(
+                    &LAST_REPLAY_WARN_SECS,
+                    crate::ingress::rate_limit::unix_secs_now(),
+                    crate::ingress::rate_limit::WARN_RATE_LIMIT_SECS,
+                ) {
+                    tracing::warn!("Committed ingress replay awaits recovery");
+                } else {
+                    tracing::debug!("Committed ingress replay awaits recovery");
+                }
             }
             complete(&finished, result);
         });

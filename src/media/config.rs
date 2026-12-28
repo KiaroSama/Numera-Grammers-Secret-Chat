@@ -56,6 +56,15 @@ pub(crate) struct TransferLimiters {
     download: Arc<Semaphore>,
 }
 
+/// Snapshot of the enclosing transfer's task-local config, progress counter,
+/// and global semaphores so spawned `JoinSet` workers inherit them explicitly.
+#[derive(Clone)]
+pub(crate) struct TransferScope {
+    config: TransferConfig,
+    progress: Arc<AtomicU64>,
+    limiters: Option<TransferLimiters>,
+}
+
 impl TransferLimiters {
     pub(crate) fn new(config: TransferConfig) -> Self {
         let cfg = config.sanitized();
@@ -95,6 +104,29 @@ pub(crate) fn current_download_part_semaphore() -> Option<Arc<Semaphore>> {
     ACTIVE_LIMITERS
         .try_with(|limiters| Arc::clone(&limiters.download))
         .ok()
+}
+
+pub(crate) fn capture_transfer_scope() -> Option<TransferScope> {
+    let progress = ACTIVE_PROGRESS.try_with(Arc::clone).ok()?;
+    let config = current_transfer_config();
+    let limiters = ACTIVE_LIMITERS.try_with(Clone::clone).ok();
+    Some(TransferScope {
+        config,
+        progress,
+        limiters,
+    })
+}
+
+pub(crate) async fn scope_captured<F: Future>(
+    scope: Option<TransferScope>,
+    future: F,
+) -> F::Output {
+    match scope {
+        Some(scope) => {
+            scope_transfer_with_limiters(scope.config, scope.progress, scope.limiters, future).await
+        }
+        None => future.await,
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -216,6 +248,49 @@ mod tests {
         while set.join_next().await.is_some() {}
         assert!(peak.load(Ordering::Acquire) <= 2);
         assert!(peak.load(Ordering::Acquire) >= 1);
+        assert_eq!(limiters.upload.available_permits(), 2);
+        assert_eq!(limiters.download.available_permits(), 3);
+    }
+
+    #[tokio::test]
+    async fn capture_and_scope_propagates_across_spawned_tasks() {
+        let cfg = TransferConfig {
+            upload_workers: 2,
+            download_workers: 3,
+            ..Default::default()
+        };
+        let progress = Arc::new(AtomicU64::new(0));
+        let limiters = TransferLimiters::new(cfg);
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        scope_transfer_with_limiters(cfg, Arc::clone(&progress), Some(limiters.clone()), async {
+            let captured = capture_transfer_scope();
+            assert!(captured.is_some());
+            let mut set = tokio::task::JoinSet::new();
+            for _ in 0..6 {
+                let scope = captured.clone();
+                let active = Arc::clone(&active);
+                let peak = Arc::clone(&peak);
+                set.spawn(scope_captured(scope, async move {
+                    let up = current_upload_part_semaphore()
+                        .expect("spawned worker must inherit upload limiter");
+                    assert!(current_download_part_semaphore().is_some());
+                    assert_eq!(current_transfer_config().upload_workers, 2);
+                    let _permit = up.acquire_owned().await.expect("permit");
+                    let now = active.fetch_add(1, Ordering::AcqRel) + 1;
+                    peak.fetch_max(now, Ordering::AcqRel);
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    note_transfer_progress();
+                    active.fetch_sub(1, Ordering::AcqRel);
+                }));
+            }
+            while let Some(res) = set.join_next().await {
+                res.expect("worker panicked");
+            }
+        })
+        .await;
+        assert_eq!(progress.load(Ordering::Acquire), 6);
+        assert!(peak.load(Ordering::Acquire) <= 2);
         assert_eq!(limiters.upload.available_permits(), 2);
         assert_eq!(limiters.download.available_permits(), 3);
     }

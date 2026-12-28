@@ -5,6 +5,7 @@ mod coordinator;
 pub mod encrypted;
 mod hooks;
 mod ledger;
+pub(crate) mod rate_limit;
 mod requests;
 mod shared;
 

@@ -5,6 +5,20 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 1.0.2 - 2026-12-29
+
+### Fixed
+
+- Propagate `ACTIVE_CONFIG`, `ACTIVE_PROGRESS`, and `ACTIVE_LIMITERS` into every spawned `JoinSet` upload and download worker (`src/media/config.rs::TransferScope`, `src/media/upload.rs`, `src/media/download.rs`). Previously, workers did not inherit `tokio::task_local!` state, so multi-part transfers over `512 KiB` stopped reporting progress to the `15s` stall window and failed with `Error::Transport` while bypassing global RPC semaphores (`V102-01`).
+- Rate-limit `DurableIngress ledger shape`, `DurableIngress deferred or retired encrypted message row`, and `Committed ingress replay awaits recovery` `WARN` logs to at most once every 60 seconds (or on `>= 256 KiB` ledger growth) via `src/ingress/rate_limit.rs`, moving suppressed repeats to `debug` (`V102-02`).
+
+### Changed
+
+- Pipeline multi-part uploads with a bounded read-ahead producer (`mpsc::channel(workers.max(2))`) that reads, AES-IGE encrypts, and hashes parts ahead of network RPCs; workers acquire global upload permits strictly around `SaveFilePart` / `SaveBigFilePart` calls instead of holding them during local I/O.
+- Batch all contiguous ready download chunks inside `download_file_guarded` so one `blocking::spawn` turn decrypts and writes them together before releasing semaphore permits.
+- Document official Telegram Android's `TL_message_secret` 32-bit `from_id.user_id` truncation (`Unknown artist` on user IDs above `2,147,483,647`) and camera-baked round-video corner watermarks in `docs/integration-boundaries.md`.
+- Merge Dependabot PR `#68` (`taiki-e/install-action` `2.91.6 -> 2.91.9`) and apply compatible lockfile updates (`data-encoding`, `pxfm`, `syn`, `thiserror`, `thiserror-impl`) while keeping `tracing-core` pinned at `0.1.36`.
+
 ## 1.0.1 - 2026-12-28
 
 ### Added
