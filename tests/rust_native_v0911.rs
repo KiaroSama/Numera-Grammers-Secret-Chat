@@ -527,3 +527,155 @@ async fn v0911_photo_auto_generates_android_safe_thumb_when_omitted() {
         _ => panic!("expected Photo media"),
     }
 }
+
+fn v101_mp4_box(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + payload.len());
+    out.extend_from_slice(&((8 + payload.len()) as u32).to_be_bytes());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn v101_sample_mp4(duration_ms: u32, w: u32, h: u32) -> Vec<u8> {
+    let mut mvhd = vec![0u8; 100];
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[16..20].copy_from_slice(&duration_ms.to_be_bytes());
+    let mut tkhd = vec![0u8; 84];
+    tkhd[76..80].copy_from_slice(&(w << 16).to_be_bytes());
+    tkhd[80..84].copy_from_slice(&(h << 16).to_be_bytes());
+    let mut moov = v101_mp4_box(b"mvhd", &mvhd);
+    moov.extend_from_slice(&v101_mp4_box(b"trak", &v101_mp4_box(b"tkhd", &tkhd)));
+    let mut bytes = v101_mp4_box(b"ftyp", b"isom\0\0\x02\0isom");
+    bytes.extend_from_slice(&v101_mp4_box(b"moov", &moov));
+    bytes
+}
+
+fn v101_sample_ogg_opus(seconds: u64) -> Vec<u8> {
+    let page = |flags: u8, granule: u64, payload: &[u8]| -> Vec<u8> {
+        let mut p = Vec::with_capacity(28 + payload.len());
+        p.extend_from_slice(b"OggS");
+        p.push(0);
+        p.push(flags);
+        p.extend_from_slice(&granule.to_le_bytes());
+        p.extend_from_slice(&[1, 2, 3, 4]);
+        p.extend_from_slice(&0u32.to_le_bytes());
+        p.extend_from_slice(&0u32.to_le_bytes());
+        p.push(1);
+        p.push(payload.len() as u8);
+        p.extend_from_slice(payload);
+        p
+    };
+    let mut head = b"OpusHead\x01\x01".to_vec();
+    head.extend_from_slice(&312u16.to_le_bytes());
+    head.extend_from_slice(&48_000u32.to_le_bytes());
+    head.extend_from_slice(&0u16.to_le_bytes());
+    head.push(0);
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend_from_slice(&0u32.to_le_bytes());
+    tags.extend_from_slice(&0u32.to_le_bytes());
+    let mut bytes = page(0x02, 0, &head);
+    bytes.extend_from_slice(&page(0x00, 0, &tags));
+    bytes.extend_from_slice(&page(0x04, seconds * 48_000 + 312, &[0x44; 32]));
+    bytes
+}
+
+#[tokio::test]
+async fn video_note_auto_sniffs_mp4_duration_and_dimensions() {
+    use numera_grammers_secret_chat::manager::BatchFileItem;
+    let (a, b, world, id) = established().await;
+    let got_b = collect(&b);
+    let mp4 = v101_sample_mp4(7_400, 480, 480);
+
+    let mut zero_meta = SendFileOptions {
+        kind: Some(MediaKind::VideoNote),
+        ..Default::default()
+    };
+    zero_meta.metadata.duration = Some(0);
+    a.send_file(
+        id,
+        FileSource::bytes(mp4.clone(), "round.mp4").unwrap(),
+        zero_meta,
+    )
+    .await
+    .unwrap();
+
+    let mut batch_meta = SendFileOptions {
+        kind: Some(MediaKind::VideoNote),
+        ..Default::default()
+    };
+    batch_meta.metadata.duration = Some(0);
+    a.send_files_batch(
+        id,
+        vec![BatchFileItem {
+            source: FileSource::bytes(mp4, "round-batch.mp4").unwrap(),
+            options: batch_meta,
+        }],
+    )
+    .await
+    .unwrap();
+
+    pump(&a, &b, &world).await;
+    let messages = got_b.lock().unwrap().clone();
+    assert_eq!(messages.len(), 2);
+    for msg in messages {
+        let Some(enums::DecryptedMessageMedia::Document(doc)) = msg.media else {
+            panic!("expected document media for video note");
+        };
+        assert!(!doc.attributes.iter().any(|attr| matches!(
+            attr,
+            enums::DocumentAttribute::Filename(_) | enums::DocumentAttribute::Audio(_)
+        )));
+        let video = doc
+            .attributes
+            .iter()
+            .find_map(|attr| match attr {
+                enums::DocumentAttribute::Video(v) => Some(v),
+                _ => None,
+            })
+            .expect("DocumentAttributeVideo");
+        assert!(video.round_message);
+        assert_eq!(video.duration, 7);
+        assert_eq!((video.w, video.h), (480, 480));
+    }
+}
+
+#[tokio::test]
+async fn voice_note_auto_sniffs_duration_and_waveform_when_zero() {
+    let (a, b, world, id) = established().await;
+    let got_b = collect(&b);
+    let ogg = v101_sample_ogg_opus(9);
+
+    let mut zero_voice = SendFileOptions {
+        kind: Some(MediaKind::VoiceNote),
+        ..Default::default()
+    };
+    zero_voice.metadata.duration = Some(0);
+    a.send_file(id, FileSource::bytes(ogg, "voice.ogg").unwrap(), zero_voice)
+        .await
+        .unwrap();
+
+    pump(&a, &b, &world).await;
+    let messages = got_b.lock().unwrap().clone();
+    assert_eq!(messages.len(), 1);
+    let Some(enums::DecryptedMessageMedia::Document(doc)) = &messages[0].media else {
+        panic!("expected document media for voice note");
+    };
+    assert!(
+        !doc.attributes
+            .iter()
+            .any(|attr| matches!(attr, enums::DocumentAttribute::Filename(_)))
+    );
+    let audio = doc
+        .attributes
+        .iter()
+        .find_map(|attr| match attr {
+            enums::DocumentAttribute::Audio(a) => Some(a),
+            _ => None,
+        })
+        .expect("DocumentAttributeAudio");
+    assert!(audio.voice);
+    assert_eq!(audio.duration, 9);
+    assert!(audio.title.is_none());
+    assert!(audio.performer.is_none());
+    assert_eq!(audio.waveform.as_ref().map(Vec::len), Some(63));
+}

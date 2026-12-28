@@ -132,7 +132,7 @@
     "src/export/qt_scale.rs": "e13eff9fe8c92e2b5fd6a69f8daac177ee7ab1fb63b52b0829e50e4235241ad7",
     "src/export/saved.rs": "aa36c2e67ce90206ea8c919d563b762b9afebac6f3567747ed16a32f807d7f76",
     "src/export/saved_parse.rs": "8f215286a9d701aa86a98434c32112d8ef59a811ceecdaf8416ffcf096400c6e",
-    "src/export/settings.rs": "19d2b947e691034e0356e39d32a103e43d2ca2d38339554000f5869e13287e5a",
+    "src/export/settings.rs": "a35ba778f8aab72092260e3ef194950ae2a0d1e6c9b606ed7f2f38eaae0981c6",
     "src/export/thumbnail.rs": "5d5637e95a68e4db2d642d856c01f574fc03b2c6ac7243a34671bc5effa5323f",
     "src/export/tl_names.rs": "578580b1d409b6673b71b4fdbb8dbecd89d1770dfeaa0512720d750cab5b7857",
     "src/export/tl_names_0.rs": "6f1d676317345c72171656b9e7dd240f763c0499bfd9fc5a1099ad424819c5a1",
