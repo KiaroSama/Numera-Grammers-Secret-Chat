@@ -486,7 +486,8 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - name: Fetch locked dependencies
-        run: cargo fetch --locked
+        shell: bash
+        run: bash .github/scripts/fetch-locked-dependencies.sh
       - name: Measure owned library line coverage and verify >85% gate
         shell: bash
         run: |
