@@ -2,32 +2,35 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'Log.ps1')
 
-# Pre-seed Cargo's git DB from the official GitHub mirror using the exact locked
-# commit hash so parallel CI jobs avoid Codeberg HTTP 503/504 rate limits and
-# never miss commits unreachable from the mirror's default branch.
+# Mirror the exact locked grammers commit locally from the official GitHub mirror
+# and redirect Codeberg fetches to it so every Cargo step avoids Codeberg HTTP 503/504.
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
-$db = Join-Path $cargoHome 'git/db/grammers-8937e3b5288aa015'
+$mirror = Join-Path $cargoHome 'grammers-mirror.git'
 $rev = '24326e69044e08bd66e6eb3175f65903be6d1a10'
-git -C $db cat-file -e "$rev^{commit}" 2>$null
+git -C $mirror cat-file -e "$rev^{commit}" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    if (Test-Path -LiteralPath $db) { Remove-Item -LiteralPath $db -Recurse -Force }
-    New-Item -ItemType Directory -Path $db -Force | Out-Null
-    git init --bare $db | Out-Null
+    if (Test-Path -LiteralPath $mirror) { Remove-Item -LiteralPath $mirror -Recurse -Force }
+    New-Item -ItemType Directory -Path $mirror -Force | Out-Null
+    git init --bare $mirror | Out-Null
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        git -C $db fetch --depth=1 https://github.com/Lonami/grammers.git $rev
+        git -C $mirror fetch --depth=1 https://github.com/Lonami/grammers.git $rev
         if ($LASTEXITCODE -eq 0) {
-            git -C $db update-ref refs/remotes/origin/HEAD $rev
-            git -C $db update-ref refs/remotes/origin/master $rev
-            git -C $db update-ref "refs/commit/$rev" $rev
+            git -C $mirror update-ref refs/heads/master $rev
+            git -C $mirror symbolic-ref HEAD refs/heads/master
             break
         }
         if ($attempt -eq 3) {
-            Write-CiLog WARNING 'GitHub mirror pre-seed failed after 3 attempts; falling back to cargo fetch'
-            Remove-Item -LiteralPath $db -Recurse -Force -ErrorAction SilentlyContinue
+            Write-CiLog WARNING 'GitHub mirror fetch failed after 3 attempts; falling back to direct fetch'
+            Remove-Item -LiteralPath $mirror -Recurse -Force -ErrorAction SilentlyContinue
             break
         }
         Start-Sleep -Seconds ($attempt * 5)
     }
+}
+git -C $mirror cat-file -e "$rev^{commit}" 2>$null
+if ($LASTEXITCODE -eq 0) {
+    $mirrorUrl = 'file:///' + ($mirror -replace '\\', '/')
+    git config --global "url.$mirrorUrl.insteadOf" 'https://codeberg.org/Lonami/grammers.git'
 }
 
 $delays = 5, 10, 20, 30

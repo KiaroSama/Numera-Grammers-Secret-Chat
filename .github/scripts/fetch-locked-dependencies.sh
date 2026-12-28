@@ -2,30 +2,32 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/log.sh"
 
-# Pre-seed Cargo's git DB from the official GitHub mirror using the exact locked
-# commit hash so parallel CI jobs avoid Codeberg HTTP 503/504 rate limits and
-# never miss commits unreachable from the mirror's default branch.
+# Mirror the exact locked grammers commit locally from the official GitHub mirror
+# and redirect Codeberg fetches to it so every Cargo step (including downstream
+# git-consumer lockfile generation) avoids Codeberg HTTP 503/504 rate limits.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-db="$cargo_home/git/db/grammers-8937e3b5288aa015"
+mirror="$cargo_home/grammers-mirror.git"
 rev="24326e69044e08bd66e6eb3175f65903be6d1a10"
-if ! git -C "$db" cat-file -e "${rev}^{commit}" 2>/dev/null; then
-  rm -rf "$db"
-  mkdir -p "$db"
-  git init --bare "$db" >/dev/null
+if ! git -C "$mirror" cat-file -e "${rev}^{commit}" 2>/dev/null; then
+  rm -rf "$mirror"
+  mkdir -p "$mirror"
+  git init --bare "$mirror" >/dev/null
   for attempt in 1 2 3; do
-    if git -C "$db" fetch --depth=1 https://github.com/Lonami/grammers.git "$rev"; then
-      git -C "$db" update-ref refs/remotes/origin/HEAD "$rev"
-      git -C "$db" update-ref refs/remotes/origin/master "$rev"
-      git -C "$db" update-ref "refs/commit/$rev" "$rev"
+    if git -C "$mirror" fetch --depth=1 https://github.com/Lonami/grammers.git "$rev"; then
+      git -C "$mirror" update-ref refs/heads/master "$rev"
+      git -C "$mirror" symbolic-ref HEAD refs/heads/master
       break
     fi
     if ((attempt == 3)); then
-      log WARNING 'GitHub mirror pre-seed failed after 3 attempts; falling back to cargo fetch'
-      rm -rf "$db"
+      log WARNING 'GitHub mirror fetch failed after 3 attempts; falling back to direct fetch'
+      rm -rf "$mirror"
       break
     fi
     sleep $((attempt * 5))
   done
+fi
+if git -C "$mirror" cat-file -e "${rev}^{commit}" 2>/dev/null; then
+  git config --global "url.file://${mirror}.insteadOf" "https://codeberg.org/Lonami/grammers.git"
 fi
 
 delays=(5 10 20 30)
