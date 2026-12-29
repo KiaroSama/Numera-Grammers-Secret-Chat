@@ -122,6 +122,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             }
             let media_size = source.size;
             crate::media::apply_mp4_metadata(kind, &mut metadata, source.reader(), media_size);
+            crate::media::apply_audio_metadata(kind, &mut metadata, source.reader(), media_size);
             #[cfg(feature = "desktop-export")]
             if kind == MediaKind::Photo
                 && metadata.thumbnail.is_none()

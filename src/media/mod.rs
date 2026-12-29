@@ -1,4 +1,5 @@
 //! Secret-chat media metadata, references and same-client file transport.
+mod audio;
 pub(crate) mod blocking;
 mod config;
 mod dimensions;
@@ -16,6 +17,8 @@ mod transfer;
 mod upload;
 mod v4;
 
+pub(crate) use audio::apply_audio_metadata;
+pub use audio::{AudioMetadata, sniff_audio_metadata, sniff_audio_metadata_reader};
 pub use config::TransferConfig;
 pub use config::note_transfer_progress;
 pub(crate) use config::{TransferLimiters, current_transfer_config, scope_transfer_with_limiters};

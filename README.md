@@ -47,7 +47,7 @@ Add the crate to a Rust application by Git tag or commit:
 
 ```toml
 [dependencies]
-numera-grammers-secret-chat = { git = "https://github.com/KiaroSama/Numera-Grammers-Secret-Chat.git", tag = "v1.0.2" }
+numera-grammers-secret-chat = { git = "https://github.com/KiaroSama/Numera-Grammers-Secret-Chat.git", tag = "v1.0.3" }
 ```
 
 Import the library as `numera_grammers_secret_chat`. Read the [integration and upgrade boundaries](docs/integration-boundaries.md) before opening an existing `v1` store.

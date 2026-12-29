@@ -5,6 +5,15 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 1.0.3 - 2026-12-30
+
+### Fixed
+- Prevent `send_files_batch` false `stall_window` aborts on slow or shared MTProto links (`V103-01`): `TransferLimiters` now tracks a shared atomic `activity` counter incremented by `note_transfer_progress()`, production `WorkKind::File` stall windows (`operation_seconds >= 5.0`) scale up to `min(operation_seconds * 4.0, 60.0)` while preserving short test policies unchanged, and stall timeouts emit a cold zero-secret `tracing::warn!(reason = "stall_window", elapsed_ms, stall_window_ms, ...)`.
+- Auto-populate omitted or zero `MediaKind::Audio` metadata and embedded album cover art in both `send_file` and `send_files_batch` (`V103-02`): added pure-Rust bounded `src/media/audio.rs` (`AudioMetadata`, `sniff_audio_metadata`, `sniff_audio_metadata_reader`) supporting ID3v2.2/2.3/2.4 (`TIT2`/`TT2`, `TPE1`/`TP1`, `TLEN`/`TLE`, `APIC`/`PIC`), MP3 Xing/Info/VBRI/CBR duration, FLAC (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`), and MP4/M4A duration fallback. Under `desktop-export`, `src/media/thumb.rs::auto_media_thumbnail` encodes embedded cover art as Android-safe JPEG thumbnails (`<= 320px`, `<= 20,000 B`) via shared `encode_jpeg_thumbnail`.
+
+### Tests
+- Added unit and integration coverage for shared limiter activity, `file_stall_window` scaling, ID3v2.3/v2.4/FLAC audio sniffing, and end-to-end `send_file(MediaKind::Audio)` metadata/thumbnail auto-population; registered all 6 new tests in `migration/current-rust-cases.json` (`2427` expected).
+
 ## 1.0.2 - 2026-12-29
 
 ### Fixed

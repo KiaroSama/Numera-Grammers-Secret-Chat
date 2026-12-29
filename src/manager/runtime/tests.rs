@@ -486,3 +486,12 @@ fn stale_operation_drop_waits_for_generation_fence() {
         "an old generation guard cannot suspend a new generation's creation"
     );
 }
+
+#[test]
+fn file_stall_window_preserves_short_test_windows_and_scales_production() {
+    assert_eq!(file_stall_window(0.25), Duration::from_millis(250));
+    assert_eq!(file_stall_window(4.9), Duration::from_secs_f64(4.9));
+    assert_eq!(file_stall_window(5.0), Duration::from_secs(20));
+    assert_eq!(file_stall_window(15.0), Duration::from_secs(60));
+    assert_eq!(file_stall_window(40.0), Duration::from_secs(60));
+}

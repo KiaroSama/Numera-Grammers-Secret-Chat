@@ -520,7 +520,9 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 }
             } else if kind == WorkKind::File {
                 let progress = Arc::new(AtomicU64::new(0));
-                let stall_window = Duration::from_secs_f64(policy.operation_seconds);
+                let limiters = self.transfer_limiters();
+                let mut last_shared = limiters.activity_count();
+                let stall_window = file_stall_window(policy.operation_seconds);
                 let max_total =
                     Duration::from_secs_f64((policy.operation_seconds * 120.0).max(3600.0));
                 let started = tokio::time::Instant::now();
@@ -530,15 +532,19 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     crate::media::scope_transfer_with_limiters(
                         self.transfer_config(),
                         Arc::clone(&progress),
-                        Some(self.transfer_limiters()),
+                        Some(limiters.clone()),
                         async {
                             let mut cancellable = Box::pin(cancellable);
                             loop {
                                 tokio::select! {
                                     res = &mut cancellable => break Ok(res),
                                     _ = tokio::time::sleep(stall_window) => {
+                                        let shared_now = limiters.activity_count();
+                                        let shared_advanced = shared_now != last_shared;
+                                        last_shared = shared_now;
                                         let made_progress =
-                                            progress.swap(0, Ordering::AcqRel) > 0;
+                                            progress.swap(0, Ordering::AcqRel) > 0
+                                                || shared_advanced;
                                         if !made_progress || started.elapsed() >= max_total {
                                             break Err(());
                                         }
@@ -556,6 +562,10 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         Err(Error::Paused)
                     }
                     Err(()) => {
+                        log_file_stall_timeout(
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                            u64::try_from(stall_window.as_millis()).unwrap_or(u64::MAX),
+                        );
                         let has_pending = pending.lock().ok().is_some_and(|slot| slot.is_some());
                         if mode != StoreMode::Protected && !has_pending {
                             guard.armed = false;
@@ -629,6 +639,25 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         })
     }
 }
+fn file_stall_window(operation_seconds: f64) -> Duration {
+    let seconds = if operation_seconds < 5.0 {
+        operation_seconds
+    } else {
+        (operation_seconds * 4.0).clamp(operation_seconds, 60.0)
+    };
+    Duration::from_secs_f64(seconds)
+}
+
+#[cold]
+fn log_file_stall_timeout(elapsed_ms: u64, stall_window_ms: u64) {
+    tracing::warn!(
+        reason = "stall_window",
+        elapsed_ms,
+        stall_window_ms,
+        "secret media transfer timed out without progress"
+    );
+}
+
 struct OperationGuard<S: Storage + 'static, T: Transport> {
     manager: SecretChatManager<S, T>,
     id: Option<i32>,

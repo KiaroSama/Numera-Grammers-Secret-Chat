@@ -1,5 +1,9 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.0.3
+
+`v1.0.3` is 100% backward-compatible with `v1.0.2` (additive `AudioMetadata`, `sniff_audio_metadata`, and `sniff_audio_metadata_reader` exports only; no breaking API or storage changes). Production `WorkKind::File` transfers now share a manager-wide `TransferLimiters` activity counter and scale `stall_window` (`operation_seconds >= 5.0`) up to `60s` so slow links running `send_files_batch` do not falsely abort healthy files; stall aborts emit a cold zero-secret `tracing::warn!(reason = "stall_window", ...)`. Direct `MediaKind::Audio` sends in both `send_file` and `send_files_batch` auto-populate omitted or zero `title`, `performer`, `duration`, and (under `desktop-export`) embedded album cover art (`<= 320px`, `<= 20,000 B` JPEG) from ID3v2.2/2.3/2.4, MP3 Xing/Info/VBRI/CBR, FLAC, and MP4/M4A headers.
+
 ## Upgrading to v1.0.2
 
 `v1.0.2` is 100% backward-compatible with `v1.0.1` (no public API or storage changes). Multi-part uploads and downloads (`> 512 KiB`) now explicitly pass `TransferScope` into spawned `JoinSet` workers so stall-window progress heartbeats and global per-manager semaphores work reliably. Uploads pipeline disk reads, AES-IGE encryption, and MD5 hashing ahead of network RPCs, and downloads batch contiguous ready chunks into a single blocking decrypt/write turn. Routine `DurableIngress` warnings are rate-limited to once per 60 seconds (or per `256 KiB` ledger growth) with repeats logged at `debug`.

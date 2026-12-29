@@ -1,6 +1,6 @@
 # Numera Grammers Secret Chat architecture and contracts
 
-As of v1.0.2, the Cargo package is `numera-grammers-secret-chat` and Rust code imports `numera_grammers_secret_chat`. The library uses the caller-owned, vendored `Lonami/grammers` Layer 237 client and exposes typed end-to-end TL `types` and `enums` from the bundled schema. It has no Python or PyO3 runtime dependencies, and first-party Rust forbids `unsafe` code.
+As of v1.0.3, the Cargo package is `numera-grammers-secret-chat` and Rust code imports `numera_grammers_secret_chat`. The library uses the caller-owned, vendored `Lonami/grammers` Layer 237 client and exposes typed end-to-end TL `types` and `enums` from the bundled schema. It has no Python or PyO3 runtime dependencies, and first-party Rust forbids `unsafe` code.
 
 Cargo's `default = ["desktop-export"]` enables Telegram Desktop-compatible exports and native `mozjpeg` encoding. Use `default-features = false` for a pure-Rust headless build that needs no C toolchain. Enable `tools` to build the single maintenance CLI. See [Cargo feature separation](adr/0009-cargo-features-and-tool-separation.md) and [integration boundaries](integration-boundaries.md).
 

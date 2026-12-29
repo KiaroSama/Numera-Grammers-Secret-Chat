@@ -54,6 +54,7 @@ impl TransferConfig {
 pub(crate) struct TransferLimiters {
     upload: Arc<Semaphore>,
     download: Arc<Semaphore>,
+    activity: Arc<AtomicU64>,
 }
 
 /// Snapshot of the enclosing transfer's task-local config, progress counter,
@@ -71,7 +72,12 @@ impl TransferLimiters {
         Self {
             upload: Arc::new(Semaphore::new(cfg.upload_workers)),
             download: Arc::new(Semaphore::new(cfg.download_workers)),
+            activity: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn activity_count(&self) -> u64 {
+        self.activity.load(Ordering::Acquire)
     }
 }
 
@@ -169,6 +175,9 @@ pub(crate) async fn scope_transfer_with_limiters<F: Future>(
 pub fn note_transfer_progress() {
     let _ = ACTIVE_PROGRESS.try_with(|counter| {
         counter.fetch_add(1, Ordering::AcqRel);
+    });
+    let _ = ACTIVE_LIMITERS.try_with(|limiters| {
+        limiters.activity.fetch_add(1, Ordering::AcqRel);
     });
 }
 
@@ -293,5 +302,28 @@ mod tests {
         assert!(peak.load(Ordering::Acquire) <= 2);
         assert_eq!(limiters.upload.available_permits(), 2);
         assert_eq!(limiters.download.available_permits(), 3);
+    }
+
+    #[tokio::test]
+    async fn shared_limiter_activity_advances_across_scoped_tasks() {
+        let cfg = TransferConfig::default();
+        let limiters = TransferLimiters::new(cfg);
+        assert_eq!(limiters.activity_count(), 0);
+        let p1 = Arc::new(AtomicU64::new(0));
+        let p2 = Arc::new(AtomicU64::new(0));
+        scope_transfer_with_limiters(cfg, Arc::clone(&p1), Some(limiters.clone()), async {
+            note_transfer_progress();
+            note_transfer_progress();
+        })
+        .await;
+        assert_eq!(p1.load(Ordering::Acquire), 2);
+        assert_eq!(p2.load(Ordering::Acquire), 0);
+        assert_eq!(limiters.activity_count(), 2);
+        scope_transfer_with_limiters(cfg, Arc::clone(&p2), Some(limiters.clone()), async {
+            note_transfer_progress();
+        })
+        .await;
+        assert_eq!(p2.load(Ordering::Acquire), 1);
+        assert_eq!(limiters.activity_count(), 3);
     }
 }

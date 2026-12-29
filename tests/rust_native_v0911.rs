@@ -679,3 +679,94 @@ async fn voice_note_auto_sniffs_duration_and_waveform_when_zero() {
     assert!(audio.performer.is_none());
     assert_eq!(audio.waveform.as_ref().map(Vec::len), Some(63));
 }
+
+#[tokio::test]
+async fn audio_auto_sniffs_id3_tags_duration_and_cover_art() {
+    let (a, b, world, id) = established().await;
+    let got_b = collect(&b);
+
+    let mut png_cover = Vec::new();
+    #[cfg(feature = "desktop-export")]
+    {
+        let img = image::RgbImage::from_fn(24, 24, |x, y| {
+            image::Rgb([(x * 10) as u8, (y * 10) as u8, 180])
+        });
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_cover),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+    }
+    #[cfg(not(feature = "desktop-export"))]
+    png_cover.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
+
+    let make_frame = |fid: &[u8; 4], payload: &[u8]| {
+        let mut f = Vec::with_capacity(10 + payload.len());
+        f.extend_from_slice(fid);
+        f.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        f.extend_from_slice(&[0, 0]);
+        f.extend_from_slice(payload);
+        f
+    };
+    let mut frames = Vec::new();
+    frames.extend(make_frame(b"TIT2", b"\x00 Be To Madyoonam "));
+    frames.extend(make_frame(b"TPE1", b"\x00Moein "));
+    let mut apic = vec![0u8];
+    apic.extend_from_slice(b"image/png\0");
+    apic.push(3);
+    apic.push(0);
+    apic.extend_from_slice(&png_cover);
+    frames.extend(make_frame(b"APIC", &apic));
+
+    let s = frames.len() as u32;
+    let mut mp3 = vec![
+        b'I',
+        b'D',
+        b'3',
+        3,
+        0,
+        0,
+        ((s >> 21) & 0x7F) as u8,
+        ((s >> 14) & 0x7F) as u8,
+        ((s >> 7) & 0x7F) as u8,
+        (s & 0x7F) as u8,
+    ];
+    mp3.extend(frames);
+    mp3.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]); // MPEG1 L3 128 kbps 44.1 kHz
+    mp3.resize(mp3.len() + 128_000 / 8 * 4 - 4, 0); // 4s CBR
+
+    let opts = SendFileOptions {
+        kind: Some(MediaKind::Audio),
+        ..Default::default()
+    };
+    a.send_file(id, FileSource::bytes(mp3, "track.mp3").unwrap(), opts)
+        .await
+        .unwrap();
+
+    pump(&a, &b, &world).await;
+    let messages = got_b.lock().unwrap().clone();
+    assert_eq!(messages.len(), 1);
+    let Some(enums::DecryptedMessageMedia::Document(doc)) = &messages[0].media else {
+        panic!("expected document media for audio");
+    };
+    let audio = doc
+        .attributes
+        .iter()
+        .find_map(|attr| match attr {
+            enums::DocumentAttribute::Audio(a) => Some(a),
+            _ => None,
+        })
+        .expect("DocumentAttributeAudio");
+    assert!(!audio.voice);
+    assert_eq!(audio.duration, 4);
+    assert_eq!(audio.title.as_deref(), Some("Be To Madyoonam"));
+    assert_eq!(audio.performer.as_deref(), Some("Moein"));
+    #[cfg(feature = "desktop-export")]
+    {
+        assert!(!doc.thumb.is_empty());
+        assert!(doc.thumb.len() <= 20_000);
+        assert!(doc.thumb_w > 0 && doc.thumb_w <= 320);
+        assert!(doc.thumb_h > 0 && doc.thumb_h <= 320);
+    }
+}
