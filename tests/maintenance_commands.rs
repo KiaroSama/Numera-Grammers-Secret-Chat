@@ -292,3 +292,114 @@ fn generate_schema_rejects_malformed_or_duplicate_constructor_ids_without_replac
         assert_eq!(std::fs::read(&output_path).unwrap(), b"previous manifest");
     }
 }
+
+#[test]
+fn matrix_evidence_check_manifest_sync_and_cli_exit_codes() {
+    let bin = env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat");
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("manifest.json");
+    let list_ok = dir.path().join("list-ok.txt");
+    let list_drift = dir.path().join("list-drift.txt");
+    std::fs::write(
+        &manifest,
+        serde_json::json!({
+            "expected": [
+                "tests/sample.rs::alpha",
+                "tests/sample.rs::unix_only"
+            ],
+            "platform_excluded": {
+                "windows": ["tests/sample.rs::unix_only"]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &list_ok,
+        "Running tests/sample.rs (target/debug/deps/sample)\nalpha: test\n",
+    )
+    .unwrap();
+    let ok = Command::new(bin)
+        .args(["matrix-evidence", "--check-manifest-sync"])
+        .arg(&list_ok)
+        .arg("--current-manifest")
+        .arg(&manifest)
+        .args(["--os", "windows"])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "expected sync pass: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    std::fs::write(
+        &list_drift,
+        "Running tests/sample.rs (target/debug/deps/sample)\nbeta: test\n",
+    )
+    .unwrap();
+    let drift = Command::new(bin)
+        .args(["matrix-evidence", "--check-manifest-sync"])
+        .arg(&list_drift)
+        .arg("--current-manifest")
+        .arg(&manifest)
+        .args(["--os", "windows"])
+        .output()
+        .unwrap();
+    assert_eq!(drift.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&drift.stderr);
+    assert!(
+        stderr.contains("alpha") && stderr.contains("beta"),
+        "{stderr}"
+    );
+
+    // Bad CLI flag returns exit 2; position-independent --help/--version succeed everywhere.
+    let bad_flag = Command::new(bin)
+        .args(["matrix-evidence", "--bogus-flag"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_flag.status.code(), Some(2));
+    for subcommand in [
+        "prepare-sdk",
+        "generate-schema",
+        "migration-audit",
+        "check-test-matrix",
+        "matrix-evidence",
+    ] {
+        let help_after = Command::new(bin)
+            .args([subcommand, "--foo", "--help"])
+            .output()
+            .unwrap();
+        assert!(
+            help_after.status.success(),
+            "{subcommand} --foo --help must succeed"
+        );
+        let ver_after = Command::new(bin)
+            .args([subcommand, "--foo", "--version"])
+            .output()
+            .unwrap();
+        assert!(
+            ver_after.status.success(),
+            "{subcommand} --foo --version must succeed"
+        );
+    }
+
+    // prepare-sdk returns exit 1 on checksum failure and names the relative failing file.
+    let empty_src = dir.path().join("empty-src");
+    std::fs::create_dir(&empty_src).unwrap();
+    let out_dir = dir.path().join("sdk-out");
+    let log_dir = dir.path().join("logs");
+    let prep_err = Command::new(bin)
+        .env("NUMERA_LOG_DIR", &log_dir)
+        .args(["prepare-sdk", "--source"])
+        .arg(&empty_src)
+        .arg("--output")
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    assert_eq!(prep_err.status.code(), Some(1));
+    let prep_stderr = String::from_utf8_lossy(&prep_err.stderr);
+    assert!(
+        prep_stderr.contains("missing or unreadable upstream file:"),
+        "{prep_stderr}"
+    );
+}

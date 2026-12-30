@@ -6,33 +6,38 @@ use serde_json::Map;
 
 use crate::common::{Level, diagnostic, log};
 
-const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat check-test-matrix RECORDS --expect-legs N LEG [LEG ...] [--debug]\n\nValidates archived Python-baseline JUnit evidence and its declared live-test skips.\nThe current Rust CI matrix uses Cargo tests and does not produce this legacy evidence.";
+const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat check-test-matrix RECORDS --expect-legs N LEG [LEG ...] [--debug]\n\n[DEPRECATED] Validates archived Python-baseline JUnit evidence and its declared live-test skips.\nThe current Rust CI matrix uses Cargo tests and matrix-evidence; this subcommand is retained only for historical verification.";
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let collected: Vec<OsString> = args.collect();
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--version" | "-V")))
+    {
+        println!(
+            "Numera-Grammers-Secret-Chat check-test-matrix {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
+    }
+    let mut args = collected.into_iter();
     let Some(records_arg) = args.next() else {
         log(Level::Error, USAGE);
         return ExitCode::from(2);
     };
-    match records_arg.to_str().unwrap_or_default() {
-        "--help" | "-h" => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        "--version" | "-V" => {
-            println!(
-                "Numera-Grammers-Secret-Chat check-test-matrix {}",
-                env!("CARGO_PKG_VERSION")
-            );
-            return ExitCode::SUCCESS;
-        }
-        _ if records_arg.as_encoded_bytes().starts_with(b"-") => {
-            log(
-                Level::Error,
-                "Unrecognized argument; use --help for supported options",
-            );
-            return ExitCode::from(2);
-        }
-        _ => {}
+    if records_arg.as_encoded_bytes().starts_with(b"-") {
+        log(
+            Level::Error,
+            "Unrecognized argument; use --help for supported options",
+        );
+        return ExitCode::from(2);
     }
     let records_dir = PathBuf::from(records_arg);
     let mut expect_legs: Option<i64> = None;

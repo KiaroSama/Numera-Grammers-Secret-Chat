@@ -66,28 +66,37 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
 
 fn run_matrix_evidence(args: impl Iterator<Item = OsString>) -> ExitCode {
     let args = args.collect::<Vec<_>>();
-    if let [flag] = args.as_slice() {
-        match flag.to_str().unwrap_or_default() {
-            "--help" | "-h" => {
-                println!("{}", matrix_evidence::USAGE);
-                return ExitCode::SUCCESS;
-            }
-            "--version" | "-V" => {
-                println!(
-                    "Numera-Grammers-Secret-Chat matrix-evidence {}",
-                    env!("CARGO_PKG_VERSION")
-                );
-                return ExitCode::SUCCESS;
-            }
-            _ => {}
-        }
+    if args
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("{}", matrix_evidence::USAGE);
+        return ExitCode::SUCCESS;
+    }
+    if args
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--version" | "-V")))
+    {
+        println!(
+            "Numera-Grammers-Secret-Chat matrix-evidence {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
     }
     match matrix_evidence::run(args) {
         Ok(summary) => {
             diagnostic(Level::Info, summary, "Rust evidence checks passed");
             ExitCode::SUCCESS
         }
-        Err(error) => {
+        Err(matrix_evidence::CliError::Usage(error)) => {
+            diagnostic(
+                Level::Error,
+                format_args!("{error}"),
+                "Invalid matrix-evidence arguments",
+            );
+            ExitCode::from(2)
+        }
+        Err(matrix_evidence::CliError::Runtime(error)) => {
             diagnostic(
                 Level::Error,
                 format_args!("Rust matrix evidence rejected: {error}"),

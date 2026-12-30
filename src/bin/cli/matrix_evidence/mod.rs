@@ -10,6 +10,42 @@ mod coverage;
 pub use coverage::check_coverage;
 mod doctests;
 use doctests::check_doctests;
+pub mod sync;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CliError {
+    Usage(String),
+    Runtime(String),
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Usage(msg) | Self::Runtime(msg) => f.write_str(msg),
+        }
+    }
+}
+
+fn leg_os_family(leg: &str) -> Option<&'static str> {
+    if leg.contains("-windows-") {
+        Some("windows")
+    } else if leg.contains("-ubuntu-") || leg.contains("-linux-") {
+        Some("linux")
+    } else {
+        None
+    }
+}
+
+fn expand_excluded_key(key: &str) -> Vec<String> {
+    match key {
+        "windows" | "linux" => LEGS
+            .iter()
+            .filter(|leg| leg_os_family(leg) == Some(key))
+            .map(|leg| (*leg).to_owned())
+            .collect(),
+        other => vec![other.to_owned()],
+    }
+}
 pub const EXPECTED_CASES: usize = 1851;
 pub const SUPPLEMENTAL_CASES: [&str; 9] = [
     "unittests src/lib.rs::aes_ige::tests::decryption_rejects_partial_blocks - should panic",
@@ -88,10 +124,10 @@ pub struct Policy {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CurrentManifest {
-    expected: Vec<String>,
+pub(super) struct CurrentManifest {
+    pub(super) expected: Vec<String>,
     #[serde(default)]
-    platform_excluded: BTreeMap<String, BTreeSet<String>>,
+    pub(super) platform_excluded: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Policy {
@@ -117,20 +153,34 @@ impl Policy {
             .filter(|id| expected.contains(**id))
             .map(|id| (*id).to_owned())
             .collect();
+        let mut expanded_excluded: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (key, cases) in &manifest.platform_excluded {
+            let valid_key =
+                matches!(key.as_str(), "windows" | "linux") || LEGS.contains(&key.as_str());
+            if !valid_key
+                || !cases.is_subset(&expected)
+                || !cases.is_disjoint(&live)
+                || !cases.is_disjoint(&platform_ignored)
+            {
+                return Err(
+                    "Current Rust matrix manifest has invalid testcase or platform declarations"
+                        .into(),
+                );
+            }
+            for leg in expand_excluded_key(key) {
+                expanded_excluded
+                    .entry(leg)
+                    .or_default()
+                    .extend(cases.iter().cloned());
+            }
+        }
         if expected.len() != manifest.expected.len()
             || !live.is_subset(&expected)
             || expected.len() == live.len()
-            || manifest.platform_excluded.iter().any(|(leg, cases)| {
-                !LEGS.contains(&leg.as_str())
-                    || !cases.is_subset(&expected)
-                    || !cases.is_disjoint(&live)
-                    || !cases.is_disjoint(&platform_ignored)
-            })
             || expected.iter().any(|identity| {
                 !live.contains(identity)
                     && LEGS.iter().all(|leg| {
-                        manifest
-                            .platform_excluded
+                        expanded_excluded
                             .get(*leg)
                             .is_some_and(|cases| cases.contains(identity))
                     })
@@ -148,7 +198,7 @@ impl Policy {
                 .into_iter()
                 .collect(),
             optional: BTreeSet::new(),
-            excluded: manifest.platform_excluded,
+            excluded: expanded_excluded,
             supplemental: &[],
         })
     }
@@ -442,76 +492,125 @@ pub fn strip_ansi(text: &str) -> String {
     }
     output
 }
-pub(super) const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat matrix-evidence RECORDS [--manifest LEGACY_JSON | --current-manifest JSON] [--expect-legs N]\n       Numera-Grammers-Secret-Chat matrix-evidence --coverage LLVM_JSON\n       Numera-Grammers-Secret-Chat matrix-evidence --doctests RUSTDOC_LOG\n\nThe default is the bundled current executable inventory. Current JSON lists unique test identities in expected and, optionally, a platform_excluded object mapping leg names to cfg-absent identities. Declared live tests and the three Windows filesystem contract ignores remain collected and are verified separately. --manifest selects the historical migration inventory.";
+pub(super) const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat matrix-evidence RECORDS [--manifest LEGACY_JSON | --current-manifest JSON] [--expect-legs N]\n       Numera-Grammers-Secret-Chat matrix-evidence --coverage LLVM_JSON\n       Numera-Grammers-Secret-Chat matrix-evidence --doctests RUSTDOC_LOG\n       Numera-Grammers-Secret-Chat matrix-evidence --check-manifest-sync LIST_OUTPUT [--current-manifest JSON] [--os windows|linux]\n\nThe default is the bundled current executable inventory. Current JSON lists unique test identities in expected and, optionally, a platform_excluded object mapping OS family names (\"windows\", \"linux\") or exact leg names to cfg-absent identities. Declared live tests and the three Windows filesystem contract ignores remain collected and are verified separately. --manifest selects the historical migration inventory.";
 
-pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<String, String> {
+pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<String, CliError> {
     let mut directory = PathBuf::from("records");
     let mut have_directory = false;
     let mut manifest = None;
     let mut count = LEGS.len();
     let mut supplied = false;
     let mut current = true;
+    let mut sync_list: Option<PathBuf> = None;
+    let mut os_family: Option<String> = None;
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
         match arg.to_str().unwrap_or_default() {
             "--current-manifest" if manifest.is_none() => {
                 current = true;
-                manifest = Some(PathBuf::from(
-                    args.next().ok_or("--current-manifest requires a path")?,
-                ));
+                manifest = Some(PathBuf::from(args.next().ok_or_else(|| {
+                    CliError::Usage("--current-manifest requires a path".into())
+                })?));
+            }
+            "--check-manifest-sync" if !supplied => {
+                sync_list = Some(PathBuf::from(args.next().ok_or_else(|| {
+                    CliError::Usage("--check-manifest-sync requires a path (or - for stdin)".into())
+                })?));
+            }
+            "--os" if sync_list.is_some() && os_family.is_none() => {
+                let value = args
+                    .next()
+                    .and_then(|v| v.into_string().ok())
+                    .ok_or_else(|| CliError::Usage("--os requires windows or linux".into()))?;
+                if !matches!(value.as_str(), "windows" | "linux") {
+                    return Err(CliError::Usage("--os requires windows or linux".into()));
+                }
+                os_family = Some(value);
             }
             "--doctests" if !supplied => {
-                let path = args.next().ok_or("--doctests requires a log path")?;
+                let path = args
+                    .next()
+                    .ok_or_else(|| CliError::Usage("--doctests requires a log path".into()))?;
                 if args.next().is_some() {
-                    return Err("--doctests must be used alone with its log path".into());
+                    return Err(CliError::Usage(
+                        "--doctests must be used alone with its log path".into(),
+                    ));
                 }
-                let text = fs::read_to_string(path).map_err(|_| "Doctest log could not be read")?;
-                check_doctests(&text)?;
+                let text = fs::read_to_string(path)
+                    .map_err(|_| CliError::Runtime("Doctest log could not be read".into()))?;
+                check_doctests(&text).map_err(|msg| CliError::Runtime(msg.to_owned()))?;
                 return Ok("All four documentation modules passed a doctest".into());
             }
             "--coverage" if !supplied => {
-                let path = args.next().ok_or("--coverage requires a summary path")?;
+                let path = args
+                    .next()
+                    .ok_or_else(|| CliError::Usage("--coverage requires a summary path".into()))?;
                 if args.next().is_some() {
-                    return Err("--coverage must be used alone with its summary path".into());
+                    return Err(CliError::Usage(
+                        "--coverage must be used alone with its summary path".into(),
+                    ));
                 }
-                let bytes = fs::read(path).map_err(|_| "Coverage summary could not be read")?;
-                let root = std::env::current_dir()
-                    .map_err(|_| "Coverage source checkout is unavailable")?;
-                return check_coverage(&bytes, &root);
+                let bytes = fs::read(path)
+                    .map_err(|_| CliError::Runtime("Coverage summary could not be read".into()))?;
+                let root = std::env::current_dir().map_err(|_| {
+                    CliError::Runtime("Coverage source checkout is unavailable".into())
+                })?;
+                return check_coverage(&bytes, &root).map_err(CliError::Runtime);
             }
-            "--manifest" if manifest.is_none() => {
+            "--manifest" if manifest.is_none() && sync_list.is_none() => {
                 current = false;
-                manifest = Some(PathBuf::from(
-                    args.next().ok_or("--manifest requires a path")?,
-                ));
+                manifest =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        CliError::Usage("--manifest requires a path".into())
+                    })?));
             }
-            "--expect-legs" => {
+            "--expect-legs" if sync_list.is_none() => {
                 count = args
                     .next()
-                    .ok_or("--expect-legs requires a count")?
+                    .ok_or_else(|| CliError::Usage("--expect-legs requires a count".into()))?
                     .to_str()
                     .and_then(|value| value.parse().ok())
-                    .ok_or("invalid expected leg count")?
+                    .ok_or_else(|| CliError::Usage("invalid expected leg count".into()))?
             }
-            _ if !arg.as_encoded_bytes().starts_with(b"-") && !have_directory => {
+            _ if sync_list.is_none()
+                && !arg.as_encoded_bytes().starts_with(b"-")
+                && !have_directory =>
+            {
                 directory = arg.into();
                 have_directory = true;
             }
             _ => {
-                return Err(USAGE.into());
+                return Err(CliError::Usage(USAGE.into()));
             }
         }
         supplied = true;
     }
-    let manifest = if let Some(path) = manifest {
-        fs::read_to_string(path).map_err(|_| "Rust case manifest could not be read")?
+    let manifest_text = if let Some(path) = manifest {
+        fs::read_to_string(path)
+            .map_err(|_| CliError::Runtime("Rust case manifest could not be read".into()))?
     } else {
         include_str!("../../../../migration/current-rust-cases.json").to_owned()
     };
+    if let Some(list_path) = sync_list {
+        let list_text = if list_path == Path::new("-") {
+            use std::io::Read;
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|_| CliError::Runtime("Could not read cargo --list from stdin".into()))?;
+            buf
+        } else {
+            fs::read_to_string(list_path).map_err(|_| {
+                CliError::Runtime("Cargo --list output file could not be read".into())
+            })?
+        };
+        return sync::check_manifest_sync(&list_text, &manifest_text, os_family.as_deref())
+            .map_err(CliError::Runtime);
+    }
     let policy = if current {
-        Policy::current(&manifest)?
+        Policy::current(&manifest_text).map_err(CliError::Runtime)?
     } else {
-        Policy::from_manifest(&manifest)?
+        Policy::from_manifest(&manifest_text).map_err(CliError::Runtime)?
     };
-    check_matrix(&directory, &policy, count)
+    check_matrix(&directory, &policy, count).map_err(CliError::Runtime)
 }

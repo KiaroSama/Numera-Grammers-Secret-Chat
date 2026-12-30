@@ -107,6 +107,7 @@ fn current_matrix_rejects_platform_ignores_on_linux_and_absence_instead_of_ignor
     assert!(
         gate::run(arguments())
             .unwrap_err()
+            .to_string()
             .contains("skip declarations differ")
     );
     std::fs::write(linux, original).unwrap();

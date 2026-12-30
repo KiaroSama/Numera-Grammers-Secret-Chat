@@ -6,7 +6,26 @@ use crate::common::{Level, atomic, diagnostic, log};
 
 const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat generate-schema [--schema PATH] [--out JSON_PATH | --output RUST_PATH] [--check] [--debug]\n\nGenerates a deterministic constructor manifest (--out, the default) or a standalone Rust schema module (--output). Rust generation uses the bundled schema unless --schema is supplied and requires rustfmt on PATH. --check validates existing output without changing it.";
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let collected: Vec<OsString> = args.collect();
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--version" | "-V")))
+    {
+        println!(
+            "Numera-Grammers-Secret-Chat generate-schema {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
+    }
+    let mut args = collected.into_iter();
     let mut schema_path = PathBuf::from("schema/end-to-end.tl");
     let mut out_path = PathBuf::from("schema/secret_tl.generated.json");
     let mut check_only = false;
@@ -17,17 +36,6 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
 
     while let Some(arg) = args.next() {
         match arg.to_str().unwrap_or_default() {
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return ExitCode::SUCCESS;
-            }
-            "--version" | "-V" => {
-                println!(
-                    "Numera-Grammers-Secret-Chat generate-schema {}",
-                    env!("CARGO_PKG_VERSION")
-                );
-                return ExitCode::SUCCESS;
-            }
             "--debug" => debug = true,
             "--check" => check_only = true,
             "--schema" => {
@@ -186,13 +194,18 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
 
 fn generate_rust(source: &str, target: &std::path::Path, check: bool) -> ExitCode {
     use std::io::Write;
-    let result = (|| {
-        let mut input = tempfile::NamedTempFile::new().map_err(|_| ())?;
-        input.write_all(source.as_bytes()).map_err(|_| ())?;
-        input.flush().map_err(|_| ())?;
+    let result = (|| -> Result<bool, String> {
+        let mut input =
+            tempfile::NamedTempFile::new().map_err(|err| format!("temp schema file: {err}"))?;
+        input
+            .write_all(source.as_bytes())
+            .map_err(|err| format!("write temp schema: {err}"))?;
+        input
+            .flush()
+            .map_err(|err| format!("flush temp schema: {err}"))?;
         numera_grammers_secret_chat::schema_generator::Generator::default()
             .generate(input.path(), target, check)
-            .map_err(|_| ())
+            .map_err(|err| format!("{err}"))
     })();
     match result {
         Ok(true) => {
@@ -213,9 +226,10 @@ fn generate_rust(source: &str, target: &std::path::Path, check: bool) -> ExitCod
             );
             ExitCode::FAILURE
         }
-        Err(()) => {
-            log(
+        Err(reason) => {
+            diagnostic(
                 Level::Error,
+                format_args!("Rust schema generation failed: {reason}"),
                 "Rust schema generation failed; verify the output directory and rustfmt installation",
             );
             ExitCode::FAILURE

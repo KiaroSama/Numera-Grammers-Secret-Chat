@@ -21,26 +21,29 @@ struct Ledger {
 struct CurrentInventory {
     expected: BTreeSet<String>,
 }
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     const USAGE: &str = "Usage: Numera-Grammers-Secret-Chat migration-audit [--require-complete]\n\nInspect the archived Python-to-Rust migration ledger.";
-    let argument = args.next();
-    let require_complete = match (
-        argument.as_deref().and_then(std::ffi::OsStr::to_str),
-        args.next(),
-    ) {
-        (None, None) if argument.is_none() => false,
-        (Some("--require-complete"), None) => true,
-        (Some("--help" | "-h"), None) => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        (Some("--version" | "-V"), None) => {
-            println!(
-                "Numera-Grammers-Secret-Chat migration-audit {}",
-                env!("CARGO_PKG_VERSION")
-            );
-            return ExitCode::SUCCESS;
-        }
+    let collected: Vec<OsString> = args.collect();
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--version" | "-V")))
+    {
+        println!(
+            "Numera-Grammers-Secret-Chat migration-audit {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return ExitCode::SUCCESS;
+    }
+    let require_complete = match collected.as_slice() {
+        [] => false,
+        [flag] if flag.to_str() == Some("--require-complete") => true,
         _ => {
             log(Level::Error, USAGE);
             return ExitCode::from(2);
@@ -54,9 +57,10 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Err(_) => {
-            log(
+        Err(err) => {
+            crate::common::diagnostic(
                 Level::Error,
+                format_args!("The migration ledger is invalid: {err}"),
                 "The migration ledger is invalid; no parity result was recorded.",
             );
             ExitCode::FAILURE

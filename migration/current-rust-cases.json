@@ -59,6 +59,7 @@
     "tests/maintenance_commands.rs::generate_schema_preserves_preexisting_temporary_files",
     "tests/maintenance_commands.rs::generate_schema_rejects_malformed_or_duplicate_constructor_ids_without_replacing_output",
     "tests/maintenance_commands.rs::maintenance_commands_support_help_and_reject_unknown_options",
+    "tests/maintenance_commands.rs::matrix_evidence_check_manifest_sync_and_cli_exit_codes",
     "tests/manager_audit.rs::an_unrelated_chat_can_send_while_another_transport_call_waits",
     "tests/manager_audit.rs::cancellation_retains_the_reserved_frame_for_exact_retry",
     "tests/manager_audit.rs::concurrent_sends_wait_for_prior_transport_and_use_distinct_sequence_numbers",
@@ -2429,28 +2430,7 @@
     "unittests src/lib.rs::transport::grammers::tests::unchanged_key_preserves_operation_results"
   ],
   "platform_excluded": {
-    "rust-windows-2025-x86_64-1.101.0-release": [
-      "tests/archive_and_decode_limits.rs::archive_publish_rejects_symlink_destination",
-      "tests/archive_and_decode_limits.rs::autosave_read_and_pending_reject_symlink_leaves",
-      "tests/archive_and_decode_limits.rs::autosave_store_v4_rejects_world_readable_file_before_decryption",
-      "tests/archive_and_decode_limits.rs::export_thumbnail_and_direct_file_reject_symlinks",
-      "tests/ci_contract.rs::source_distribution_rejects_an_incomplete_source_inventory",
-      "tests/ci_contract.rs::source_distribution_rejects_tracked_cache_files_even_with_newlines_in_names",
-      "tests/ci_followup.rs::source_inventory::private_runtime_material_is_refused_even_when_force_added",
-      "tests/ci_followup.rs::source_inventory::public_environment_templates_remain_distributable",
-      "tests/parity_media_audit.rs::archive_refuses_escaping_media_and_output_symlinks_without_partial_files",
-      "tests/parity_thumbnail_resources.rs::archive_thumbnail_handles_a_normal_photo_with_bounded_memory",
-      "tests/parity_thumbnail_resources.rs::desktop_thumbnail_handles_a_normal_photo_with_bounded_memory",
-      "tests/parity_thumbnail_resources.rs::opt_in_budget_limits_decoded_jpeg_without_skipping_the_original",
-      "tests/parity_thumbnail_resources.rs::rich_thumbnail_handles_a_normal_photo_with_bounded_memory",
-      "tests/rust_ci_audit.rs::scanner::process::tests::excessive_output_and_hanging_children_fail_closed",
-      "tests/rust_ci_audit.rs::scanner::process::tests::failed_child_status_and_private_output_are_preserved",
-      "tests/rust_encrypted_manager_storage.rs::encrypted_file_storage_refuses_public_permissions_and_symlinks",
-      "tests/storage_audit.rs::persisted_encrypted_files_are_owner_only",
-      "tests/storage_audit.rs::staging_symlinks_never_overwrite_unrelated_files",
-      "unittests src/lib.rs::storage_file::tests::storage_file_rejects_symlink_open_with_o_nofollow"
-    ],
-    "rust-windows-11-arm-aarch64-1.101.0-release": [
+    "windows": [
       "tests/archive_and_decode_limits.rs::archive_publish_rejects_symlink_destination",
       "tests/archive_and_decode_limits.rs::autosave_read_and_pending_reject_symlink_leaves",
       "tests/archive_and_decode_limits.rs::autosave_store_v4_rejects_world_readable_file_before_decryption",

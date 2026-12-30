@@ -1,5 +1,5 @@
 //! Reproduce the bundled SDK supplement from a verified official source checkout.
-use crate::common::{Level, file_log};
+use crate::common::{Level, diagnostic, file_log};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -16,11 +16,11 @@ struct Upstream {
     revision: String,
     sha256: BTreeMap<String, String>,
 }
-fn verify(source: &Path) -> Result<(), ()> {
+fn verify(source: &Path) -> Result<(), String> {
     let manifest: Upstream = serde_json::from_str(include_str!(
         "../../../vendor/grammers/upstream-hashes.json"
     ))
-    .map_err(|_| ())?;
+    .map_err(|_| "upstream hash manifest is invalid".to_owned())?;
     if manifest.repository != "https://codeberg.org/Lonami/grammers"
         || manifest.revision.len() != 40
         || !manifest
@@ -29,11 +29,11 @@ fn verify(source: &Path) -> Result<(), ()> {
             .all(|byte| byte.is_ascii_hexdigit())
         || manifest.sha256.is_empty()
     {
-        return Err(());
+        return Err("upstream hash manifest metadata is invalid".to_owned());
     }
     verify_entries(source, &manifest.sha256)
 }
-fn verify_entries(source: &Path, entries: &BTreeMap<String, String>) -> Result<(), ()> {
+fn verify_entries(source: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
     for (name, expected) in entries {
         let mut path = source.to_path_buf();
         for component in Path::new(name).components() {
@@ -43,16 +43,17 @@ fn verify_entries(source: &Path, entries: &BTreeMap<String, String>) -> Result<(
                     if std::fs::symlink_metadata(&path)
                         .is_ok_and(|meta| meta.file_type().is_symlink())
                     {
-                        return Err(());
+                        return Err(format!("symlink encountered at {name}"));
                     }
                 }
                 std::path::Component::CurDir => {}
-                _ => return Err(()),
+                _ => return Err(format!("invalid relative manifest path: {name}")),
             }
         }
-        let bytes = std::fs::read(&path).map_err(|_| ())?;
+        let bytes = std::fs::read(&path)
+            .map_err(|_| format!("missing or unreadable upstream file: {name}"))?;
         if hex::encode(Sha256::digest(bytes)) != *expected {
-            return Err(());
+            return Err(format!("checksum mismatch for upstream file: {name}"));
         }
     }
     Ok(())
@@ -66,55 +67,67 @@ fn write_bundle(target: &Path) -> Result<(), ()> {
     }
     Ok(())
 }
-fn prepare(mut args: impl Iterator<Item = OsString>) -> Result<(), (&'static str, u8)> {
+fn prepare(args: impl Iterator<Item = OsString>) -> Result<(), (String, u8)> {
+    let collected: Vec<OsString> = args.collect();
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--help" | "-h")))
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    if collected
+        .iter()
+        .any(|arg| matches!(arg.to_str(), Some("--version" | "-V")))
+    {
+        println!(
+            "Numera-Grammers-Secret-Chat prepare-sdk {}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    let mut args = collected.into_iter();
     let mut source: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--help" | "-h") if source.is_none() && output.is_none() => {
-                println!("{USAGE}");
-                return Ok(());
-            }
-            Some("--version" | "-V") if source.is_none() && output.is_none() => {
-                println!(
-                    "Numera-Grammers-Secret-Chat prepare-sdk {}",
-                    env!("CARGO_PKG_VERSION")
-                );
-                return Ok(());
-            }
             Some("--source") if source.is_none() => {
-                source = Some(args.next().ok_or((USAGE, 2))?.into());
+                source = Some(args.next().ok_or((USAGE.to_owned(), 2))?.into());
             }
             Some("--output") if output.is_none() => {
-                output = Some(args.next().ok_or((USAGE, 2))?.into());
+                output = Some(args.next().ok_or((USAGE.to_owned(), 2))?.into());
             }
-            _ => return Err((USAGE, 2)),
+            _ => return Err((USAGE.to_owned(), 2)),
         }
     }
-    let source = source.ok_or(("The official upstream source is required", 2))?;
-    let output = output.ok_or(("A new output directory is required", 2))?;
-    verify(&source).map_err(|_| {
+    let source = source.ok_or(("The official upstream source is required".to_owned(), 2))?;
+    let output = output.ok_or(("A new output directory is required".to_owned(), 2))?;
+    verify(&source).map_err(|reason| {
         (
-            "The upstream source checksum does not match the pinned official revision",
-            2,
+            format!(
+                "The upstream source checksum does not match the pinned official revision ({reason})"
+            ),
+            1,
         )
     })?;
     file_log(Level::Info, "Verified the pinned upstream source checksums");
     if std::fs::symlink_metadata(&output).is_ok() {
-        return Err(("The output directory must not already exist", 2));
+        return Err(("The output directory must not already exist".to_owned(), 1));
     }
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|_| ("The SDK output could not be staged", 1))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|_| ("The SDK output could not be staged".to_owned(), 1))?;
     let stage = tempfile::Builder::new()
         .prefix(".prepared-grammers-")
         .tempdir_in(parent)
-        .map_err(|_| ("The SDK output could not be staged", 1))?;
-    write_bundle(stage.path()).map_err(|_| ("The SDK supplement could not be staged", 1))?;
+        .map_err(|_| ("The SDK output could not be staged".to_owned(), 1))?;
+    write_bundle(stage.path())
+        .map_err(|_| ("The SDK supplement could not be staged".to_owned(), 1))?;
     std::fs::rename(stage.path(), output)
-        .map_err(|_| ("The SDK output could not be committed", 1))?;
+        .map_err(|_| ("The SDK output could not be committed".to_owned(), 1))?;
     let _ = stage.keep();
     file_log(Level::Info, "Committed the SDK supplement");
     println!("Verified official grammers source and prepared the Rust SDK supplement.");
@@ -124,8 +137,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     match prepare(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, code)) => {
-            eprintln!("ERROR: {message}.");
-            file_log(Level::Error, format_args!("{message} exit_code={code}"));
+            diagnostic(Level::Error, message, "Failed to prepare SDK supplement");
             ExitCode::from(code)
         }
     }
