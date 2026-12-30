@@ -5,7 +5,7 @@
   "description": "Project source distribution hashes; local corrections are not unchanged upstream captures.",
   "baseline_manifest_sha256": "ddfd9ba70127bd6f76524a44cb4d060d45cf6d20cec7bb4d1ce96ec4e8214a34",
   "native_files_sha256": {
-    "README.md": "271c8e5691623dec0ea3a3810683f0174806cacaa746c42d60801e6313b9d1ec",
+    "README.md": "1d3e0ba0141e3f2f5abea31c1bb70d3390dc2ab85d2601bb95bf0b8452a054ac",
     "grammers-client/Cargo.toml": "9b8bb84993f3a2a2bccdba83dbb61645e8ed549c0a79d5e100bbb9665637d0a2",
     "grammers-client/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "grammers-client/LICENSE-MIT": "3dfe4aab7aa5676496afeee00d802d84c2bc44dfb7f3ba2338a7a8b65dfc9d9a",
@@ -89,7 +89,7 @@
     "grammers-session/src/storages/erased.rs": "a232551ed484999a2c70aec8bdc33fe5c1dca80e364cd3c20a5aa133bdf998c3",
     "grammers-session/src/storages/memory.rs": "98abaa184be97c0d9e7880a7de20bd1334ef3ec58f068e4e94405814834172c7",
     "grammers-session/src/storages/mod.rs": "8d8f6a9612d4a59a680aea50ed85fb51839e5f0c0e4bd3adf9e23e7979bc204e",
-    "grammers-session/src/storages/sqlite.rs": "a895033533fbca68d2a71726304424cbb6f6dea6132414b1f7d447c0a02bbe37",
+    "grammers-session/src/storages/sqlite.rs": "cdb2de0419e78afe243c7f843b595761a62fa73d36bd1f06fad50a92c324db94",
     "grammers-session/src/types.rs": "e308d484540caeeddffeeb72cb255cab2df8cf517bc6c483923502f6495ae13f",
     "grammers-session/src/updates.rs": "b0ba81c71263e7f6770276d7748f2c36b58b6e15a4badd81a62a01e15c94140e",
     "upstream-hashes.json": "ddfd9ba70127bd6f76524a44cb4d060d45cf6d20cec7bb4d1ce96ec4e8214a34"

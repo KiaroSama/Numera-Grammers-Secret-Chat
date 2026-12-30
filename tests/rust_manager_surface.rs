@@ -69,6 +69,8 @@ fn managed_module_exports_exact_native_contract() {
         "BoxFuture",
         "CoreSecretChatManager",
         "Event",
+        "ForwardFileOptions",
+        "InlineMediaOptions",
         "ManagerLimits",
         "MessageReceived",
         "Options",
@@ -84,6 +86,7 @@ fn managed_module_exports_exact_native_contract() {
         "TransferConfig",
         "TransientSecretChatManager",
         "Transport",
+        "Venue",
         "classify_invocation_error",
         "transport",
     ]

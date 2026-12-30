@@ -58,6 +58,11 @@ fn write_authenticated_json(path: &Path, magic: &[u8; 8], state: &Value) {
     raw.extend_from_slice(&nonce);
     raw.extend_from_slice(&ciphertext);
     std::fs::write(path, raw).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 #[test]
@@ -460,7 +465,17 @@ fn persisted_encrypted_files_are_owner_only() {
     let custody_path = dir.path().join("custody.enc");
     let mut store = CustodyStore::open_durable(&custody_path, KEY).unwrap();
     store.save_record(&custody(7, "owner")).unwrap();
+    assert_eq!(
+        std::fs::metadata(&custody_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
     std::fs::set_permissions(&custody_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store.save_record(&custody(8, "owner")).is_err());
+    std::fs::set_permissions(&custody_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     store.save_record(&custody(8, "owner")).unwrap();
     assert_eq!(
         std::fs::metadata(&custody_path)

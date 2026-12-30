@@ -566,7 +566,19 @@
         "path": "src/manager/runtime/tests.rs"
       },
       {
-        "path": "src/orchestration.rs"
+        "path": "src/orchestration/mod.rs"
+      },
+      {
+        "path": "src/orchestration/media.rs"
+      },
+      {
+        "path": "src/orchestration/autosave.rs"
+      },
+      {
+        "path": "src/orchestration/custody.rs"
+      },
+      {
+        "path": "src/orchestration/export.rs"
       },
       {
         "path": "src/orchestration/lifecycle.rs"

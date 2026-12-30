@@ -107,12 +107,12 @@ fn prepare(args: impl Iterator<Item = OsString>) -> Result<(), (String, u8)> {
             format!(
                 "The upstream source checksum does not match the pinned official revision ({reason})"
             ),
-            1,
+            2,
         )
     })?;
     file_log(Level::Info, "Verified the pinned upstream source checksums");
     if std::fs::symlink_metadata(&output).is_ok() {
-        return Err(("The output directory must not already exist".to_owned(), 1));
+        return Err(("The output directory must not already exist".to_owned(), 2));
     }
     let parent = output
         .parent()

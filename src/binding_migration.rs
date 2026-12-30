@@ -25,8 +25,10 @@ use crate::storage_file::{
 use crate::transport::compute_v2_authorization_identity;
 
 const CHAT_MAGIC: &[u8; 8] = b"KSCSTO01";
-const CUSTODY_MAGIC: &[u8; 8] = b"KSCCUS01";
-const INGRESS_MAGIC: &[u8; 8] = b"KSCING01";
+const CUSTODY_MAGIC_V1: &[u8; 8] = b"KSCCUS01";
+const CUSTODY_MAGIC: &[u8; 8] = b"KSCCUS02";
+const INGRESS_MAGIC_V1: &[u8; 8] = b"KSCING01";
+const INGRESS_MAGIC: &[u8; 8] = b"KSCING02";
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
@@ -275,7 +277,7 @@ pub fn migrate_chat_store_v1_to_v2(
     key: [u8; 32],
     proof: &BindingOwnershipProof,
 ) -> Result<MigrationSummary> {
-    migrate(path, key, proof, CHAT_MAGIC, |file, old, new| {
+    migrate(path, key, proof, CHAT_MAGIC, None, |file, old, new| {
         let new_aad = [CHAT_MAGIC.as_slice(), new.as_bytes()].concat();
         if let Some(current) = file.decode::<PersistedStoreSnapshot>(&new_aad)? {
             current.validate(new)?;
@@ -296,30 +298,45 @@ pub fn migrate_custody_store_v1_to_v2(
     key: [u8; 32],
     proof: &BindingOwnershipProof,
 ) -> Result<MigrationSummary> {
-    migrate(path, key, proof, CUSTODY_MAGIC, |file, old, new| {
-        let mut records: Vec<CustodyRecord> = file.require_decode(&[])?;
-        let owner = records
-            .first()
-            .ok_or_else(|| corrupt("empty custody snapshot does not establish ownership"))?
-            .owner_auth_id();
-        let already_migrated = binding_matches(owner, old, new)?;
-        let mut chat_ids = BTreeSet::new();
-        for record in &records {
-            record
-                .validate_persistence()
-                .map_err(|_| corrupt("invalid durable custody record"))?;
-            if !chat_ids.insert(record.chat_id()) || record.owner_auth_id() != owner {
-                return Err(corrupt("custody snapshot identities are inconsistent"));
+    migrate(
+        path,
+        key,
+        proof,
+        CUSTODY_MAGIC,
+        Some(CUSTODY_MAGIC_V1),
+        |file, old, new| {
+            let read_aad: &[u8] = if file.is_v2 {
+                CUSTODY_MAGIC.as_slice()
+            } else {
+                &[]
+            };
+            let mut records: Vec<CustodyRecord> = file.require_decode(read_aad)?;
+            let owner = records
+                .first()
+                .ok_or_else(|| corrupt("empty custody snapshot does not establish ownership"))?
+                .owner_auth_id();
+            let already_migrated = binding_matches(owner, old, new)?;
+            let mut chat_ids = BTreeSet::new();
+            for record in &records {
+                record
+                    .validate_persistence()
+                    .map_err(|_| corrupt("invalid durable custody record"))?;
+                if !chat_ids.insert(record.chat_id()) || record.owner_auth_id() != owner {
+                    return Err(corrupt("custody snapshot identities are inconsistent"));
+                }
             }
-        }
-        if already_migrated {
-            return Ok(None);
-        }
-        for record in &mut records {
-            record.owner_auth_id = new.to_owned();
-        }
-        Ok(Some((records.len(), file.encode(&records, &[])?)))
-    })
+            if already_migrated {
+                return Ok(None);
+            }
+            for record in &mut records {
+                record.owner_auth_id = new.to_owned();
+            }
+            Ok(Some((
+                records.len(),
+                file.encode(&records, CUSTODY_MAGIC.as_slice())?,
+            )))
+        },
+    )
 }
 
 /// Rebind an existing `EncryptedIngressStore` file without changing its replay
@@ -329,25 +346,41 @@ pub fn migrate_ingress_store_v1_to_v2(
     key: [u8; 32],
     proof: &BindingOwnershipProof,
 ) -> Result<MigrationSummary> {
-    migrate(path, key, proof, INGRESS_MAGIC, |file, old, new| {
-        let mut state: PersistedIngressState = file.require_decode(&[])?;
-        let already_migrated = binding_matches(&state.owner_auth_id, old, new)?;
-        let count = state
-            .validate_for_migration()
-            .map_err(|_| corrupt("invalid durable ingress snapshot"))?;
-        if already_migrated {
-            return Ok(None);
-        }
-        state.owner_auth_id = new.to_owned();
-        Ok(Some((count, file.encode(&state, &[])?)))
-    })
+    migrate(
+        path,
+        key,
+        proof,
+        INGRESS_MAGIC,
+        Some(INGRESS_MAGIC_V1),
+        |file, old, new| {
+            let read_aad: &[u8] = if file.is_v2 {
+                INGRESS_MAGIC.as_slice()
+            } else {
+                &[]
+            };
+            let mut state: PersistedIngressState = file.require_decode(read_aad)?;
+            let already_migrated = binding_matches(&state.owner_auth_id, old, new)?;
+            let count = state
+                .validate_for_migration()
+                .map_err(|_| corrupt("invalid durable ingress snapshot"))?;
+            if already_migrated {
+                return Ok(None);
+            }
+            state.owner_auth_id = new.to_owned();
+            Ok(Some((
+                count,
+                file.encode(&state, INGRESS_MAGIC.as_slice())?,
+            )))
+        },
+    )
 }
 
 fn migrate(
     path: &Path,
     key: [u8; 32],
     proof: &BindingOwnershipProof,
-    magic: &[u8; 8],
+    write_magic: &[u8; 8],
+    legacy_magic: Option<&[u8; 8]>,
     rebind: impl FnOnce(EncryptedSnapshot<'_>, &str, &str) -> Result<Option<(usize, Vec<u8>)>>,
 ) -> Result<MigrationSummary> {
     let key = Zeroizing::new(key);
@@ -372,15 +405,18 @@ fn migrate(
     let raw = read_private_store(&path)
         .map_err(|_| corrupt("failed to read the store for migration"))?
         .ok_or_else(|| corrupt("cannot migrate a missing store"))?;
-    let header_len = magic.len() + NONCE_LEN;
-    if raw.len() < header_len + TAG_LEN || !raw.starts_with(magic) {
+    let header_len = write_magic.len() + NONCE_LEN;
+    let is_v2 = raw.starts_with(write_magic);
+    let is_v1 = legacy_magic.is_some_and(|magic| raw.starts_with(magic));
+    if raw.len() < header_len + TAG_LEN || (!is_v2 && !is_v1) {
         return Err(corrupt("invalid store envelope for migration"));
     }
-    let nonce: [u8; NONCE_LEN] = raw[magic.len()..header_len]
+    let nonce: [u8; NONCE_LEN] = raw[write_magic.len()..header_len]
         .try_into()
         .map_err(|_| corrupt("invalid store nonce for migration"))?;
     let file = EncryptedSnapshot {
-        magic,
+        magic: write_magic,
+        is_v2,
         nonce,
         ciphertext: &raw[header_len..],
         cipher: Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key)),
@@ -408,6 +444,7 @@ fn migrate(
 
 struct EncryptedSnapshot<'a> {
     magic: &'a [u8; 8],
+    is_v2: bool,
     nonce: [u8; NONCE_LEN],
     ciphertext: &'a [u8],
     cipher: Aes256Gcm,

@@ -1,7 +1,5 @@
 use super::*;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 pub fn safe_file_name(value: &str) -> String {
     let name = value.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = name

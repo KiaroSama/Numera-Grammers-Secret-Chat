@@ -313,8 +313,13 @@ fn every_store_refuses_bad_proof_wrong_key_and_corrupt_ciphertext() -> TestResul
         (&ingress, migrate_ingress_store_v1_to_v2 as Migrate),
     ] {
         let old = fs::read(path)?;
+        assert!(matches!(
+            migrate(path, [0; 32], &good),
+            Err(SecretChatError::ParameterRejected { .. })
+        ));
+        assert_eq!(fs::read(path)?, old);
         for (key, proof) in [
-            ([0; 32], &good),
+            ([0x99; 32], &good),
             (STORE_KEY, &wrong_legacy),
             (STORE_KEY, &bad_user),
             (STORE_KEY, &bad_dc),

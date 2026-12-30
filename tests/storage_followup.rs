@@ -53,6 +53,11 @@ fn write_authenticated_ingress(path: &Path, plaintext: &[u8]) {
     envelope.extend_from_slice(&nonce);
     envelope.extend_from_slice(&ciphertext);
     std::fs::write(path, envelope).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 fn pending_record(order: i64) -> String {

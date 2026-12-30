@@ -61,11 +61,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             let _opening_payload = self.reserve_payload(Some(id), precharged)?;
             let protected = self.protocol(|p| Ok(p.mode()))? == StoreMode::Protected;
             let order = self.outbound(id)?;
-            let early_order = if protected {
-                Some(order.lock().await)
-            } else {
-                None
-            };
+            let _order = order.lock().await;
             self.ensure_binding().await?;
             let witness = self.witness(id)?;
             let prepared = self.prepare_media_source(id, source, options).await?;
@@ -84,15 +80,6 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 .unwrap_or(usize::MAX)
                 .saturating_add(known_options);
             let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
-            self.check_witness(id, witness)?;
-            self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
-            let key = FileKey::generate()?;
-            let uploaded = self.inner.transport.upload(&mut source, &key).await?;
-            let _late_order = if early_order.is_none() {
-                Some(order.lock().await)
-            } else {
-                None
-            };
             let _headroom = self.reserve_headroom(
                 id,
                 4,
@@ -100,6 +87,10 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     policy.frame_bytes.saturating_mul(8).saturating_add(16384)
                 }),
             )?;
+            self.check_witness(id, witness)?;
+            self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
+            let key = FileKey::generate()?;
+            let uploaded = self.inner.transport.upload(&mut source, &key).await?;
             self.check_witness(id, witness)?;
             self.retry_pending_locked(id).await?;
             self.rekey_if_due(id, witness.0).await?;
@@ -140,8 +131,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             self.save_sent_file(id, random_id, &effect.outgoing.body, source)
                 .await;
             self.transmit(effect, witness.0).await?;
-            drop(_late_order);
-            drop(early_order);
+            drop(_order);
             Ok(random_id)
         })
         .await

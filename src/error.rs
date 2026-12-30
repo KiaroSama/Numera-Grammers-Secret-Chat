@@ -32,7 +32,7 @@ pub enum Error {
     #[error("The secret chat has ended")]
     ChatClosed { chat_id: i32 },
     /// Returned when an operation requires a `Ready` chat but the chat is still establishing or paused.
-    /// Compare with [`Error::ChatNotSendable`], which additionally reports the current [`ChatState`].
+    /// Compare with [`Error::ChatNotSendable`], which additionally reports the current [`crate::chat::ChatState`].
     #[error("The secret chat is not ready")]
     ChatNotReady { chat_id: i32 },
     #[error("Operating-system randomness is unavailable")]
@@ -49,7 +49,7 @@ pub enum Error {
     DhParameters,
     #[error(transparent)]
     DhFailure(DhFailure),
-    /// Returned when a chat is not sendable, carrying its current [`ChatState`].
+    /// Returned when a chat is not sendable, carrying its current [`crate::chat::ChatState`].
     /// Compare with [`Error::ChatNotReady`], which omits the state.
     #[error("Secret chat {chat_id} is not ready ({state})")]
     ChatNotSendable {

@@ -440,6 +440,14 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                             self.protocol(|p| p.acknowledge_encryption_update(ready.id))?;
                             return Ok(());
                         }
+                        let Some(secret) = chat.handshake_secret.as_ref() else {
+                            self.close_local(
+                                ready.id,
+                                "the request was accepted by another device",
+                                false,
+                            )?;
+                            return Ok(());
+                        };
                         let binding_ok = ready.access_hash == chat.access_hash
                             && match (chat.state, chat.is_outbound) {
                                 (ChatState::Requested, true) => {
@@ -456,14 +464,6 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                             self.close(ready.id).await?;
                             return Err(Error::ChatState);
                         }
-                        let Some(secret) = chat.handshake_secret.as_ref() else {
-                            self.close_local(
-                                ready.id,
-                                "the request was accepted by another device",
-                                false,
-                            )?;
-                            return Ok(());
-                        };
                         let config = chat.dh.as_ref().ok_or(Error::DhParameters)?;
                         let dh = DhConfig::new(config.g, &config.prime)?;
                         let key = match dh.shared_key(&ready.g_a_or_b, secret).and_then(|key| {

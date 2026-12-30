@@ -260,11 +260,9 @@ impl SqliteSession {
         if path_ref != Path::new(":memory:") {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             if std::fs::symlink_metadata(path_ref).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                return Err(SqliteSessionError::Connection(
-                    libsql::Error::ConnectionFailed(
-                        "session database path must not be a symlink".into(),
-                    ),
-                ));
+                return Err(SqliteSessionError::Sql(libsql::Error::ConnectionFailed(
+                    "session database path must not be a symlink".into(),
+                )));
             }
             if !path_ref.exists() {
                 let file = std::fs::OpenOptions::new()
@@ -274,9 +272,7 @@ impl SqliteSession {
                     .mode(0o600)
                     .open(path_ref)
                     .map_err(|e| {
-                        SqliteSessionError::Connection(libsql::Error::ConnectionFailed(
-                            e.to_string(),
-                        ))
+                        SqliteSessionError::Sql(libsql::Error::ConnectionFailed(e.to_string()))
                     })?;
                 let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
             } else {
