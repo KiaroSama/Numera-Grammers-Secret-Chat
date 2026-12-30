@@ -148,3 +148,7 @@ pub(crate) fn auto_media_thumbnail(bytes: &[u8], metadata: &mut Metadata) {
         metadata.thumbnail_size = Some(size);
     }
 }
+
+#[cfg(test)]
+#[path = "thumb_tests.rs"]
+mod tests;

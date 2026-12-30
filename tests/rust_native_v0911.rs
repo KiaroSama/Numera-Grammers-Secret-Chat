@@ -367,7 +367,7 @@ impl Transport for SlowUploadTransport {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn v0911_pre_commit_upload_timeout_returns_transport_without_pausing_chat() {
     let (fake_a, fake_b) = Fake::pair();
     let store_a = TestStorage::default();
@@ -458,6 +458,8 @@ async fn v0911_pre_commit_upload_timeout_returns_transport_without_pausing_chat(
 
 #[test]
 fn v0911_multipart_sub_10mib_chunked_md5_matches_single_pass() {
+    use numera_grammers_secret_chat::files::decrypt_file;
+    use numera_grammers_secret_chat::media::md5_digest;
     use std::io::Read;
     let key = FileKey::new(&[0x55; 32], &[0xAA; 32]).unwrap();
     let payload: Vec<u8> = (0..(2 * 1024 * 1024 + 137))
@@ -471,23 +473,53 @@ fn v0911_multipart_sub_10mib_chunked_md5_matches_single_pass() {
         &key,
     )
     .unwrap();
-    // Re-encrypt in 512 KiB parts via EncryptingReader with fixed zero padding?
-    // Compare directly against single-pass chunking (same 512 KiB boundary as upload.rs).
-    let mut expected = Vec::new();
-    for chunk in full.chunks(512 * 1024) {
-        expected.extend_from_slice(chunk);
-    }
-    assert_eq!(expected.len(), full.len());
+    let full_md5 = md5_digest(&full);
+    let padding = vec![0x3Cu8; 16 - (payload.len() % 16)];
     let mut streamed = Vec::new();
     let mut reader = EncryptingReader::new_with_padding(
         Cursor::new(&payload),
         payload.len() as u64,
-        key,
-        vec![0u8; 16 - (payload.len() % 16)],
+        key.clone(),
+        padding.clone(),
     )
     .unwrap();
     reader.read_to_end(&mut streamed).unwrap();
+    let mut single_pass_det = Vec::new();
+    EncryptingReader::new_with_padding(
+        Cursor::new(&payload),
+        payload.len() as u64,
+        key.clone(),
+        padding,
+    )
+    .unwrap()
+    .read_to_end(&mut single_pass_det)
+    .unwrap();
+    let mut reassembled = Vec::with_capacity(streamed.len());
+    for chunk in streamed.chunks(512 * 1024) {
+        reassembled.extend_from_slice(chunk);
+    }
     assert_eq!(streamed.len(), full.len());
+    assert_ne!(full_md5, [0u8; 16]);
+    assert_eq!(reassembled, single_pass_det);
+    assert_eq!(md5_digest(&reassembled), md5_digest(&single_pass_det));
+    let mut decrypted = Vec::new();
+    decrypt_file(
+        &mut Cursor::new(&streamed),
+        &mut decrypted,
+        payload.len() as u64,
+        &key,
+    )
+    .unwrap();
+    assert_eq!(decrypted, payload);
+    let mut full_decrypted = Vec::new();
+    decrypt_file(
+        &mut Cursor::new(&full),
+        &mut full_decrypted,
+        payload.len() as u64,
+        &key,
+    )
+    .unwrap();
+    assert_eq!(full_decrypted, payload);
 }
 
 #[cfg(feature = "desktop-export")]
@@ -769,4 +801,6 @@ async fn audio_auto_sniffs_id3_tags_duration_and_cover_art() {
         assert!(doc.thumb_w > 0 && doc.thumb_w <= 320);
         assert!(doc.thumb_h > 0 && doc.thumb_h <= 320);
     }
+    #[cfg(not(feature = "desktop-export"))]
+    assert!(doc.thumb.is_empty());
 }

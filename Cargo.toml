@@ -218,6 +218,10 @@ name = "rust_ingress_prerequisite"
 required-features = ["tools"]
 
 [[test]]
+name = "rust_ingress_release"
+required-features = ["desktop-export"]
+
+[[test]]
 name = "rust_live_interop"
 required-features = ["desktop-export"]
 
@@ -288,6 +292,7 @@ proc-macro2 = "1"
 proptest = "1"
 # AST audits parse full files even without tools.
 syn = { version = "3", features = ["full", "visit"] }
+tokio = { version = "1.55.1", features = ["test-util"] }
 
 [build-dependencies]
 grammers-tl-gen = { version = "=0.12.0", git = "https://codeberg.org/Lonami/grammers.git", rev = "24326e69044e08bd66e6eb3175f65903be6d1a10" }

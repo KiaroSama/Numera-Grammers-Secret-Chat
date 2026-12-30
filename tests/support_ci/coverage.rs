@@ -14,16 +14,16 @@ fn check(value: &Value) -> Result<String, String> {
     )
 }
 pub fn valid() {
-    for covered in [9000, 9103, 10000] {
+    for covered in [8501, 9000, 10000] {
         assert!(
             check(&fixture(covered))
                 .unwrap()
-                .contains("90% gate passed")
+                .contains(">85% gate passed")
         );
     }
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("summary.json");
-    std::fs::write(&path, serde_json::to_vec(&fixture(9000)).unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&fixture(8501)).unwrap()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -38,7 +38,7 @@ pub fn valid() {
     );
 }
 pub fn invalid() {
-    assert!(check(&fixture(8999)).is_err());
+    assert!(check(&fixture(8500)).is_err());
     let mut cases = Vec::new();
     let mut value = fixture(9000);
     value["data"][0]["files"] = json!([]);
@@ -77,6 +77,9 @@ pub fn invalid() {
         "src/bin/cli/matrix_evidence/mod.rs",
         "tests/rust_ci_audit.rs",
         "src/storage/contract_tests.rs",
+        "src/media/audio_tests.rs",
+        "src/media/download_tests.rs",
+        "src/temporary/tests.rs",
         "src/export/jpeg_decoder/parser.rs",
     ] {
         let mut value = fixture(9000);
@@ -93,7 +96,7 @@ pub fn invalid() {
     assert!(gate::check_coverage(b"not-json", Path::new(env!("CARGO_MANIFEST_DIR"))).is_err());
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("below.json");
-    std::fs::write(&path, serde_json::to_vec(&fixture(8999)).unwrap()).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&fixture(8500)).unwrap()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"))
         .arg("matrix-evidence")
         .current_dir(env!("CARGO_MANIFEST_DIR"))

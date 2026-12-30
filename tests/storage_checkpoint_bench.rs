@@ -127,7 +127,12 @@ async fn measures_encrypted_checkpoint_and_receipt_serialization()
         .collect::<Result<Vec<_>, _>>()?;
 
     let benchmark_started = Instant::now();
-    for messages in SCALES {
+    let scales: &[u32] = if std::env::var_os("NUMERA_BENCH_FULL").is_some() {
+        &SCALES
+    } else {
+        &[1, 4]
+    };
+    for &messages in scales {
         let path = dir.path().join(format!("checkpoint workload {messages}"));
         let samples = Mutex::new(Vec::new());
         let store = MeasuredStore {

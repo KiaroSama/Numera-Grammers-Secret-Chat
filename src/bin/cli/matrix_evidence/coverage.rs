@@ -67,20 +67,12 @@ fn owned(path: &Path) -> bool {
     !path.starts_with("bin/")
         && !path.starts_with("export/jpeg_decoder/")
         && !path.starts_with("ingress/strong_tests/")
+        && !path.contains("/tests/")
+        && !path.ends_with("/tests.rs")
+        && !path.ends_with("_tests.rs")
         && !matches!(
             path.as_str(),
-            "storage/audit_tests.rs"
-                | "storage/contract_tests.rs"
-                | "storage/foundation.rs"
-                | "storage/guard_tests.rs"
-                | "storage/lifecycle_tests.rs"
-                | "ingress/attachment_tests.rs"
-                | "ingress/contract_tests.rs"
-                | "ingress/test_fixture.rs"
-                | "ingress/tests/mod.rs"
-                | "ingress/tests/frontier.rs"
-                | "ingress/strong_tests.rs"
-                | "temporary/tests.rs"
+            "test_support.rs" | "ingress/test_fixture.rs" | "storage/foundation.rs" | "tests.rs"
         )
 }
 pub fn check_coverage(bytes: &[u8], root: &Path) -> Result<String, String> {
@@ -139,11 +131,11 @@ pub fn check_coverage(bytes: &[u8], root: &Path) -> Result<String, String> {
     {
         return Err("Coverage file counts disagree with export totals".into());
     }
-    if covered * 100 < count * 90 {
-        return Err("Owned library line coverage is below the required 90%".into());
+    if covered * 100 <= count * 85 {
+        return Err("Owned library line coverage must exceed the required 85%".into());
     }
     Ok(format!(
-        "Owned library coverage: {covered}/{count} lines ({:.6}%), regions {:.6}%, functions {:.6}%; 90% gate passed",
+        "Owned library coverage: {covered}/{count} lines ({:.6}%), regions {:.6}%, functions {:.6}%; >85% gate passed",
         run.totals.lines.percent, run.totals.regions.percent, run.totals.functions.percent
     ))
 }

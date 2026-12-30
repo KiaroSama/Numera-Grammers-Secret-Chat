@@ -4,11 +4,12 @@
 use grammers_tl_types as tl;
 use numera_grammers_secret_chat::{
     dh::DhConfig,
+    enums,
     error::{Error, Result},
     files::{FileKey, encrypt_file},
     manager::{
-        BatchFileItem, Options, RpcFailure, SecretChatManager, SendFileOptions, Sent, Transport,
-        transport::BoxFuture,
+        BatchFileItem, Event, MessageReceived, Options, RpcFailure, SecretChatManager,
+        SendFileOptions, Sent, Transport, transport::BoxFuture,
     },
     media::{FileSource, MediaReference, SourceReader, TransferConfig},
     protocol::SendEffect,
@@ -195,11 +196,45 @@ impl Transport for FakeNet {
         effect: &'a SendEffect,
     ) -> BoxFuture<'a, std::result::Result<Sent, RpcFailure>> {
         Box::pin(async move {
-            self.shared
-                .lock()
-                .unwrap()
-                .sent_order
-                .push(effect.outgoing.random_id);
+            use grammers_tl_types::Deserializable;
+            let mut s = self.shared.lock().unwrap();
+            s.sent_order.push(effect.outgoing.random_id);
+            let peer = if self.user == 1001 { 2002 } else { 1001 };
+            let file = match effect
+                .outgoing
+                .file
+                .as_deref()
+                .and_then(|b| tl::enums::InputEncryptedFile::from_bytes(b).ok())
+            {
+                Some(tl::enums::InputEncryptedFile::Uploaded(f)) => {
+                    let sz = s.files.get(&f.id).map_or(0, Vec::len) as i64;
+                    let fp = *s.fingerprints.get(&f.id).unwrap_or(&f.key_fingerprint);
+                    tl::types::EncryptedFile {
+                        id: f.id,
+                        access_hash: 1,
+                        size: sz,
+                        dc_id: 2,
+                        key_fingerprint: fp,
+                    }
+                    .into()
+                }
+                _ => tl::enums::EncryptedFile::Empty,
+            };
+            let qts = s.sent_order.len() as i32;
+            s.updates.entry(peer).or_default().push_back(
+                tl::types::UpdateNewEncryptedMessage {
+                    message: tl::types::EncryptedMessage {
+                        random_id: effect.outgoing.random_id,
+                        chat_id: effect.chat_id,
+                        date: 12,
+                        bytes: effect.outgoing.frame.clone(),
+                        file,
+                    }
+                    .into(),
+                    qts,
+                }
+                .into(),
+            );
             Ok(Sent::default())
         })
     }
@@ -254,10 +289,32 @@ impl Transport for FakeNet {
     }
     fn download_bytes<'a>(
         &'a self,
-        _reference: &'a MediaReference,
-        _maximum: usize,
+        reference: &'a MediaReference,
+        maximum: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>>> {
-        Box::pin(async { Err(Error::Media) })
+        let shared = Arc::clone(&self.shared);
+        let reference = reference.clone();
+        Box::pin(async move {
+            let cipher = shared
+                .lock()
+                .unwrap()
+                .files
+                .get(&reference.file_id)
+                .cloned()
+                .ok_or(Error::Media)?;
+            let parts = reference.validate()?;
+            let mut out = Vec::new();
+            numera_grammers_secret_chat::files::decrypt_file(
+                &mut Cursor::new(&cipher),
+                &mut out,
+                parts.size,
+                &parts.key,
+            )?;
+            if out.len() > maximum {
+                return Err(Error::Media);
+            }
+            Ok(out)
+        })
     }
     fn download<'a>(
         &'a self,
@@ -320,6 +377,7 @@ async fn setup_pair(
     SecretChatManager<PolicyStorage, FakeNet>,
     SecretChatManager<MemoryStorage, FakeNet>,
     Arc<Mutex<Shared>>,
+    Arc<Mutex<Vec<MessageReceived>>>,
     i32,
 ) {
     let (ta, tb) = FakeNet::pair();
@@ -338,6 +396,15 @@ async fn setup_pair(
         "22".repeat(32),
         Options::default(),
     )
+    .unwrap();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let rx_sink = Arc::clone(&received);
+    b.on("MessageReceived", "collect", move |ev| {
+        if let Event::MessageReceived(msg) = ev {
+            rx_sink.lock().unwrap().push(*msg);
+        }
+        Ok(())
+    })
     .unwrap();
     a.start().await.unwrap();
     b.start().await.unwrap();
@@ -368,7 +435,7 @@ async fn setup_pair(
         let Some(u) = next else { break };
         a.handle_update(&u).await;
     }
-    (a, b, shared, created.id)
+    (a, b, shared, received, created.id)
 }
 
 #[test]
@@ -394,9 +461,9 @@ fn transfer_config_clamps_bounds() {
     assert_eq!(clamped.max_flood_wait_seconds, 120);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn send_files_batch_overlaps_uploads_and_preserves_strict_order() {
-    let (a, b, shared, id) = setup_pair(None).await;
+    let (a, b, shared, received, id) = setup_pair(None).await;
     a.set_transfer_config(TransferConfig {
         max_concurrent_transfers: 4,
         ..Default::default()
@@ -430,13 +497,37 @@ async fn send_files_batch_overlaps_uploads_and_preserves_strict_order() {
         "expected concurrent uploads within 2..=4, got {max_active}"
     );
     assert_eq!(shared.lock().unwrap().sent_order, ids);
+    loop {
+        let next = {
+            let mut s = shared.lock().unwrap();
+            s.updates.get_mut(&2002).and_then(VecDeque::pop_front)
+        };
+        let Some(u) = next else { break };
+        b.handle_update(&u).await;
+    }
+    let got = received.lock().unwrap().clone();
+    assert_eq!(got.len(), 6);
+    for (i, msg) in got.iter().enumerate() {
+        assert_eq!(msg.random_id, ids[i]);
+        let Some(types::DecryptedMessageMediaDocument { caption, .. }) =
+            msg.media.as_ref().and_then(|m| match m {
+                enums::DecryptedMessageMedia::Document(d) => Some(d),
+                _ => None,
+            })
+        else {
+            panic!("expected document at index {i}");
+        };
+        assert_eq!(caption, &format!("item-{i}"));
+        let bytes = b.receive_message_file(msg).await.unwrap();
+        assert_eq!(bytes, format!("payload-{i}").into_bytes());
+    }
     a.stop().await.unwrap();
     b.stop().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn save_files_concurrent_respects_semaphore_and_order() {
-    let (a, b, shared, id) = setup_pair(None).await;
+    let (a, b, shared, _received, id) = setup_pair(None).await;
     a.set_transfer_config(TransferConfig {
         max_concurrent_transfers: 3,
         ..Default::default()
@@ -510,7 +601,7 @@ async fn save_files_concurrent_respects_semaphore_and_order() {
     b.stop().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn progress_timeout_allows_slow_progress_and_stops_stalls() {
     let policy = RuntimePolicy {
         operation_seconds: 0.25,
@@ -521,7 +612,7 @@ async fn progress_timeout_allows_slow_progress_and_stops_stalls() {
         records: 1024,
         frame_bytes: 1024 * 1024,
     };
-    let (a, b, shared, id) = setup_pair(Some(policy)).await;
+    let (a, b, shared, _received, id) = setup_pair(Some(policy)).await;
     {
         let mut s = shared.lock().unwrap();
         s.progress_upload_steps = 5;
@@ -566,7 +657,7 @@ async fn large_disk_upload_and_single_permit_save_message_file() {
         records: 1024,
         frame_bytes: 1024 * 1024,
     };
-    let (a, b, shared, id) = setup_pair(Some(policy)).await;
+    let (a, b, shared, _received, id) = setup_pair(Some(policy)).await;
     let dir = tempfile::tempdir().unwrap();
     let big = dir.path().join("big.bin");
     // 1.5 MiB * 4 = 6 MiB > 4 MiB policy.bytes; must succeed via bounded streaming reservation.
@@ -638,7 +729,7 @@ async fn large_disk_upload_and_single_permit_save_message_file() {
 
 #[tokio::test]
 async fn batch_edge_cases_and_photo_sniffing() {
-    let (a, b, _shared, id) = setup_pair(None).await;
+    let (a, b, shared, received, id) = setup_pair(None).await;
     assert!(a.send_files_batch(id, Vec::new()).await.unwrap().is_empty());
     assert!(
         a.save_files_concurrent(Vec::new())
@@ -659,6 +750,28 @@ async fn batch_edge_cases_and_photo_sniffing() {
         .await
         .unwrap();
     assert_eq!(ids.len(), 1);
+    loop {
+        let next = {
+            let mut s = shared.lock().unwrap();
+            s.updates.get_mut(&2002).and_then(VecDeque::pop_front)
+        };
+        let Some(u) = next else { break };
+        b.handle_update(&u).await;
+    }
+    let mut photo_seen = false;
+    for msg in received.lock().unwrap().iter() {
+        if let Some(enums::DecryptedMessageMedia::Photo(p)) = &msg.media {
+            assert!(p.w > 0 && p.h > 0, "expected sniffed photo dims");
+            #[cfg(feature = "desktop-export")]
+            {
+                assert!(!p.thumb.is_empty() && p.thumb.len() <= 6000);
+                assert!(p.thumb_w > 0 && p.thumb_w <= 100);
+                assert!(p.thumb_h > 0 && p.thumb_h <= 100);
+            }
+            photo_seen = true;
+        }
+    }
+    assert!(photo_seen, "expected peer b to receive sniffed photo");
     a.stop().await.unwrap();
     b.stop().await.unwrap();
 }

@@ -201,7 +201,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn retries_transient_and_false_then_succeeds() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard: TransferGuard = Arc::new(|| Ok(()));
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::Acquire), 3);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn guard_aborts_flood_wait_sleep_promptly() {
         let flag = Arc::new(AtomicUsize::new(0));
         let f = Arc::clone(&flag);
@@ -242,11 +242,129 @@ mod tests {
                 Ok(())
             }
         });
-        let start = std::time::Instant::now();
+        let start = tokio::time::Instant::now();
         let err = sleep_guarded(Duration::from_secs(10), &guard)
             .await
             .expect_err("guard must abort sleep");
         assert!(matches!(err, Error::Authorization));
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn flood_wait_recovers_and_exhausts_after_cap() {
+        let guard: TransferGuard = Arc::new(|| Ok(()));
+        let cfg = TransferConfig {
+            part_retries: 0,
+            max_flood_wait_seconds: 10,
+            ..Default::default()
+        };
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let ok = crate::media::config::scope_transfer(
+            cfg,
+            Arc::clone(&progress),
+            invoke_part_with_retry(
+                &guard,
+                cfg,
+                move || {
+                    let n = c.fetch_add(1, Ordering::AcqRel);
+                    async move {
+                        if n < 3 {
+                            Err(rpc(420, "FLOOD_WAIT", Some(1)))
+                        } else {
+                            Ok(true)
+                        }
+                    }
+                },
+                |v| *v,
+            ),
+        )
+        .await
+        .expect("3 flood waits should recover");
+        assert!(ok);
+        assert_eq!(calls.load(Ordering::Acquire), 4);
+        assert!(progress.load(Ordering::Acquire) > 1);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let err = invoke_part_with_retry(
+            &guard,
+            cfg,
+            move || {
+                c.fetch_add(1, Ordering::AcqRel);
+                async { Err::<bool, _>(rpc(420, "FLOOD_WAIT", Some(1))) }
+            },
+            |v| *v,
+        )
+        .await
+        .expect_err("4th flood wait must exhaust");
+        assert_eq!(err, Error::Transport);
+        assert_eq!(calls.load(Ordering::Acquire), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exhausts_retries_across_false_rpc_dropped_io_and_bails_on_fatal() {
+        let guard: TransferGuard = Arc::new(|| Ok(()));
+        let cfg = TransferConfig {
+            part_retries: 2,
+            ..Default::default()
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let err = invoke_part_with_retry(
+            &guard,
+            cfg,
+            move || {
+                c.fetch_add(1, Ordering::AcqRel);
+                async { Ok::<bool, InvocationError>(false) }
+            },
+            |v| *v,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+        assert_eq!(calls.load(Ordering::Acquire), 3);
+
+        for make_err in [
+            || rpc(500, "INTERNAL", None),
+            || rpc(400, "TIMEOUT", None),
+            || InvocationError::Dropped("dropped"),
+            || InvocationError::Io(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "pipe")),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let c = Arc::clone(&calls);
+            let err = invoke_part_with_retry(
+                &guard,
+                cfg,
+                move || {
+                    c.fetch_add(1, Ordering::AcqRel);
+                    let e = make_err();
+                    async move { Err::<bool, _>(e) }
+                },
+                |v| *v,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err, Error::Transport);
+            assert_eq!(calls.load(Ordering::Acquire), 3);
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let err = invoke_part_with_retry(
+            &guard,
+            cfg,
+            move || {
+                c.fetch_add(1, Ordering::AcqRel);
+                async { Err::<bool, _>(rpc(400, "FILE_ID_INVALID", None)) }
+            },
+            |v| *v,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+        assert_eq!(calls.load(Ordering::Acquire), 1);
     }
 }

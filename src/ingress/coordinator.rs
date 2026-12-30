@@ -766,3 +766,7 @@ impl DurableIngress {
         core.persist(state, ledger)
     }
 }
+
+#[cfg(test)]
+#[path = "coordinator_diag_tests.rs"]
+mod diag_tests;

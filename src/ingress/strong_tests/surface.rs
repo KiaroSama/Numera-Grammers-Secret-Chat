@@ -253,6 +253,82 @@ pub(super) async fn forwarded_operations_preserve_durable_and_file_contracts() {
     }
     f.manager.acknowledge_delivery(8, received.seq_no).unwrap();
     assert!(f.manager.pending_deliveries(8).unwrap().is_empty());
+    // Cover transfer_config, batch helpers, geo/venue/contact, and external document actions.
+    let cfg = crate::media::TransferConfig {
+        upload_workers: 4,
+        download_workers: 4,
+        max_concurrent_transfers: 2,
+        ..Default::default()
+    };
+    f.manager.set_transfer_config(cfg).unwrap();
+    assert_eq!(f.manager.transfer_config(), cfg);
+    let batch_ids = f
+        .manager
+        .send_files_batch(
+            8,
+            vec![crate::manager::BatchFileItem {
+                source: crate::media::FileSource::bytes(b"batch-strong".to_vec(), "b.bin").unwrap(),
+                options: crate::manager::SendFileOptions::default(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch_ids.len(), 1);
+    let saved_batch = f
+        .manager
+        .save_files_concurrent(vec![(reference.clone(), output.join("batch-saved.bin"))])
+        .await
+        .unwrap();
+    assert_eq!(saved_batch.len(), 1);
+    assert_eq!(std::fs::read(&saved_batch[0]).unwrap(), content);
+    assert!(
+        f.manager
+            .send_geo_point(8, 35.6892, 51.3890, None)
+            .await
+            .is_ok()
+    );
+    assert!(
+        f.manager
+            .send_venue(
+                8,
+                35.6892,
+                51.3890,
+                "Square",
+                "Tehran",
+                "foursquare",
+                "v1",
+                None
+            )
+            .await
+            .is_ok()
+    );
+    assert!(
+        f.manager
+            .send_contact(8, "+15056456235", "Ada", "Lovelace", 1, None)
+            .await
+            .is_ok()
+    );
+    let ext = crate::types::DecryptedMessageMediaExternalDocument {
+        id: 77,
+        access_hash: 1,
+        date: 1,
+        mime_type: "image/webp".into(),
+        size: 4,
+        thumb: crate::enums::PhotoSize::Empty(crate::types::PhotoSizeEmpty { r#type: "t".into() }),
+        dc_id: 2,
+        attributes: Vec::new(),
+    };
+    assert!(
+        f.manager
+            .send_external_document(8, ext.clone(), None)
+            .await
+            .is_ok()
+    );
+    let _ = f.manager.receive_external_document(8, &ext, 16).await;
+    let _ = f
+        .manager
+        .save_external_document(8, &ext, &output.join("ext.bin"), 16)
+        .await;
     assert!(
         f.manager
             .start_auto_save_secret_chats(&output)
@@ -267,6 +343,7 @@ pub(super) async fn forwarded_operations_preserve_durable_and_file_contracts() {
     assert!(!f.manager.pause_status(8).unwrap().resumable);
     assert!(f.world.lock().unwrap().discards.is_empty());
     f.manager.stop().await.unwrap();
+    assert!(f.manager.set_transfer_config(cfg).is_err());
     assert!(
         f.manager
             .send_message(8, "after stop", None, None)

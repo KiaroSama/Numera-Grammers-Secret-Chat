@@ -11,6 +11,9 @@ pub struct Server {
     pub dh_mode: u8,
     pub discard_ok: bool,
     pub download: Vec<u8>,
+    pub short_get_file_offset: Option<i64>,
+    pub fail_get_file_offset: Option<(i64, &'static str)>,
+    pub reject_save_part: Option<i32>,
     pub files: BTreeMap<i64, Vec<u8>>,
     pub sent: Vec<(u32, i64, Vec<u8>)>,
     pub migrate: bool,
@@ -220,6 +223,9 @@ impl Server {
             }
             id if id == tl::functions::upload::SaveFilePart::CONSTRUCTOR_ID => {
                 let r = request!(tl::functions::upload::SaveFilePart);
+                if self.reject_save_part == Some(r.file_part) {
+                    return Ok(false.to_bytes());
+                }
                 let offset = usize::try_from(r.file_part).unwrap() * 512 * 1024;
                 let end = offset + r.bytes.len();
                 let file = self.files.entry(r.file_id).or_default();
@@ -248,8 +254,18 @@ impl Server {
                     return Err(rpc("FILE_MIGRATE_4"));
                 }
                 assert_eq!(dc, 4);
+                if let Some((target_off, name)) = self.fail_get_file_offset
+                    && r.offset == target_off
+                {
+                    self.fail_get_file_offset = None;
+                    return Err(rpc(name));
+                }
                 let start = (r.offset as usize).min(self.download.len());
-                let end = (start + r.limit as usize).min(self.download.len());
+                let mut end = (start + r.limit as usize).min(self.download.len());
+                if self.short_get_file_offset == Some(r.offset) && end > start + 16 {
+                    self.short_get_file_offset = None;
+                    end = start + 16;
+                }
                 boxed(&tl::types::upload::File {
                     r#type: tl::enums::storage::FileType::FileUnknown,
                     mtime: 1,

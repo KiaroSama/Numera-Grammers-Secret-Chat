@@ -178,6 +178,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
     }
     /// Update the active [`TransferConfig`], clamping every field to safe operational bounds.
     pub fn set_transfer_config(&self, config: crate::media::TransferConfig) -> Result<()> {
+        self.ready()?;
         self.inner.manager.set_transfer_config(config)
     }
     /// Upload multiple files concurrently outside the outbound lock, committing in strict `0..N` order.

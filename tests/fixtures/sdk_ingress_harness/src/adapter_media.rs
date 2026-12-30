@@ -122,5 +122,134 @@ pub async fn run(transport: &GrammersTransport, model: &Arc<Mutex<Server>>) {
             .await
             .is_err()
     );
-    assert_eq!(std::fs::read(path).unwrap(), plaintext);
+    assert_eq!(std::fs::read(&path).unwrap(), plaintext);
+
+    // Multi-chunk (5 chunks = 2.5 MiB) download, zeroizing buffer, and 0-byte edge case.
+    let multi_plain: Vec<u8> = (0..(5 * 512 * 1024)).map(|i| (i % 251) as u8).collect();
+    let mut multi_cipher = Vec::new();
+    encrypt_file(
+        &mut &multi_plain[..],
+        &mut multi_cipher,
+        multi_plain.len() as u64,
+        &key,
+    )
+    .unwrap();
+    let multi_ref = MediaReference::new(
+        7,
+        &tl::types::EncryptedFile {
+            id: 19,
+            access_hash: 99,
+            size: multi_cipher.len() as i64,
+            dc_id: 4,
+            key_fingerprint: key.fingerprint(),
+        },
+        &types::DecryptedMessageMediaDocument {
+            thumb: vec![],
+            thumb_w: 0,
+            thumb_h: 0,
+            mime_type: "application/octet-stream".into(),
+            size: multi_plain.len() as i64,
+            key: key.key().to_vec(),
+            iv: key.iv().to_vec(),
+            attributes: vec![],
+            caption: String::new(),
+        }
+        .into(),
+    )
+    .unwrap();
+    model.lock().unwrap().download = multi_cipher.clone();
+    let multi_path = dir.path().join("multi.bin");
+    Transport::download(transport, &multi_ref, &multi_path)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&multi_path).unwrap(), multi_plain);
+    let zeroized = Transport::download_bytes(transport, &multi_ref, multi_plain.len())
+        .await
+        .unwrap();
+    assert_eq!(zeroized, multi_plain);
+
+    // Mid-download short chunk and fatal RPC on chunk 2 fail cleanly without leaving temp files.
+    model.lock().unwrap().short_get_file_offset = Some(512 * 1024);
+    assert!(
+        Transport::download(transport, &multi_ref, &dir.path().join("short.bin"))
+            .await
+            .is_err()
+    );
+    assert!(!dir.path().join("short.bin").exists());
+    model.lock().unwrap().fail_get_file_offset = Some((2 * 512 * 1024, "FILE_ID_INVALID"));
+    assert!(
+        Transport::download(transport, &multi_ref, &dir.path().join("rpc-fail.bin"))
+            .await
+            .is_err()
+    );
+    assert!(!dir.path().join("rpc-fail.bin").exists());
+
+    // 0-byte download edge case.
+    let mut empty_cipher = Vec::new();
+    encrypt_file(&mut &[][..], &mut empty_cipher, 0, &key).unwrap();
+    let empty_ref = MediaReference::new(
+        7,
+        &tl::types::EncryptedFile {
+            id: 20,
+            access_hash: 99,
+            size: empty_cipher.len() as i64,
+            dc_id: 4,
+            key_fingerprint: key.fingerprint(),
+        },
+        &types::DecryptedMessageMediaDocument {
+            thumb: vec![],
+            thumb_w: 0,
+            thumb_h: 0,
+            mime_type: "application/octet-stream".into(),
+            size: 0,
+            key: key.key().to_vec(),
+            iv: key.iv().to_vec(),
+            attributes: vec![],
+            caption: String::new(),
+        }
+        .into(),
+    )
+    .unwrap();
+    model.lock().unwrap().download = empty_cipher;
+    assert!(
+        Transport::download_bytes(transport, &empty_ref, 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Happy-path external document download.
+    let ext_bytes = b"sticker-payload-bytes".to_vec();
+    model.lock().unwrap().download = ext_bytes.clone();
+    let ext_doc = types::DecryptedMessageMediaExternalDocument {
+        id: 55,
+        access_hash: 77,
+        date: 1,
+        mime_type: "image/webp".into(),
+        size: ext_bytes.len() as i32,
+        thumb: numera_grammers_secret_chat::enums::PhotoSize::Empty(types::PhotoSizeEmpty {
+            r#type: "t".into(),
+        }),
+        dc_id: 4,
+        attributes: vec![],
+    };
+    assert_eq!(
+        Transport::download_external_document(transport, &ext_doc, 1024)
+            .await
+            .unwrap(),
+        ext_bytes
+    );
+
+    // Multi-chunk upload (5 chunks) with SaveFilePart returning Ok(false) exhaustion.
+    model.lock().unwrap().reject_save_part = Some(2);
+    let mut failing_input = FileSource::bytes(multi_plain, "reject.bin")
+        .unwrap()
+        .open()
+        .unwrap();
+    assert!(
+        Transport::upload(transport, &mut failing_input, &key)
+            .await
+            .is_err()
+    );
+    model.lock().unwrap().reject_save_part = None;
 }

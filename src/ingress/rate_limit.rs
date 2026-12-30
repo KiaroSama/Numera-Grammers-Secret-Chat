@@ -91,4 +91,30 @@ mod tests {
         assert!(state.allow_ledger_shape(140, 500_000));
         assert!(state.allow_ledger_shape(200, 500_000));
     }
+
+    #[test]
+    fn monotonic_and_atomic_interval_handle_edges_and_contention() {
+        assert!(monotonic_secs_now() >= 1);
+        let last = AtomicU64::new(0);
+        assert!(allow_atomic_interval(&last, 50, 0));
+        assert!(allow_atomic_interval(&last, 50, 0));
+        assert!(!allow_atomic_interval(&last, 50, 60));
+        assert!(!allow_atomic_interval(&last, 109, 60));
+        assert!(allow_atomic_interval(&last, 110, 60));
+
+        let shared = std::sync::Arc::new(AtomicU64::new(0));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let s = std::sync::Arc::clone(&shared);
+                let b = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    b.wait();
+                    usize::from(allow_atomic_interval(&s, 200, 60))
+                })
+            })
+            .collect();
+        let winners: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        assert_eq!(winners, 1);
+    }
 }

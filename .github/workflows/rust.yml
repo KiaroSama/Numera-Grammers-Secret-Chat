@@ -469,6 +469,12 @@ jobs:
         shell: bash
         run: bash .github/scripts/fetch-locked-dependencies.sh
       - run: cargo check --locked --no-default-features --lib
+      - name: Run headless library and core integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --lib
+          cargo test --locked --no-default-features --test rust_native_v0911 --test concurrent_transfers_v100 --test batch_and_strong_transfers
       - name: Check headless target dependencies
         shell: bash
         run: |
@@ -537,23 +543,26 @@ jobs:
           done
           "$llvm_bin/llvm-cov" export --summary-only --format=text \
             --instr-profile="$RUNNER_TEMP/merged.profdata" \
-            --ignore-filename-regex='(^|/)(\.cargo/|rustc/|target/|vendor/|tests/|build\.rs$|src/bin/|src/test_support\.rs$|src/export/jpeg_decoder/|src/ingress/strong_tests/|src/ingress/(attachment_tests|bootstrap_tests|contract_tests|strong_replay_tests|test_fixture|tests|strong_tests)\.rs$|src/storage/(audit_tests|contract_tests|foundation|guard_tests|lifecycle_tests)\.rs$|src/temporary/tests\.rs$)' \
+            --ignore-filename-regex='(^|/)(\.cargo/|rustc/|target/|vendor/|tests/|build\.rs$|src/bin/|src/test_support\.rs$|src/export/jpeg_decoder/|src/ingress/strong_tests/|src/ingress/test_fixture\.rs$|src/storage/foundation\.rs$|src/.*/tests/|src/.*/tests\.rs$|src/.*_tests\.rs$)' \
             "${cov_args[@]}" -- "$GITHUB_WORKSPACE/src" > "$RUNNER_TEMP/coverage-raw.json"
           covered=$(jq -r '.data[0].totals.lines.covered' "$RUNNER_TEMP/coverage-raw.json")
           count=$(jq -r '.data[0].totals.lines.count' "$RUNNER_TEMP/coverage-raw.json")
           pct=$(jq -r '.data[0].totals.lines.percent | (. * 100 | round / 100)' "$RUNNER_TEMP/coverage-raw.json")
           log INFO "Owned library line coverage: ${covered}/${count} (${pct}%)"
-          printf '### Library line coverage\n\nOwned library lines: **%s/%s (%s%%)** (required: >85%%).\n' "$covered" "$count" "$pct" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Library line coverage\n\nOwned library lines: **%s/%s (%s%%)** (required: >85%%).\n\n' "$covered" "$count" "$pct" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.data[0].files | sort_by(.summary.lines.percent) | .[:15][] | "\(.summary.lines.percent | (. * 100 | round / 100))% (\(.summary.lines.covered)/\(.summary.lines.count)) \(.filename)"' "$RUNNER_TEMP/coverage-raw.json"
-          if (( covered * 100 <= count * 85 )); then
-            log ERROR "Owned library line coverage (${pct}%) must exceed 85%"
-            exit 1
-          fi
+          printf '#### src/ported/ coverage breakdown\n\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.data[0].files | map(select(.filename | contains("/src/ported/"))) | sort_by(.summary.lines.percent)[] | "- \(.summary.lines.percent | (. * 100 | round / 100))% (\(.summary.lines.covered)/\(.summary.lines.count)) \(.filename | split("/src/")[1])"' "$RUNNER_TEMP/coverage-raw.json" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p coverage-badge
           touch coverage-badge/.nojekyll
           badge_color=$(if (( covered * 100 > count * 85 )); then printf 'brightgreen'; else printf 'red'; fi)
           jq -n --arg msg "${pct}%" --arg color "$badge_color" '{schemaVersion: 1, label: "coverage", message: $msg, color: $color}' > coverage-badge/coverage-badge.json
-          log INFO "Generated live coverage badge: ${pct}%"
+          log INFO "Generated live coverage badge: ${pct}% (${badge_color})"
+          cargo run --locked --all-features --bin Numera-Grammers-Secret-Chat -- matrix-evidence --coverage "$RUNNER_TEMP/coverage-raw.json"
+          if (( covered * 100 <= count * 85 )); then
+            log ERROR "Owned library line coverage (${pct}%) must exceed 85%"
+            exit 1
+          fi
       - name: Upload live coverage badge artifact for GitHub Pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

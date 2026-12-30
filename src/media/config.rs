@@ -276,11 +276,13 @@ mod tests {
         let limiters = TransferLimiters::new(cfg);
         let active = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
         let mut set = tokio::task::JoinSet::new();
-        for _ in 0..8 {
+        for i in 0..8 {
             let limiters = limiters.clone();
             let active = Arc::clone(&active);
             let peak = Arc::clone(&peak);
+            let barrier = Arc::clone(&barrier);
             set.spawn(async move {
                 let progress = Arc::new(AtomicU64::new(0));
                 scope_transfer_with_limiters(cfg, progress, Some(limiters), async {
@@ -290,15 +292,18 @@ mod tests {
                     let _permit = up.acquire_owned().await.expect("permit");
                     let now = active.fetch_add(1, Ordering::AcqRel) + 1;
                     peak.fetch_max(now, Ordering::AcqRel);
-                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                    if i < 2 {
+                        barrier.wait().await;
+                    } else {
+                        tokio::task::yield_now().await;
+                    }
                     active.fetch_sub(1, Ordering::AcqRel);
                 })
                 .await;
             });
         }
         while set.join_next().await.is_some() {}
-        assert!(peak.load(Ordering::Acquire) <= 2);
-        assert!(peak.load(Ordering::Acquire) >= 1);
+        assert_eq!(peak.load(Ordering::Acquire), 2);
         assert_eq!(limiters.upload.available_permits(), 2);
         assert_eq!(limiters.download.available_permits(), 3);
     }
@@ -314,14 +319,16 @@ mod tests {
         let limiters = TransferLimiters::new(cfg);
         let active = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
         scope_transfer_with_limiters(cfg, Arc::clone(&progress), Some(limiters.clone()), async {
             let captured = capture_transfer_scope();
             assert!(captured.is_some());
             let mut set = tokio::task::JoinSet::new();
-            for _ in 0..6 {
+            for i in 0..6 {
                 let scope = captured.clone();
                 let active = Arc::clone(&active);
                 let peak = Arc::clone(&peak);
+                let barrier = Arc::clone(&barrier);
                 set.spawn(scope_captured(scope, async move {
                     let up = current_upload_part_semaphore()
                         .expect("spawned worker must inherit upload limiter");
@@ -330,7 +337,11 @@ mod tests {
                     let _permit = up.acquire_owned().await.expect("permit");
                     let now = active.fetch_add(1, Ordering::AcqRel) + 1;
                     peak.fetch_max(now, Ordering::AcqRel);
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    if i < 2 {
+                        barrier.wait().await;
+                    } else {
+                        tokio::task::yield_now().await;
+                    }
                     note_transfer_progress();
                     active.fetch_sub(1, Ordering::AcqRel);
                 }));
@@ -341,7 +352,7 @@ mod tests {
         })
         .await;
         assert_eq!(progress.load(Ordering::Acquire), 6);
-        assert!(peak.load(Ordering::Acquire) <= 2);
+        assert_eq!(peak.load(Ordering::Acquire), 2);
         assert_eq!(limiters.upload.available_permits(), 2);
         assert_eq!(limiters.download.available_permits(), 3);
     }

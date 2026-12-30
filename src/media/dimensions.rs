@@ -100,3 +100,51 @@ fn sniff_webp(bytes: &[u8]) -> Option<(i32, i32)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sniffs_webp_vp8_vp8l_and_rejects_bad_signatures() {
+        let mut vp8 = vec![0u8; 30];
+        vp8[0..4].copy_from_slice(b"RIFF");
+        vp8[8..12].copy_from_slice(b"WEBP");
+        vp8[12..16].copy_from_slice(b"VP8 ");
+        vp8[23..26].copy_from_slice(&[0x9D, 0x01, 0x2A]);
+        vp8[26..28].copy_from_slice(&640u16.to_le_bytes());
+        vp8[28..30].copy_from_slice(&480u16.to_le_bytes());
+        assert_eq!(sniff_image_dimensions(&vp8), Some((640, 480)));
+        vp8[23] = 0x00;
+        assert_eq!(sniff_image_dimensions(&vp8), None);
+
+        let mut vp8l = vec![0u8; 30];
+        vp8l[0..4].copy_from_slice(b"RIFF");
+        vp8l[8..12].copy_from_slice(b"WEBP");
+        vp8l[12..16].copy_from_slice(b"VP8L");
+        vp8l[20] = 0x2F;
+        let bits = (319u32) | (239u32 << 14);
+        vp8l[21..25].copy_from_slice(&bits.to_le_bytes());
+        assert_eq!(sniff_image_dimensions(&vp8l), Some((320, 240)));
+        vp8l[20] = 0x00;
+        assert_eq!(sniff_image_dimensions(&vp8l), None);
+    }
+
+    #[test]
+    fn sniffs_progressive_jpeg_past_restart_markers_and_caps_dimension() {
+        // SOI + RST0 (standalone) + APP0 (len 4) + SOF2 (progressive, 100x200)
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xD0, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC2, 0x00, 0x0B,
+            0x08, 0x00, 0xC8, 0x00, 0x64, 0x01, 0x01, 0x11, 0x00,
+        ];
+        assert_eq!(sniff_image_dimensions(&jpeg), Some((100, 200)));
+
+        // PNG with width > MAX_DIMENSION (32_769) is rejected.
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&32_769u32.to_be_bytes());
+        png[20..24].copy_from_slice(&100u32.to_be_bytes());
+        assert_eq!(sniff_image_dimensions(&png), None);
+    }
+}
