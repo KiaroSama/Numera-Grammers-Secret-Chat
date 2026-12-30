@@ -131,7 +131,7 @@ impl Dispatcher {
         {
             return Err(Error::ChatState);
         }
-        let mut handlers = self.handlers.lock().map_err(|_| Error::ChatState)?;
+        let mut handlers = self.handlers.lock().map_err(|_| Error::Storage)?;
         if self.protected.load(Ordering::Acquire) {
             if matches!(&callback, Callback::Sync(_) | Callback::Task { .. }) {
                 return Err(Error::MediaField { field: "handler" });

@@ -1,6 +1,10 @@
 # Bounded custody mode
 
-`Numera Grammers Secret Chat` implements bounded custody through [custody/mod.rs](../src/custody/mod.rs) (`CustodyRecord`, `CustodyStore`, `StoreCustodyLimits`) and [runtime_modes/mod.rs](../src/runtime_modes/mod.rs) (`BoundedSecretChatManager`).
+`Numera Grammers Secret Chat` implements bounded custody through the primary
+`custody::CustodyStorage` / `CustodyLimits` / `PauseReason` API in
+[custody/mod.rs](../src/custody/mod.rs) alongside the compatibility
+`CustodyRecord`, `CustodyStore`, `StoreCustodyLimits`, and
+[runtime_modes/mod.rs](../src/runtime_modes/mod.rs) (`BoundedSecretChatManager`).
 
 ## Data model and limits
 

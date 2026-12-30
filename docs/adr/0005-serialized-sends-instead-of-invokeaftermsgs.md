@@ -28,4 +28,4 @@ bytes and `random_id` (`outbox._send`, `outbox.retry_pending`), and again at `st
 
 ## Rust implementation note
 
-The [manager's send and retry path](../../src/manager/conversation.rs) retains ciphertext and its `random_id` in a [protocol checkpoint](../../src/protocol/machine.rs) before transport.
+The [manager's send and retry path](../../src/manager/conversation.rs) retains ciphertext and its `random_id` in a [protocol checkpoint](../../src/protocol/machine.rs) before transport. `send_files_batch` uploads file parts concurrently and then commits and transmits each encrypted message in strict input order under the same serialized chat lock.

@@ -2375,6 +2375,7 @@
     "unittests src/lib.rs::runtime_modes::modes::event_retention_tests::public_ram_manager_preserves_all_consumer_event_categories",
     "unittests src/lib.rs::runtime_modes::modes::event_retention_tests::transient_wrapper_does_not_retain_inaccessible_ram_events",
     "unittests src/lib.rs::runtime_modes::tests::durable_publication_does_not_retain_inaccessible_ram_events",
+    "unittests src/lib.rs::schema_tl::tests::parses_end_to_end_tl_without_duplicate_constructor_ids",
     "unittests src/lib.rs::storage::audit_tests::delete_failure_rollback",
     "unittests src/lib.rs::storage::audit_tests::detached_record_and_retention_file",
     "unittests src/lib.rs::storage::audit_tests::detached_record_and_retention_memory",

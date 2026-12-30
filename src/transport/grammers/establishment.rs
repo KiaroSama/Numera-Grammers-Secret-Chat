@@ -276,29 +276,55 @@ impl EstablishmentTransport for GrammersTransport {
             };
             let data = std::sync::Arc::new(ciphertext);
             // Upload part 0 first so binding failures abort before concurrent fan-out.
-            upload_part_guarded(&self.client, &data, &guard, config, id, 0, parts, is_big).await?;
+            let part_args = UploadPartArgs {
+                client: &self.client,
+                data: &data,
+                guard: &guard,
+                config,
+                file_id: id,
+                file_total_parts: parts,
+                is_big,
+            };
+            upload_part_guarded(part_args, 0).await?;
             if parts > 1 {
                 let total = parts as usize;
                 let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
                 let workers = (total - 1).min(config.upload_workers);
+                let scope = crate::media::capture_transfer_scope();
                 let mut set = tokio::task::JoinSet::new();
                 for _ in 0..workers {
                     let next = std::sync::Arc::clone(&next);
                     let client = self.client.clone();
                     let data = std::sync::Arc::clone(&data);
                     let guard = std::sync::Arc::clone(&guard);
-                    set.spawn(async move {
+                    let scope = scope.clone();
+                    set.spawn(crate::media::scope_captured(scope, async move {
+                        let sem = crate::media::current_upload_part_semaphore();
                         loop {
                             let part = next.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                             if part >= total {
                                 return Ok::<(), SecretChatError>(());
                             }
-                            upload_part_guarded(
-                                &client, &data, &guard, config, id, part, parts, is_big,
-                            )
-                            .await?;
+                            let _permit = match &sem {
+                                Some(s) => Some(
+                                    s.acquire()
+                                        .await
+                                        .map_err(|_| rejected(None, "upload limiter closed"))?,
+                                ),
+                                None => None,
+                            };
+                            let args = UploadPartArgs {
+                                client: &client,
+                                data: &data,
+                                guard: &guard,
+                                config,
+                                file_id: id,
+                                file_total_parts: parts,
+                                is_big,
+                            };
+                            upload_part_guarded(args, part).await?;
                         }
-                    });
+                    }));
                 }
                 while let Some(joined) = set.join_next().await {
                     match joined {
@@ -513,17 +539,26 @@ fn input_upload(
     .into())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn upload_part_guarded(
-    client: &grammers_client::Client,
-    data: &[u8],
-    guard: &crate::media::TransferGuard,
+struct UploadPartArgs<'a> {
+    client: &'a grammers_client::Client,
+    data: &'a [u8],
+    guard: &'a crate::media::TransferGuard,
     config: crate::media::TransferConfig,
     file_id: i64,
-    part: usize,
     file_total_parts: i32,
     is_big: bool,
-) -> Result<(), SecretChatError> {
+}
+
+async fn upload_part_guarded(args: UploadPartArgs<'_>, part: usize) -> Result<(), SecretChatError> {
+    let UploadPartArgs {
+        client,
+        data,
+        guard,
+        config,
+        file_id,
+        file_total_parts,
+        is_big,
+    } = args;
     let start = part * PART_SIZE;
     let end = (start + PART_SIZE).min(data.len());
     let bytes = data[start..end].to_vec();

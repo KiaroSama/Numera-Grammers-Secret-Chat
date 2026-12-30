@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::storage::RuntimePolicy;
 #[path = "../../../tests/support_manager/callback_permit_0537.rs"]
 mod callback_permit_review;
 #[path = "../../../tests/support_manager/runtime_review.rs"]

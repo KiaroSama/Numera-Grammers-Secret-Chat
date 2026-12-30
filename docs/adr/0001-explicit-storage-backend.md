@@ -30,4 +30,4 @@ the in-memory chat back with it. Transactions are synchronous and never span a n
 
 ## Rust implementation note
 
-The accepted decision maps to [the `Storage` contract](../../src/storage.rs) and [the separate encrypted backend](../../src/storage_backend/mod.rs). `storage::FileStorage` writes plaintext JSON; the backend module's `FileStorage` and `ProtectedFileStorage` encrypt their records.
+The accepted decision maps to [the `Storage` contract](../../src/storage.rs) and [the separate encrypted backend](../../src/storage_backend/mod.rs). `storage::FileStorage` writes plaintext JSON; `storage::EncryptedFileStorage` is the encrypted manager backend, and the compatibility backend module's `FileStorage` and `ProtectedFileStorage` also encrypt their records.

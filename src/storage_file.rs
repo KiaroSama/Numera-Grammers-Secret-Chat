@@ -263,6 +263,30 @@ fn replace_with(
         })
 }
 
+/// Atomically write `bytes` into `target` using a private sibling temp file and fsync.
+pub(crate) fn atomic_write_temp(
+    target: &Path,
+    prefix: &str,
+    bytes: &[u8],
+    before_persist: impl FnOnce() -> crate::error::Result<()>,
+) -> crate::error::Result<PathBuf> {
+    use std::io::Write;
+    let absolute = std::path::absolute(target).map_err(|_| crate::error::Error::Storage)?;
+    let parent = absolute.parent().ok_or(crate::error::Error::Storage)?;
+    crate::temporary::cleanup(parent, prefix);
+    let mut temp = crate::temporary::create(parent, prefix)?;
+    temp.write_all(bytes)
+        .map_err(|_| crate::error::Error::Storage)?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| crate::error::Error::Storage)?;
+    before_persist()?;
+    temp.persist(&absolute)
+        .map_err(|_| crate::error::Error::Storage)?;
+    sync_parent(parent).map_err(|_| crate::error::Error::Storage)?;
+    Ok(absolute)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,5 @@
 use super::*;
 use crate::{media::validate_external_document, storage::Operation};
-use std::io::Write;
 
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
     async fn send_inline_media(
@@ -218,21 +217,18 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         if cancelled.load(Ordering::Acquire) {
                             return Err(Error::ManagerStopping);
                         }
-                        let absolute = std::path::absolute(&target).map_err(|_| Error::Storage)?;
-                        let parent = absolute.parent().ok_or(Error::Storage)?;
-                        crate::temporary::cleanup(parent, ".secret-chat-ext-");
-                        let mut temp = crate::temporary::create(parent, ".secret-chat-ext-")?;
-                        temp.write_all(&bytes).map_err(|_| Error::Storage)?;
-                        temp.as_file().sync_all().map_err(|_| Error::Storage)?;
-                        if cancelled.load(Ordering::Acquire) {
-                            return Err(Error::ManagerStopping);
-                        }
-                        temp.persist(&absolute).map_err(|_| Error::Storage)?;
-                        #[cfg(unix)]
-                        std::fs::File::open(parent)
-                            .and_then(|f| f.sync_all())
-                            .map_err(|_| Error::Storage)?;
-                        Ok(absolute)
+                        crate::storage_file::atomic_write_temp(
+                            &target,
+                            ".secret-chat-ext-",
+                            &bytes,
+                            || {
+                                if cancelled.load(Ordering::Acquire) {
+                                    Err(Error::ManagerStopping)
+                                } else {
+                                    Ok(())
+                                }
+                            },
+                        )
                     })?
                     .await?
                 })

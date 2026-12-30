@@ -29,7 +29,7 @@ key removal, and home-DC changes are rejected before adapter RPC verification;
 the user identity is still verified with Telegram. The tag does not expose the
 authorization key and is not itself proof that a user is signed in.
 
-The client uses Jiff 1.0.3 and its renamed `parse_zoned_datetime` API. This local
+The client uses Jiff 1.1.1 and its renamed `parse_zoned_datetime` API. This local
 dependency adaptation preserves named-zone precedence over a conflicting offset,
 compatible daylight-saving disambiguation, and UTC fallback for date-times
 without a zone or offset. Parser regressions cover these behaviors and invalid
@@ -55,5 +55,5 @@ configuration and examples are excluded. There is no installed-package rewrite,
 runtime monkeypatch or C/Python ingress helper. The root crate is a source/Git
 distribution and is not published to crates.io.
 
-The v0.8.1 release ships this supplement. Vendoring alone does not verify live
+The current release ships this supplement. Vendoring alone does not verify live
 Telegram interoperability or execution of all historical parity cases.

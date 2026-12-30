@@ -71,12 +71,7 @@ pub fn receive_history_projection(
 }
 
 pub fn ogg_looks_like_voice(header: &[u8]) -> Result<Value, SecretChatError> {
-    crate::ported::ogg_tags::looks_like_voice(header.to_vec()).map_err(|err| {
-        SecretChatError::ParameterRejected {
-            chat_id: None,
-            reason: err,
-        }
-    })
+    Ok(crate::ogg::looks_like_voice(header).map_or(Value::Null, Value::Bool))
 }
 
 pub fn temporary_owned_roundtrip(prefix: &str) -> Result<Vec<bool>, SecretChatError> {

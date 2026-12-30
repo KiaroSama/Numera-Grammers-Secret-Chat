@@ -11,26 +11,29 @@ struct Definition {
 fn definitions() -> &'static BTreeMap<u32, Definition> {
     static ALL: OnceLock<BTreeMap<u32, Definition>> = OnceLock::new();
     ALL.get_or_init(|| {
-        include_str!("../../schema/end-to-end.tl")
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                if line.starts_with("//") || !line.ends_with(';') {
-                    return None;
-                }
-                let (body, _) = line[..line.len() - 1].split_once(" = ")?;
-                let mut words = body.split_whitespace();
-                let (name, id) = words.next()?.split_once('#')?;
-                Some((
-                    u32::from_str_radix(id, 16).ok()?,
+        crate::schema_tl::schema()
+            .iter()
+            .map(|ctor| {
+                (
+                    ctor.id,
                     Definition {
-                        name: name.to_owned(),
-                        fields: words
-                            .filter_map(|word| word.split_once(':'))
-                            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+                        name: ctor.name.to_owned(),
+                        fields: ctor
+                            .fields
+                            .iter()
+                            .map(|f| {
+                                let ty = match f.flag {
+                                    Some((flag, mask)) => {
+                                        let bit = mask.trailing_zeros();
+                                        format!("{flag}.{bit}?{}", f.raw_type)
+                                    }
+                                    None => f.raw_type.to_owned(),
+                                };
+                                (f.name.to_owned(), ty)
+                            })
                             .collect(),
                     },
-                ))
+                )
             })
             .collect()
     })

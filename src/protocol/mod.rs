@@ -108,7 +108,7 @@ impl std::fmt::Debug for AcceptedMessage {
     }
 }
 
-/// Core MTProto 2.0 secret-chat state aligned with `specs/019-rust-anything-full-rewrite/data-model.md`.
+/// Core MTProto 2.0 secret-chat state persisted per conversation (see `docs/protocol-reference.md`).
 /// Clones support atomic manager transactions; every cloned key slot zeroizes on drop.
 #[derive(Clone)]
 pub struct SecretChat {

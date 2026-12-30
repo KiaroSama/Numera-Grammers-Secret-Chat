@@ -103,6 +103,15 @@ fn button_onclick(button: &HistoryMessageMarkupButton) -> String {
 fn append(output: &mut Vec<u8>, value: impl AsRef<[u8]>) {
     output.extend_from_slice(value.as_ref());
 }
+struct PushDefaultCtx<'a> {
+    message: &'a Message,
+    previous: Option<&'a MessageInfo>,
+    base: &'a Path,
+    peers: &'a PeersMap,
+    domain: &'a str,
+    dates: &'a DateContext,
+}
+
 impl WrapBase {
     pub fn push_service_message(
         &mut self,
@@ -200,7 +209,17 @@ impl WrapBase {
         info.r#type = MessageInfoType::Default;
         Ok((
             info,
-            self.push_default(message, previous, base, peers, domain, &mut link, dates)?,
+            self.push_default(
+                PushDefaultCtx {
+                    message,
+                    previous,
+                    base,
+                    peers,
+                    domain,
+                    dates,
+                },
+                &mut link,
+            )?,
         ))
     }
     fn userpics(&self, message: &Message, peers: &PeersMap) -> (UserpicData, UserpicData) {
@@ -232,17 +251,19 @@ impl WrapBase {
         fill_userpic_names_from_peer(&mut userpic, &peers.peer(message.from_id));
         (userpic, forwarded)
     }
-    #[allow(clippy::too_many_arguments)]
     fn push_default(
         &mut self,
-        message: &Message,
-        previous: Option<&MessageInfo>,
-        base: &Path,
-        peers: &PeersMap,
-        domain: &str,
+        ctx: PushDefaultCtx<'_>,
         mut link: impl FnMut(i64, &str) -> String,
-        dates: &DateContext,
     ) -> Result<Vec<u8>> {
+        let PushDefaultCtx {
+            message,
+            previous,
+            base,
+            peers,
+            domain,
+            dates,
+        } = ctx;
         let wrap = self.message_needs_wrap(message, previous, dates)?;
         let show_forwarded = message.forwarded && !message.show_forwarded_as_original;
         let (userpic, forwarded_userpic) = self.userpics(message, peers);

@@ -17,6 +17,7 @@ use external::{media_name, strip_keys};
 use prepare::options_payload_charge;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+/// Optional overrides and metadata for an encrypted secret-chat file send.
 #[derive(Clone, Default)]
 pub struct SendFileOptions {
     pub caption: String,

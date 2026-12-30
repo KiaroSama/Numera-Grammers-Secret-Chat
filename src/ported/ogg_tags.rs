@@ -3,9 +3,12 @@
 use serde_json::{Value, json};
 
 pub fn looks_like_voice(header: Vec<u8>) -> Result<Value, String> {
-    Ok(json!(classify(&header[..header.len().min(64 * 1024)])))
+    Ok(json!(crate::ogg::looks_like_voice(
+        &header[..header.len().min(64 * 1024)]
+    )))
 }
 
+#[cfg(test)]
 fn classify(data: &[u8]) -> Option<bool> {
     let [ident, comment] = first_packets(data)?;
     let magic: &[u8] = if ident.starts_with(b"OpusHead") {
@@ -18,6 +21,7 @@ fn classify(data: &[u8]) -> Option<bool> {
     no_music_tags(comment.strip_prefix(magic)?)
 }
 
+#[cfg(test)]
 fn first_packets(mut data: &[u8]) -> Option<[Vec<u8>; 2]> {
     let mut packets = Vec::with_capacity(2);
     let mut packet = Vec::new();
@@ -60,12 +64,14 @@ fn first_packets(mut data: &[u8]) -> Option<[Vec<u8>; 2]> {
     packets.try_into().ok()
 }
 
+#[cfg(test)]
 fn uint32(input: &mut &[u8]) -> Option<usize> {
     let (bytes, rest) = input.split_at_checked(4)?;
     *input = rest;
     usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()
 }
 
+#[cfg(test)]
 fn field<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
     let len = uint32(input)?;
     let (field, rest) = input.split_at_checked(len)?;
@@ -73,6 +79,7 @@ fn field<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(field)
 }
 
+#[cfg(test)]
 fn no_music_tags(mut input: &[u8]) -> Option<bool> {
     const MUSIC: [&[u8]; 8] = [
         b"TITLE",

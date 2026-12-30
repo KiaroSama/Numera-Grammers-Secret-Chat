@@ -7,6 +7,7 @@ use crate::{
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
+/// Secret-chat media reference pairing a server-side encrypted file handle with its key material.
 #[derive(Clone, PartialEq)]
 pub struct MediaReference {
     pub chat_id: i32,

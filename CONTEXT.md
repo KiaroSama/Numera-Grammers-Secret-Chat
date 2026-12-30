@@ -85,8 +85,10 @@ _Avoid_: media type, file type, mime type
 
 **Media metadata**:
 What a receiving client shows about a file before downloading it (a video's length and size,
-a preview picture, a voice note's waveform, a sticker's emoji). The sender supplies it; the
-package never reads it out of the file.
+a preview picture, a voice note's waveform, a sticker's emoji). Callers may supply it
+explicitly, and the package fills omitted or zero fields through bounded pure-Rust header
+sniffing (image dimensions, Ogg Opus voice duration and waveform, MP4 duration and
+dimensions, ID3v2/FLAC/M4A audio metadata, and opt-in JPEG thumbnails under `desktop-export`).
 _Avoid_: attributes (in writing), file info, tags
 
 **Media reference**:

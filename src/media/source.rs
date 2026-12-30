@@ -7,6 +7,7 @@ use std::{
 };
 pub trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
+/// Input payload source (path, in-memory bytes, or seekable reader) for an encrypted upload.
 pub enum FileSource {
     Path {
         path: PathBuf,

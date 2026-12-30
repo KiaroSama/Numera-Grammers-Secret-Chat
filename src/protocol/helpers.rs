@@ -269,7 +269,7 @@ pub fn rekey_collision(mine: i64, theirs: i64) -> Result<String, SecretChatError
 pub fn dh_public_value(g: &[u8], secret: &[u8], p: &[u8]) -> Result<String, SecretChatError> {
     validate_dh_secret(secret, None)?;
     if p.len() == SHARED_KEY_LEN {
-        let public = crate::ported::handshake::fixed_power(g, secret, p).map_err(|err| {
+        let public = crate::dh::fixed_power(g, secret, p).map_err(|err| {
             SecretChatError::ParameterRejected {
                 chat_id: None,
                 reason: sanitize_error_reason(&err),
@@ -297,7 +297,7 @@ pub fn dh_shared_key(
     validate_dh_secret(secret, chat_id)?;
     if p.len() == SHARED_KEY_LEN {
         check_peer_value(peer_value, p, chat_id)?;
-        return crate::ported::handshake::fixed_power(peer_value, secret, p).map_err(|err| {
+        return crate::dh::fixed_power(peer_value, secret, p).map_err(|err| {
             SecretChatError::ParameterRejected {
                 chat_id,
                 reason: sanitize_error_reason(&err),

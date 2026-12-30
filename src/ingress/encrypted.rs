@@ -14,6 +14,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 const BLOB: &str = "aead/ingress-v1";
 const MAGIC: &[u8] = b"KIARO-INGRESS-RUST-1\0";
+/// AES-256-GCM encrypted file store backing [`DurableIngress`](crate::ingress::DurableIngress) checkpoints and receipt journals.
 pub struct EncryptedIngressStorage {
     backend: FileStorage,
     key: Zeroizing<[u8; 32]>,

@@ -30,4 +30,4 @@ with `send_file`.
 
 ## Rust implementation note
 
-The [manager media path](../../src/manager/media.rs) and [media module](../../src/media/mod.rs) forward by server handle and file key. The historical size limit above describes the earlier implementation; current limits live in the Rust modules.
+The [manager media path](../../src/manager/media/mod.rs) and [media module](../../src/media/mod.rs) forward by server handle and file key. The historical size limit above describes the earlier implementation; current limits live in the Rust modules.

@@ -135,13 +135,15 @@ pub fn export_saved_records(
         )),
     };
     export_saved_chat_scoped(
-        records,
-        &settings,
+        SavedExportCtx {
+            records,
+            options: &settings,
+            own,
+            peer,
+            environment: &Environment::default(),
+            source_root: source_root.as_deref(),
+        },
         writer.as_mut(),
-        own,
-        peer,
-        &Environment::default(),
-        source_root.as_deref(),
         copy_regular_bounded,
     )
 }
@@ -154,13 +156,15 @@ pub fn export_saved_chat(
     environment: &Environment,
 ) -> Result<ExportResult> {
     export_saved_chat_scoped(
-        records,
-        options,
+        SavedExportCtx {
+            records,
+            options,
+            own,
+            peer,
+            environment,
+            source_root: None,
+        },
         writer,
-        own,
-        peer,
-        environment,
-        None,
         copy_regular_bounded,
     )
 }
@@ -175,13 +179,15 @@ pub fn export_saved_chat_with_copier(
     mut copier: impl FnMut(&Path, &Path) -> Result<()>,
 ) -> Result<ExportResult> {
     export_saved_chat_scoped(
-        records,
-        options,
+        SavedExportCtx {
+            records,
+            options,
+            own,
+            peer,
+            environment,
+            source_root: None,
+        },
         writer,
-        own,
-        peer,
-        environment,
-        None,
         move |source, target, _| copier(source, target),
     )
 }
@@ -248,17 +254,28 @@ fn copy_regular_bounded(source: &Path, target: &Path, limit: u64) -> Result<()> 
         .map_err(|_| ExportError::Filesystem)?;
     Ok(())
 }
-#[allow(clippy::too_many_arguments)]
+struct SavedExportCtx<'a> {
+    records: &'a [Value],
+    options: &'a Settings,
+    own: &'a User,
+    peer: &'a User,
+    environment: &'a Environment,
+    source_root: Option<&'a Path>,
+}
+
 fn export_saved_chat_scoped(
-    records: &[Value],
-    options: &Settings,
+    ctx: SavedExportCtx<'_>,
     writer: &mut dyn ExportWriter,
-    own: &User,
-    peer: &User,
-    environment: &Environment,
-    source_root: Option<&Path>,
     mut copier: impl FnMut(&Path, &Path, u64) -> Result<()>,
 ) -> Result<ExportResult> {
+    let SavedExportCtx {
+        records,
+        options,
+        own,
+        peer,
+        environment,
+        source_root,
+    } = ctx;
     let mut settings = options.clone();
     settings.single_peer = Some(peer.id);
     settings = settings.normalized();

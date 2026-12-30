@@ -8,6 +8,7 @@ use crate::{
 use md5::{Digest, Md5};
 use std::io::{Read, Write};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+/// One-time 256-bit AES-IGE key and IV for a secret-chat attachment, zeroized on drop.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct FileKey {
     key: [u8; 32],

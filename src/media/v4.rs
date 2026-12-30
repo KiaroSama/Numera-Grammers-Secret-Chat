@@ -334,10 +334,7 @@ pub fn detect_voice_note(bytes: &[u8], mime_type: &str) -> bool {
     if !complete_opus_header(bytes) {
         return false;
     }
-    crate::ported::ogg_tags::looks_like_voice(bytes[..bytes.len().min(CHUNK)].to_vec())
-        .ok()
-        .and_then(|value| value.as_bool())
-        == Some(true)
+    crate::ogg::looks_like_voice(&bytes[..bytes.len().min(CHUNK)]) == Some(true)
 }
 
 fn complete_opus_header(bytes: &[u8]) -> bool {

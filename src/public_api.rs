@@ -3,6 +3,10 @@
 //! This is migration metadata, not Rust re-exports or a compatibility layer.
 //! A string naming an item does not establish signature or behavioral parity.
 //! Import real APIs from their modules and consult the current architecture guide.
+//!
+//! For new integrations, prefer the canonical `manager::*`, `storage::*`,
+//! `custody::CustodyStorage`, and `ingress::DurableIngress` stack over the
+//! compatibility `runtime_modes::*` and `storage_backend::*` wrappers.
 
 /// Whether an actual Rust item covers the named baseline capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

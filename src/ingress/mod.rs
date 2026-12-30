@@ -92,7 +92,7 @@ impl std::fmt::Debug for IngressUpdate {
     }
 }
 
-/// Durable ingress record matching `specs/019-rust-anything-full-rewrite/data-model.md`.
+/// Durable ingress record persisted before acknowledging Telegram updates (see `docs/strong-ingress.md`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DurableIngressRecord {

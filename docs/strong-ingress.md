@@ -1,7 +1,11 @@
 # Durable ingress and strong-ingress mode
 
-`StrongSecretChatManager` in [runtime_modes/mod.rs](../src/runtime_modes/mod.rs)
-couples `PersistentSecretChatManager` with `DurableIngressController` and
+The primary strong-ingress entry point is `manager::StrongSecretChatManager` in
+[manager/strong.rs](../src/manager/strong.rs), backed by
+`EncryptedIngressStorage` and `DurableIngress` in [ingress/mod.rs](../src/ingress/mod.rs).
+The compatibility wrapper `runtime_modes::StrongSecretChatManager` in
+[runtime_modes/mod.rs](../src/runtime_modes/mod.rs) couples
+`PersistentSecretChatManager` with `DurableIngressController` and
 `EncryptedIngressStore` in [ingress/mod.rs](../src/ingress/mod.rs).
 
 ## Capture, processing, and consumer settlement

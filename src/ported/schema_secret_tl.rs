@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, sync::OnceLock};
 use serde_json::{Map, Value, json};
 
 type Outcome<T> = Result<T, String>;
-const TL: &str = include_str!("../../schema/end-to-end.tl");
 const VECTOR: u32 = 0x1cb5c415;
 const BOOL_TRUE: u32 = 0x997275b5;
 const BOOL_FALSE: u32 = 0xbc799737;
@@ -29,52 +28,26 @@ static CTORS: OnceLock<Outcome<Vec<Ctor>>> = OnceLock::new();
 fn constructors() -> Outcome<&'static [Ctor]> {
     CTORS
         .get_or_init(|| {
-            let mut rows = Vec::new();
-            for line in TL
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.starts_with("//"))
-            {
-                let Some((fields, family)) = line.strip_suffix(';').and_then(|l| l.split_once('='))
-                else {
-                    continue;
-                };
-                let mut words = fields.split_whitespace();
-                let Some((name, code)) = words.next().and_then(|decl| decl.split_once('#')) else {
-                    continue;
-                };
-                let id = u32::from_str_radix(code, 16)
-                    .map_err(|_| "ValueError: invalid schema constructor")?;
-                let mut declarations = Vec::new();
-                for word in words {
-                    let (field, full) = word
-                        .split_once(':')
-                        .ok_or("ValueError: invalid schema field")?;
-                    let (kind, flag) = if let Some((flag, kind)) = full.split_once('?') {
-                        let (name, bit) = flag
-                            .split_once('.')
-                            .ok_or("ValueError: invalid schema flag")?;
-                        let mask = bit
-                            .parse::<u32>()
-                            .ok()
-                            .and_then(|bit| 1_u32.checked_shl(bit))
-                            .ok_or("ValueError: invalid schema flag bit")?;
-                        (kind, Some((name, mask)))
-                    } else {
-                        (full, None)
-                    };
-                    declarations.push(Field {
-                        name: field,
-                        kind,
-                        flag,
-                    });
-                }
-                rows.push((id, name, code, family.trim(), declarations));
-            }
+            let rows: Vec<_> = crate::schema_tl::schema()
+                .iter()
+                .map(|ctor| {
+                    let fields = ctor
+                        .fields
+                        .iter()
+                        .map(|f| Field {
+                            name: f.name,
+                            kind: f.raw_type,
+                            flag: f.flag,
+                        })
+                        .collect::<Vec<_>>();
+                    (ctor.id, ctor.name, ctor.family, fields)
+                })
+                .collect();
             let last: BTreeMap<_, _> = rows.iter().map(|row| (row.1, row.0)).collect();
             Ok(rows
                 .into_iter()
-                .map(|(id, name, code, family, fields)| {
+                .map(|(id, name, family, fields)| {
+                    let code = format!("{id:08x}");
                     let mut chars = name.chars();
                     let stem = chars
                         .next()

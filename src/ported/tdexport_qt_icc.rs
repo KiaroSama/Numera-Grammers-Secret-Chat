@@ -1,9 +1,5 @@
-//! The Rust port of `rust/adapters/tdexport_qt_icc_adapter.py`.
-//!
-//! Replace each `unimplemented!` with the port of the source function. Return `Err` where
+//! Legacy compatibility adapter preserved for parity tests.
 //! the source throws or raises: the caller gets an error there too. After changing a
-//! signature, run `rust-anything refresh` to regenerate the bindings. `rust-anything diff` checks
-//! behavior against what the source recorded.
 
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::LazyLock};

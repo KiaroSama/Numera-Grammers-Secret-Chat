@@ -12,6 +12,7 @@ pub const MEDIA_KINDS: [&str; 8] = [
     "voice_note",
 ];
 pub const CAPTIONLESS_KINDS: [&str; 2] = ["sticker", "video_note"];
+/// Supported encrypted secret-chat media categories aligned with TDLib attribute rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKind {

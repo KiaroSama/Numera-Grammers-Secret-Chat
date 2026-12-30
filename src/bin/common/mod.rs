@@ -12,12 +12,13 @@ use std::{
     time::Instant,
 };
 
-#[allow(dead_code)]
 pub enum Level {
     Info,
     Warning,
     Error,
     Debug,
+    // Retained to match the documented log level contract in README.md.
+    #[allow(dead_code)]
     Critical,
 }
 
@@ -159,14 +160,12 @@ pub fn file_log(level: Level, message: impl Display) {
     }
 }
 
-#[allow(dead_code)]
 pub fn log(level: Level, message: impl Display) {
     print_log(&level, &message);
     file_log(level, message);
 }
 
 // Keep caller-supplied details out of the log file.
-#[allow(dead_code)]
 pub fn diagnostic(level: Level, detail: impl Display, summary: &'static str) {
     print_log(&level, detail);
     file_log(level, summary);

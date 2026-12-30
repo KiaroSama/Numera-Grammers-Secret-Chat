@@ -193,3 +193,37 @@ pub fn generator_is_quadratic_residue(g: u32, prime: &BigUint) -> bool {
         _ => false,
     }
 }
+
+/// Native 2048-bit DH modular exponentiation keeping secret bytes out of BigInt.
+pub(crate) fn fixed_power(
+    base: &[u8],
+    secret: &[u8],
+    modulus: &[u8],
+) -> std::result::Result<[u8; 256], String> {
+    if modulus.len() != 256 || modulus[0] & 128 == 0 || base.len() > 256 {
+        return Err("ValueError: DH parameters must fit the 2048-bit group".into());
+    }
+    if secret.is_empty()
+        || secret.len() > 256
+        || secret.iter().fold(0u8, |bits, &byte| bits | byte) == 0
+    {
+        return Err("ValueError: invalid DH secret".into());
+    }
+    let mut padded_base = [0u8; 256];
+    padded_base[256 - base.len()..].copy_from_slice(base);
+    if padded_base.as_slice() >= modulus {
+        return Err("ValueError: DH base is outside the group".into());
+    }
+    let decode = |bytes: &[u8]| {
+        crypto_bigint::BoxedUint::from_be_slice(bytes, 2048)
+            .map_err(|_| "ValueError: invalid 2048-bit DH parameter".to_owned())
+    };
+    let odd = Option::<crypto_bigint::Odd<crypto_bigint::BoxedUint>>::from(
+        crypto_bigint::Odd::new(decode(modulus)?),
+    )
+    .ok_or("ValueError: 2048-bit modulus must be odd")?;
+    let params = crypto_bigint::modular::BoxedMontyParams::new(odd);
+    let mut exponent = Zeroizing::new([0u8; 256]);
+    exponent[256 - secret.len()..].copy_from_slice(secret);
+    Ok(*modexp_2048(decode(&padded_base)?, &exponent, &params))
+}

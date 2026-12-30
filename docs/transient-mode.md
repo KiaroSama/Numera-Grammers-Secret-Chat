@@ -1,6 +1,11 @@
 # Transient mode
 
-`TransientSecretChatManager` in [runtime_modes/mod.rs](../src/runtime_modes/mod.rs) enforces a RAM-only payload boundary backed by `ProtectedFileStorage` / `SecretChatStore` in [storage_backend/mod.rs](../src/storage_backend/mod.rs).
+For transient custody, use `storage_backend::ProtectedFileStorage` with
+`SecretChatStore` in [storage_backend/mod.rs](../src/storage_backend/mod.rs)
+and `manager::SecretChatManager` (or `StoreMode::Transient` / `StoreMode::Protected`).
+The compatibility wrapper `TransientSecretChatManager` in
+[runtime_modes/mod.rs](../src/runtime_modes/mod.rs) enforces the same RAM-only
+payload boundary.
 
 ## Core guarantees
 

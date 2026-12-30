@@ -45,6 +45,7 @@ pub enum RpcFailure {
 pub struct Sent {
     pub file: Option<tl::types::EncryptedFile>,
 }
+/// Async Telegram transport abstraction implemented by caller-owned adapters for [`SecretChatManager`](crate::manager::SecretChatManager).
 pub trait Transport: Clone + Send + Sync + 'static {
     /// Complete already accepted blocking I/O before releasing manager ownership.
     fn drain_io(&self) -> BoxFuture<'_, Result<()>> {

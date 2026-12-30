@@ -5,8 +5,8 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::dh::fixed_power;
 use crate::errors::SecretChatError;
-use crate::ported::handshake::fixed_power;
 use crate::protocol::{
     ChatRole, ChatState, MAX_ENCRYPTED_FRAME_LEN, SecretChat, check_dh_config, check_peer_value,
     encrypt_frame, key_fingerprint, outgoing_layer, verify_dh_fingerprint, wrap_frame,

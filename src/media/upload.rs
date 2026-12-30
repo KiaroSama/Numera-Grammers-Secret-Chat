@@ -79,7 +79,19 @@ pub(super) async fn upload(
     // Dispatch part 0 sequentially first so an authorization/binding change on
     // the initial RPC aborts before fanning out concurrent workers.
     if let Some((part, bytes)) = state.next_part(&guard, big).await? {
-        send_one_part(client, &guard, config, id, total, big, part, bytes).await?;
+        send_one_part(
+            client,
+            &guard,
+            PartUploadSpec {
+                config,
+                file_id: id,
+                file_total_parts: total,
+                big,
+                file_part: part,
+                bytes,
+            },
+        )
+        .await?;
     }
 
     let md5_digest = if total > 1 {
@@ -132,7 +144,19 @@ pub(super) async fn upload(
                         return Ok::<(), Error>(());
                     };
                     let (part, bytes) = item?;
-                    send_one_part(&client, &guard, config, id, total, big, part, bytes).await?;
+                    send_one_part(
+                        &client,
+                        &guard,
+                        PartUploadSpec {
+                            config,
+                            file_id: id,
+                            file_total_parts: total,
+                            big,
+                            file_part: part,
+                            bytes,
+                        },
+                    )
+                    .await?;
                 }
             }));
         }
@@ -193,17 +217,24 @@ pub(super) async fn upload(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn send_one_part(
-    client: &Client,
-    guard: &TransferGuard,
+struct PartUploadSpec {
     config: super::TransferConfig,
     file_id: i64,
     file_total_parts: i32,
     big: bool,
     file_part: i32,
     bytes: Vec<u8>,
-) -> Result<()> {
+}
+
+async fn send_one_part(client: &Client, guard: &TransferGuard, spec: PartUploadSpec) -> Result<()> {
+    let PartUploadSpec {
+        config,
+        file_id,
+        file_total_parts,
+        big,
+        file_part,
+        bytes,
+    } = spec;
     enum UploadReq {
         Big(tl::functions::upload::SaveBigFilePart),
         Small(tl::functions::upload::SaveFilePart),

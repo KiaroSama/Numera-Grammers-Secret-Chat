@@ -1,9 +1,5 @@
-//! The Rust port of `rust/adapters/async_seam_proof_adapter.py`.
-//!
-//! Replace each `unimplemented!` with the port of the source function. Return `Err` where
+//! Legacy compatibility adapter preserved for parity tests.
 //! the source throws or raises: the caller gets an error there too. After changing a
-//! signature, run `rust-anything refresh` to regenerate the bindings. `rust-anything diff` checks
-//! behavior against what the source recorded.
 
 /// Port of `close_boundary` (`rust/adapters/async_seam_proof_adapter.py:27`).
 pub fn close_boundary(outcome: i64) -> Result<serde_json::Value, String> {

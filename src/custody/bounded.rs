@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod review;
 const CONTROL: &str = "custody/v1";
 const MAX_CLOCK_SKEW_MS: u64 = 60_000;
+/// Reason a conversation entered the paused custody state instead of evicting obligations.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseReason {

@@ -85,50 +85,42 @@ struct Definition {
 fn definitions() -> &'static [Definition] {
     static DEFINITIONS: OnceLock<Vec<Definition>> = OnceLock::new();
     DEFINITIONS.get_or_init(|| {
-        let mut defs: Vec<Definition> = include_str!("../schema/end-to-end.tl")
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim();
-                if line.starts_with("//") || !line.ends_with(';') {
-                    return None;
-                }
-                let (body, family) = line.trim_end_matches(';').split_once(" = ")?;
-                let mut words = body.split_whitespace();
-                let (_, id) = words.next()?.split_once('#')?;
-                let id = u32::from_str_radix(id, 16).ok()?;
+        let mut defs: Vec<Definition> = crate::schema_tl::schema()
+            .iter()
+            .filter_map(|ctor| {
                 let mut flag_names: [&'static str; MAX_FLAG_SLOTS] = [""; MAX_FLAG_SLOTS];
                 let mut flag_count = 0usize;
-                let mut fields = Vec::new();
-                for word in words {
-                    let (name, ty) = word.split_once(':')?;
-                    if ty == "#" {
+                let mut fields = Vec::with_capacity(ctor.fields.len());
+                for field in &ctor.fields {
+                    if field.raw_type == "#" {
                         if flag_count >= MAX_FLAG_SLOTS {
                             return None;
                         }
                         let slot = flag_count as u8;
-                        flag_names[flag_count] = name;
+                        flag_names[flag_count] = field.name;
                         flag_count += 1;
                         fields.push(FieldSpec {
                             kind: FieldKind::Flags(slot),
                             cond: None,
                         });
-                    } else if let Some((condition, inner)) = ty.split_once('?') {
-                        let (flag, bit) = condition.split_once('.')?;
+                    } else if let Some((flag, mask)) = field.flag {
                         let slot = flag_names[..flag_count].iter().position(|n| *n == flag)? as u8;
-                        let bit = bit.parse::<u32>().ok()?;
-                        let mask = 1u32.checked_shl(bit)?;
                         fields.push(FieldSpec {
-                            kind: FieldKind::parse(inner),
+                            kind: FieldKind::parse(field.raw_type),
                             cond: Some((slot, mask)),
                         });
                     } else {
                         fields.push(FieldSpec {
-                            kind: FieldKind::parse(ty),
+                            kind: FieldKind::parse(field.raw_type),
                             cond: None,
                         });
                     }
                 }
-                Some(Definition { id, family, fields })
+                Some(Definition {
+                    id: ctor.id,
+                    family: ctor.family,
+                    fields,
+                })
             })
             .collect();
         defs.sort_unstable_by_key(|def| def.id);

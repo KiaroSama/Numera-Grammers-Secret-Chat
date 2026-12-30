@@ -1,4 +1,5 @@
 use crate::{enums, media::MediaReference};
+/// A decrypted incoming secret-chat message delivered to manager consumers.
 #[derive(Clone)]
 pub struct MessageReceived {
     pub chat_id: i32,
@@ -23,6 +24,7 @@ impl std::fmt::Debug for MessageReceived {
             .finish()
     }
 }
+/// Typed event emitted by [`SecretChatManager`](crate::manager::SecretChatManager) for incoming messages, decrypt failures, and lifecycle transitions.
 #[derive(Clone)]
 pub enum Event {
     ChatRequested {

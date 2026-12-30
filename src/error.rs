@@ -27,8 +27,12 @@ pub enum Error {
     ManagerStopping,
     #[error("No secret chat with this identity is held")]
     UnknownChat { chat_id: i32 },
+    /// Returned when a chat is already closed and no further state transitions or sends are accepted.
+    /// Compare with [`Error::ChatEnded`], which additionally carries the [`CloseReason`].
     #[error("The secret chat has ended")]
     ChatClosed { chat_id: i32 },
+    /// Returned when an operation requires a `Ready` chat but the chat is still establishing or paused.
+    /// Compare with [`Error::ChatNotSendable`], which additionally reports the current [`ChatState`].
     #[error("The secret chat is not ready")]
     ChatNotReady { chat_id: i32 },
     #[error("Operating-system randomness is unavailable")]
@@ -45,11 +49,15 @@ pub enum Error {
     DhParameters,
     #[error(transparent)]
     DhFailure(DhFailure),
+    /// Returned when a chat is not sendable, carrying its current [`ChatState`].
+    /// Compare with [`Error::ChatNotReady`], which omits the state.
     #[error("Secret chat {chat_id} is not ready ({state})")]
     ChatNotSendable {
         chat_id: i32,
         state: crate::chat::ChatState,
     },
+    /// Returned when a chat ended, carrying the specific [`CloseReason`].
+    /// Compare with [`Error::ChatClosed`], which omits the reason.
     #[error("Secret chat {chat_id}: {reason}")]
     ChatEnded { chat_id: i32, reason: CloseReason },
     #[error("The peer public value was rejected")]

@@ -1,9 +1,5 @@
-//! The Rust port of `rust/adapters/rekey_adapter.py`.
-//!
-//! Replace each `unimplemented!` with the port of the source function. Return `Err` where
+//! Legacy compatibility adapter preserved for parity tests.
 //! the source throws or raises: the caller gets an error there too. After changing a
-//! signature, run `rust-anything refresh` to regenerate the bindings. `rust-anything diff` checks
-//! behavior against what the source recorded.
 
 use crate::rekey::{AGE_TRIGGER, MESSAGE_TRIGGER};
 use serde_json::Value;

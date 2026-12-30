@@ -1,6 +1,6 @@
 # Design note: forwarding an encrypted file without re-uploading it
 
-Historical Python-era design. See the [Rust architecture](../architecture.md) and [manager media path](../../src/manager/media.rs) for current forwarding behavior.
+Historical Python-era design. See the [Rust architecture](../architecture.md) and [manager media path](../../src/manager/media/mod.rs) for current forwarding behavior.
 
 Design spike, 2026-09-29. Output: the oracle's behaviour, the API, the security
 statement and the acceptance criteria. The live check passed on 2026-09-29 (below).

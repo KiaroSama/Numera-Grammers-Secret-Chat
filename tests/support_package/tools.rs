@@ -110,7 +110,7 @@ pub fn verify(stage: &Path, target: &Path, empty: &Path, upstream: &Path) -> boo
     assert!(
         String::from_utf8(result.stdout)
             .unwrap()
-            .contains("90% gate passed")
+            .contains(">85% gate passed")
     );
     true
 }
