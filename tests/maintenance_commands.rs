@@ -383,7 +383,7 @@ fn matrix_evidence_check_manifest_sync_and_cli_exit_codes() {
         );
     }
 
-    // prepare-sdk returns exit 1 on checksum failure and names the relative failing file.
+    // prepare-sdk returns exit 2 on checksum failure and names the relative failing file.
     let empty_src = dir.path().join("empty-src");
     std::fs::create_dir(&empty_src).unwrap();
     let out_dir = dir.path().join("sdk-out");
@@ -396,7 +396,7 @@ fn matrix_evidence_check_manifest_sync_and_cli_exit_codes() {
         .arg(&out_dir)
         .output()
         .unwrap();
-    assert_eq!(prep_err.status.code(), Some(1));
+    assert_eq!(prep_err.status.code(), Some(2));
     let prep_stderr = String::from_utf8_lossy(&prep_err.stderr);
     assert!(
         prep_stderr.contains("missing or unreadable upstream file:"),
