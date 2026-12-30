@@ -46,59 +46,162 @@ pub fn up_taps(source: usize, target: usize) -> Result<Taps> {
     }
     Ok(taps)
 }
-fn axis<T>(
+fn axis_u8(
+    pixels: &[u8],
     source: (usize, usize),
+    channels: usize,
+    out_channels: usize,
     taps: &Taps,
     horizontal: bool,
-    channels: usize,
-    sample: impl Fn(usize, usize, usize) -> i64,
-    convert: impl Fn(i64) -> T,
-) -> Result<Vec<T>> {
+    shift: u32,
+) -> Result<Vec<i64>> {
     let (sw, sh) = source;
-    if horizontal {
-        let w = taps.len();
-        let mut result = Vec::new();
-        result
-            .try_reserve_exact(w * sh * channels)
-            .map_err(|_| ExportError::Image)?;
-        for y in 0..sh {
-            for (start, weights) in taps {
-                for channel in 0..channels {
-                    let mut sum = 0i64;
-                    for (k, weight) in weights.iter().enumerate() {
-                        sum += sample((start + k).min(sw - 1), y, channel) * weight;
-                    }
-                    result.push(convert(sum));
-                }
-            }
-        }
-        Ok(result)
+    let expand_gray = channels == 1 && out_channels != 1;
+    let src_stride = sw * channels;
+    let dst_stride = if horizontal {
+        taps.len() * out_channels
     } else {
-        let h = taps.len();
-        let row_len = sw * channels;
-        let mut result = Vec::new();
-        result
-            .try_reserve_exact(sw * h * channels)
-            .map_err(|_| ExportError::Image)?;
-        let mut row_acc = vec![0i64; row_len];
-        for (start, weights) in taps {
-            row_acc.fill(0);
-            for (k, weight) in weights.iter().enumerate() {
-                let src_y = (start + k).min(sh - 1);
-                let mut idx = 0usize;
-                for x in 0..sw {
-                    for channel in 0..channels {
-                        row_acc[idx] += sample(x, src_y, channel) * weight;
-                        idx += 1;
+        sw * out_channels
+    };
+    let out_len = if horizontal {
+        sh * dst_stride
+    } else {
+        taps.len() * dst_stride
+    };
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(out_len)
+        .map_err(|_| ExportError::Image)?;
+    if horizontal {
+        let last_x = sw - 1;
+        for y in 0..sh {
+            let row = &pixels[y * src_stride..(y + 1) * src_stride];
+            for (start, weights) in taps {
+                let start = *start;
+                if expand_gray {
+                    let mut sum = 0i64;
+                    if start + weights.len() <= sw {
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += i64::from(row[start + k]) * weight;
+                        }
+                    } else {
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += i64::from(row[(start + k).min(last_x)]) * weight;
+                        }
+                    }
+                    let val = sum >> shift;
+                    for _ in 0..out_channels {
+                        result.push(val);
+                    }
+                } else if start + weights.len() <= sw {
+                    for c in 0..out_channels {
+                        let mut sum = 0i64;
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += i64::from(row[(start + k) * channels + c]) * weight;
+                        }
+                        result.push(sum >> shift);
+                    }
+                } else {
+                    for c in 0..out_channels {
+                        let mut sum = 0i64;
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += i64::from(row[(start + k).min(last_x) * channels + c]) * weight;
+                        }
+                        result.push(sum >> shift);
                     }
                 }
             }
-            for &sum in &row_acc {
-                result.push(convert(sum));
+        }
+    } else {
+        let mut row_acc = vec![0i64; dst_stride];
+        let last_y = sh - 1;
+        for (start, weights) in taps {
+            let start = *start;
+            row_acc.fill(0);
+            for (k, &weight) in weights.iter().enumerate() {
+                let src_y = (start + k).min(last_y);
+                let row = &pixels[src_y * src_stride..(src_y + 1) * src_stride];
+                if expand_gray {
+                    for (x, &px) in row.iter().enumerate() {
+                        let contrib = i64::from(px) * weight;
+                        let base = x * out_channels;
+                        for c in 0..out_channels {
+                            row_acc[base + c] += contrib;
+                        }
+                    }
+                } else {
+                    for (acc, &px) in row_acc.iter_mut().zip(row.iter()) {
+                        *acc += i64::from(px) * weight;
+                    }
+                }
+            }
+            result.extend(row_acc.iter().map(|&sum| sum >> shift));
+        }
+    }
+    Ok(result)
+}
+
+fn axis_i64(
+    pixels: &[i64],
+    source: (usize, usize),
+    channels: usize,
+    taps: &Taps,
+    horizontal: bool,
+    shift: u32,
+) -> Result<Vec<u8>> {
+    let (sw, sh) = source;
+    let row_len = sw * channels;
+    let out_len = if horizontal {
+        taps.len() * sh * channels
+    } else {
+        sw * taps.len() * channels
+    };
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(out_len)
+        .map_err(|_| ExportError::Image)?;
+    if horizontal {
+        let last_x = sw - 1;
+        for y in 0..sh {
+            let row = &pixels[y * row_len..(y + 1) * row_len];
+            for (start, weights) in taps {
+                let start = *start;
+                if start + weights.len() <= sw {
+                    for c in 0..channels {
+                        let mut sum = 0i64;
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += row[(start + k) * channels + c] * weight;
+                        }
+                        result.push((sum >> shift) as u8);
+                    }
+                } else {
+                    for c in 0..channels {
+                        let mut sum = 0i64;
+                        for (k, &weight) in weights.iter().enumerate() {
+                            sum += row[(start + k).min(last_x) * channels + c] * weight;
+                        }
+                        result.push((sum >> shift) as u8);
+                    }
+                }
             }
         }
-        Ok(result)
+    } else {
+        let mut row_acc = vec![0i64; row_len];
+        let last_y = sh - 1;
+        for (start, weights) in taps {
+            let start = *start;
+            row_acc.fill(0);
+            for (k, &weight) in weights.iter().enumerate() {
+                let src_y = (start + k).min(last_y);
+                let row = &pixels[src_y * row_len..(src_y + 1) * row_len];
+                for (acc, &px) in row_acc.iter_mut().zip(row.iter()) {
+                    *acc += px * weight;
+                }
+            }
+            result.extend(row_acc.iter().map(|&sum| (sum >> shift) as u8));
+        }
     }
+    Ok(result)
 }
 
 pub fn smooth_scale(
@@ -170,20 +273,21 @@ fn scale(
     let xt = interpolate(sw, w, x_up)?;
     let yt = interpolate(sh, h, y_up)?;
     let (first, second) = if horizontal { (&xt, &yt) } else { (&yt, &xt) };
-    let intermediate = axis(
+    let intermediate = axis_u8(
+        pixels,
         source,
+        channels,
+        out_channels,
         first,
         horizontal,
-        out_channels,
-        |x, y, c| i64::from(pixels[(y * sw + x) * channels + if channels == 1 { 0 } else { c }]),
-        |value| value >> first_shift,
+        first_shift,
     )?;
-    axis(
+    axis_i64(
+        &intermediate,
         (inter_w, inter_h),
+        out_channels,
         second,
         !horizontal,
-        out_channels,
-        |x, y, c| intermediate[(y * inter_w + x) * out_channels + c],
-        |value| (value >> second_shift) as u8,
+        second_shift,
     )
 }

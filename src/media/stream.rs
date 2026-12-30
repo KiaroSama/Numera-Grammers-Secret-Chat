@@ -20,6 +20,7 @@ struct CipherReader<R> {
     padding: Option<Zeroizing<Vec<u8>>>,
     plain: Zeroizing<Vec<u8>>,
     ready: Zeroizing<Vec<u8>>,
+    ready_len: usize,
     offset: usize,
     pub size: u64,
 }
@@ -45,67 +46,88 @@ impl<R: Read> CipherReader<R> {
             padding: Some(padding),
             plain: Zeroizing::new(Vec::new()),
             ready: Zeroizing::new(Vec::new()),
+            ready_len: 0,
             offset: 0,
             size: encrypted,
         })
     }
     fn refill(&mut self) -> io::Result<()> {
         const PART_BYTES: usize = 512 * 1024;
-        if self.offset < self.ready.len() {
+        if self.offset < self.ready_len {
             return Ok(());
         }
-        self.ready.zeroize();
+        self.ready_len = 0;
         self.offset = 0;
         if self.left == 0 && self.padding.is_none() {
+            if !self.ready.is_empty() {
+                self.ready.zeroize();
+            }
             return Ok(());
         }
-        if !self.plain.is_empty() {
-            self.ready.extend_from_slice(&self.plain);
-            self.plain.zeroize();
+        // Allocate the reusable 512 KiB buffer once so refills never re-allocate or double-zeroize.
+        let remaining_total = self
+            .left
+            .saturating_add(self.padding.as_ref().map_or(0, |p| p.len() as u64))
+            .saturating_add(self.plain.len() as u64);
+        let target_cap = if remaining_total >= PART_BYTES as u64 {
+            PART_BYTES
+        } else {
+            (remaining_total as usize).div_ceil(16) * 16
+        };
+        if self.ready.len() < target_cap {
+            self.ready.resize(target_cap, 0);
         }
-        // Coalesce small reads directly into `ready` up to 512 KiB (no scratch memcpy).
-        while self.ready.len() < PART_BYTES && self.left > 0 {
-            let want = self.left.min((PART_BYTES - self.ready.len()) as u64) as usize;
-            let start = self.ready.len();
-            self.ready.resize(start + want, 0);
+        let mut filled = 0usize;
+        if !self.plain.is_empty() {
+            let n = self.plain.len();
+            self.ready[..n].copy_from_slice(&self.plain);
+            self.plain.zeroize();
+            filled = n;
+        }
+        let limit = self.ready.len().min(PART_BYTES);
+        while filled < limit && self.left > 0 {
+            let want = self.left.min((limit - filled) as u64) as usize;
             let read = loop {
-                match self.source.read(&mut self.ready[start..start + want]) {
+                match self.source.read(&mut self.ready[filled..filled + want]) {
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
-                        self.ready[start..].zeroize();
-                        self.ready.truncate(start);
+                        self.ready[filled..filled + want].zeroize();
+                        self.ready[..filled].zeroize();
                         return Err(e);
                     }
                     Ok(n) => break n,
                 }
             };
-            if read < want {
-                self.ready[start + read..].zeroize();
-                self.ready.truncate(start + read);
-            }
             if read == 0 {
+                self.ready[..filled].zeroize();
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "The media source ended before its declared size",
                 ));
             }
+            filled += read;
             self.left -= read as u64;
         }
         if self.left == 0
             && let Some(mut padding) = self.padding.take()
         {
-            self.ready.extend_from_slice(&padding);
+            let p_len = padding.len();
+            if filled + p_len > self.ready.len() {
+                self.ready.resize(filled + p_len, 0);
+            }
+            self.ready[filled..filled + p_len].copy_from_slice(&padding);
             padding.zeroize();
+            filled += p_len;
         }
-        let whole = self.ready.len() / 16 * 16;
-        if whole < self.ready.len() {
-            self.plain.extend_from_slice(&self.ready[whole..]);
-            self.ready[whole..].zeroize();
-            self.ready.truncate(whole);
+        let whole = filled / 16 * 16;
+        if whole < filled {
+            self.plain.extend_from_slice(&self.ready[whole..filled]);
+            self.ready[whole..filled].zeroize();
         }
         if whole > 0 {
-            self.cipher.encrypt_in_place(&mut self.ready);
+            self.cipher.encrypt_in_place(&mut self.ready[..whole]);
         }
+        self.ready_len = whole;
         Ok(())
     }
 }
@@ -115,7 +137,7 @@ impl<R: Read> Read for CipherReader<R> {
             return Ok(0);
         }
         self.refill()?;
-        let n = buffer.len().min(self.ready.len() - self.offset);
+        let n = buffer.len().min(self.ready_len - self.offset);
         buffer[..n].copy_from_slice(&self.ready[self.offset..self.offset + n]);
         self.offset += n;
         Ok(n)

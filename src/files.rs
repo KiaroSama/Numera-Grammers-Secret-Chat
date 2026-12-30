@@ -66,10 +66,10 @@ pub fn encrypt_file(
 ) -> Result<()> {
     let mut cipher = IgeEncryptor::new(&key.key, &key.iv);
     let mut left = size;
-    let initial = (left.min(256 * 1024) as usize).div_ceil(16) * 16;
+    let initial = (left.min(512 * 1024) as usize).div_ceil(16) * 16;
     let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
-        let count = left.min(256 * 1024) as usize;
+        let count = left.min(512 * 1024) as usize;
         let padded = count.div_ceil(16) * 16;
         let chunk = &mut block[..padded];
         source
@@ -99,10 +99,10 @@ pub fn decrypt_file(
     let mut cipher = IgeDecryptor::new(&key.key, &key.iv);
     let mut left = encrypted_size(size)?;
     let mut remaining = size;
-    let initial = left.min(256 * 1024) as usize;
+    let initial = left.min(512 * 1024) as usize;
     let mut block = Zeroizing::new(vec![0u8; initial]);
     while left > 0 {
-        let count = left.min(256 * 1024) as usize;
+        let count = left.min(512 * 1024) as usize;
         let chunk = &mut block[..count];
         source.read_exact(chunk).map_err(|_| Error::Media)?;
         cipher.decrypt_in_place(chunk);
@@ -167,7 +167,7 @@ impl StreamingDecryptSaver {
             cipher: IgeDecryptor::new(&key.key, &key.iv),
             remaining_encrypted: expected,
             remaining_plain: size,
-            plain_buf: zeroize::Zeroizing::new(Vec::new()),
+            plain_buf: zeroize::Zeroizing::new(Vec::with_capacity(size.min(512 * 1024) as usize)),
             absolute,
             #[cfg(unix)]
             parent,

@@ -110,17 +110,22 @@ impl BlockSizeUser for Blocks<'_> {
 
 impl BlockCipherEncClosure for Blocks<'_> {
     fn call<B: BlockCipherEncBackend<BlockSize = U16>>(self, backend: &B) {
+        let (mut iv1, mut iv2) = (*self.iv1, *self.iv2);
         let (mut plain, mut cipher) = (0u128, 0u128);
         let mut mixed = Array::<u8, U16>::default();
         for block in self.blocks {
             plain = u128::from_ne_bytes(*block);
-            mixed.0 = (plain ^ *self.iv1).to_ne_bytes();
+            mixed.0 = (plain ^ iv1).to_ne_bytes();
             backend.encrypt_block_inplace(&mut mixed);
-            cipher = u128::from_ne_bytes(mixed.0) ^ *self.iv2;
+            cipher = u128::from_ne_bytes(mixed.0) ^ iv2;
             *block = cipher.to_ne_bytes();
-            *self.iv1 = cipher;
-            *self.iv2 = plain;
+            iv1 = cipher;
+            iv2 = plain;
         }
+        *self.iv1 = iv1;
+        *self.iv2 = iv2;
+        iv1.zeroize();
+        iv2.zeroize();
         plain.zeroize();
         cipher.zeroize();
         mixed.0.zeroize();
@@ -129,17 +134,22 @@ impl BlockCipherEncClosure for Blocks<'_> {
 
 impl BlockCipherDecClosure for Blocks<'_> {
     fn call<B: BlockCipherDecBackend<BlockSize = U16>>(self, backend: &B) {
+        let (mut iv1, mut iv2) = (*self.iv1, *self.iv2);
         let (mut cipher, mut plain) = (0u128, 0u128);
         let mut mixed = Array::<u8, U16>::default();
         for block in self.blocks {
             cipher = u128::from_ne_bytes(*block);
-            mixed.0 = (cipher ^ *self.iv2).to_ne_bytes();
+            mixed.0 = (cipher ^ iv2).to_ne_bytes();
             backend.decrypt_block_inplace(&mut mixed);
-            plain = u128::from_ne_bytes(mixed.0) ^ *self.iv1;
+            plain = u128::from_ne_bytes(mixed.0) ^ iv1;
             *block = plain.to_ne_bytes();
-            *self.iv1 = cipher;
-            *self.iv2 = plain;
+            iv1 = cipher;
+            iv2 = plain;
         }
+        *self.iv1 = iv1;
+        *self.iv2 = iv2;
+        iv1.zeroize();
+        iv2.zeroize();
         cipher.zeroize();
         plain.zeroize();
         mixed.0.zeroize();

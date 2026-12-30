@@ -217,6 +217,11 @@ impl EncryptedRecords {
         let mut index = 0u64;
         let mut prev_hash = [0u8; 32];
         let mut out = Zeroizing::new(Vec::new());
+        let mut aad = Vec::with_capacity(16 + binding.len() + 8 + 32);
+        aad.extend_from_slice(LOG_V2);
+        aad.extend_from_slice(binding);
+        let aad_suffix_start = aad.len();
+        aad.resize(aad_suffix_start + 8 + 32, 0);
         while cursor < raw.len() {
             let len_end = cursor.checked_add(4).ok_or(Error::InvalidState)?;
             let len_bytes: [u8; 4] = raw
@@ -234,7 +239,8 @@ impl EncryptedRecords {
             let nonce_bytes: [u8; V2_NONCE_LEN] = body[..V2_NONCE_LEN]
                 .try_into()
                 .map_err(|_| Error::InvalidState)?;
-            let aad = Self::log_aad(binding, index, &prev_hash);
+            aad[aad_suffix_start..aad_suffix_start + 8].copy_from_slice(&index.to_le_bytes());
+            aad[aad_suffix_start + 8..].copy_from_slice(&prev_hash);
             let plaintext = Zeroizing::new(
                 cipher
                     .decrypt(
