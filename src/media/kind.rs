@@ -72,6 +72,17 @@ pub fn resolve_kind(
 ) -> Result<MediaKind> {
     resolve_kind_named("", given, mime, caption, header)
 }
+pub(crate) fn mime_essence(mime: &str) -> &str {
+    mime.split(';').next().unwrap_or(mime).trim()
+}
+
+pub(crate) fn is_ogg_voice_mime(mime: &str) -> bool {
+    let essence = mime_essence(mime);
+    essence.eq_ignore_ascii_case("audio/ogg")
+        || essence.eq_ignore_ascii_case("audio/opus")
+        || essence.eq_ignore_ascii_case("audio/x-opus")
+}
+
 pub(crate) fn resolve_kind_named(
     name: &str,
     given: Option<MediaKind>,
@@ -79,14 +90,15 @@ pub(crate) fn resolve_kind_named(
     caption: &str,
     header: &[u8],
 ) -> Result<MediaKind> {
+    let essence = mime_essence(mime).to_ascii_lowercase();
     let kind = given.unwrap_or_else(|| {
-        if mime == "image/gif" {
+        if essence == "image/gif" {
             MediaKind::Animation
-        } else if mime.starts_with("image/") {
+        } else if essence.starts_with("image/") {
             MediaKind::Photo
-        } else if mime.starts_with("video/") {
+        } else if essence.starts_with("video/") {
             MediaKind::Video
-        } else if mime.starts_with("audio/") {
+        } else if essence.starts_with("audio/") {
             if crate::ogg::looks_like_voice(header) == Some(true) {
                 MediaKind::VoiceNote
             } else {
@@ -96,14 +108,14 @@ pub(crate) fn resolve_kind_named(
             MediaKind::Document
         }
     });
-    if mime != "application/octet-stream" {
+    if essence != "application/octet-stream" {
         let valid = match kind {
             MediaKind::Document => true,
-            MediaKind::Photo | MediaKind::Sticker => mime.starts_with("image/"),
-            MediaKind::Video | MediaKind::VideoNote => mime.starts_with("video/"),
-            MediaKind::Animation => mime == "image/gif" || mime.starts_with("video/"),
-            MediaKind::Audio => mime.starts_with("audio/"),
-            MediaKind::VoiceNote => matches!(mime, "audio/ogg" | "audio/opus" | "audio/x-opus"),
+            MediaKind::Photo | MediaKind::Sticker => essence.starts_with("image/"),
+            MediaKind::Video | MediaKind::VideoNote => essence.starts_with("video/"),
+            MediaKind::Animation => essence == "image/gif" || essence.starts_with("video/"),
+            MediaKind::Audio => essence.starts_with("audio/"),
+            MediaKind::VoiceNote => is_ogg_voice_mime(&essence),
         };
         if !valid {
             return Err(Error::MediaKindMismatch {

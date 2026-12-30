@@ -138,11 +138,28 @@ pub fn convert_inputs(entities: Vec<EntityInput>, layer: i32) -> Vec<Target> {
             EntityInput::Api(value) => convert(vec![value], layer),
             EntityInput::Secret(value) => {
                 let minimum = match value {
-                    Target::Underline(_) | Target::Strike(_) | Target::Blockquote(_) => 101,
-                    Target::Spoiler(_) | Target::CustomEmoji(_) => 144,
-                    _ => 46,
+                    Target::Unknown(_)
+                    | Target::Mention(_)
+                    | Target::Hashtag(_)
+                    | Target::BotCommand(_)
+                    | Target::Url(_)
+                    | Target::Email(_)
+                    | Target::Bold(_)
+                    | Target::Italic(_)
+                    | Target::Code(_)
+                    | Target::Pre(_)
+                    | Target::TextUrl(_) => Some(46),
+                    Target::Underline(_) | Target::Strike(_) | Target::Blockquote(_) => Some(101),
+                    Target::Spoiler(_) | Target::CustomEmoji(_) => Some(144),
+                    Target::MentionName(_)
+                    | Target::MentionName64(_)
+                    | Target::Phone(_)
+                    | Target::Cashtag(_)
+                    | Target::BankCard(_)
+                    | Target::BlockquoteCollapsible(_)
+                    | Target::FormattedDate(_) => None,
                 };
-                if layer >= minimum {
+                if minimum.is_some_and(|min| layer >= min) {
                     vec![value]
                 } else {
                     Vec::new()

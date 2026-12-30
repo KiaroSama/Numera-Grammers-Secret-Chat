@@ -1,5 +1,6 @@
 mod batch;
 mod external;
+mod prepare;
 use super::*;
 use crate::{
     Serializable, enums,
@@ -13,6 +14,7 @@ use crate::{
 };
 pub use batch::BatchFileItem;
 use external::{media_name, strip_keys};
+use prepare::options_payload_charge;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 #[derive(Clone, Default)]
@@ -33,229 +35,103 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         options: SendFileOptions,
     ) -> Result<i64> {
         let is_path_source = matches!(source, FileSource::Path { .. });
-        let timeout_bytes = match &source {
-            FileSource::Bytes { data, .. } => data.len() as u64,
-            FileSource::Path { path, .. } => tokio::fs::metadata(path)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0),
-            FileSource::Stream { .. } => 0,
-        };
-        self.with_file_timeout_operation(
-            Some(id),
-            runtime::WorkKind::File,
-            timeout_bytes,
-            0,
-            async {
-                self.sendable(id)?;
-                let known_source = match &source {
-                    FileSource::Bytes { data, name } => {
-                        if name.is_empty() {
-                            return Err(Error::Media);
-                        }
-                        data.len().saturating_mul(4)
+        self.with_file_timeout_operation(Some(id), runtime::WorkKind::File, 0, async {
+            self.sendable(id)?;
+            let known_source = match &source {
+                FileSource::Bytes { data, name } => {
+                    if name.is_empty() {
+                        return Err(Error::Media);
                     }
-                    _ => 0,
-                };
-                let known_options = options
-                    .caption
-                    .len()
-                    .saturating_add(options.metadata.thumbnail.as_ref().map_or(0, Vec::len))
-                    .saturating_add(options.metadata.waveform.as_ref().map_or(0, Vec::len))
-                    .saturating_add(options.metadata.title.as_ref().map_or(0, String::len))
-                    .saturating_add(options.metadata.performer.as_ref().map_or(0, String::len))
-                    .saturating_add(options.metadata.sticker_alt.as_ref().map_or(0, String::len))
-                    .saturating_add(options.mime_type.as_ref().map_or(0, String::len))
-                    .saturating_add(1024);
-                let precharged = known_source.saturating_add(known_options);
-                let _opening_payload = self.reserve_payload(Some(id), precharged)?;
-                let order = self.outbound(id)?;
-                let _order = order.lock().await;
-                let source = self.open_file_source(source).await?;
-                let disk_stream = self.inner.work.policy.is_none()
-                    || matches!(self.protocol(|p| Ok(p.mode())), Ok(mode) if mode != StoreMode::Protected);
-                let source_charge = if disk_stream && is_path_source {
-                    source.size.min(8 * 1024 * 1024)
-                } else {
-                    source.size.saturating_mul(4)
-                };
-                let amount = usize::try_from(source_charge)
-                    .unwrap_or(usize::MAX)
-                    .saturating_add(known_options);
-                let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
-                self.ensure_binding().await?;
-                let witness = self.witness(id)?;
-                let _headroom = self.reserve_headroom(
-                    id,
-                    4,
-                    self.inner.work.policy.map_or(0, |policy| {
-                        policy.frame_bytes.saturating_mul(8).saturating_add(16384)
-                    }),
-                )?;
-                self.check_witness(id, witness)?;
-                let mime = options
-                    .mime_type
-                    .clone()
-                    .unwrap_or_else(|| guess_mime(&source.name));
-                let need_ogg = options.kind.is_none()
-                    && matches!(mime.as_str(), "audio/ogg" | "audio/opus" | "audio/x-opus");
-                let maybe_photo = matches!(options.kind, Some(MediaKind::Photo))
-                    || (options.kind.is_none()
-                        && mime.starts_with("image/")
-                        && mime != "image/gif");
-                let need_dims = maybe_photo
-                    && (options.metadata.width.is_none_or(|w| w == 0)
-                        || options.metadata.height.is_none_or(|h| h == 0));
-                let (mut source, header) = if need_ogg || need_dims {
-                    self.peek_file_source(source).await?
-                } else {
-                    (source, Vec::new())
-                };
-                let kind = resolve_kind_named(
-                    &source.name,
-                    options.kind,
-                    &mime,
-                    &options.caption,
-                    &header,
-                )?;
-                let mut metadata = options.metadata;
-                if kind == MediaKind::Photo
-                    && (metadata.width.is_none_or(|w| w == 0)
-                        || metadata.height.is_none_or(|h| h == 0))
-                    && let Some((w, h)) = crate::media::sniff_image_dimensions(&header)
-                {
-                    if metadata.width.is_none_or(|v| v == 0) {
-                        metadata.width = Some(w);
-                    }
-                    if metadata.height.is_none_or(|v| v == 0) {
-                        metadata.height = Some(h);
-                    }
+                    data.len().saturating_mul(4)
                 }
-                if kind == MediaKind::VoiceNote
-                    && (metadata.duration.is_none_or(|d| d == 0) || metadata.waveform.is_none())
-                {
-                    let voice_size = source.size;
-                    if let Some((duration, waveform)) =
-                        crate::ogg::sniff_voice_metadata_reader(source.reader(), voice_size)
-                    {
-                        if metadata.duration.is_none_or(|d| d == 0) {
-                            metadata.duration = Some(duration);
-                        }
-                        metadata.waveform.get_or_insert(waveform);
-                    }
-                }
-                let media_size = source.size;
-                crate::media::apply_mp4_metadata(
-                    kind,
-                    &mut metadata,
-                    source.reader(),
-                    media_size,
-                );
-                crate::media::apply_audio_metadata(
-                    kind,
-                    &mut metadata,
-                    source.reader(),
-                    media_size,
-                );
-                #[cfg(feature = "desktop-export")]
-                if kind == MediaKind::Photo
-                    && metadata.thumbnail.is_none()
-                    && source.size > 0
-                    && source.size <= 10 * 1024 * 1024
-                {
-                    use std::io::Read;
-                    let mut bytes = Vec::with_capacity(usize::try_from(source.size).unwrap_or(0));
-                    if source
-                        .reader()
-                        .take(10 * 1024 * 1024 + 1)
-                        .read_to_end(&mut bytes)
-                        .is_ok()
-                    {
-                        crate::media::thumb::auto_photo_metadata(&bytes, &mut metadata);
-                    }
-                    let _ = source.rewind();
-                }
-                metadata.validate(kind)?;
-                let chat = self.sendable(id)?;
-                let layer = crate::framing::outgoing_layer(chat.capability_layer);
-                if layer < 143 && source.size >= 1u64 << 31 {
-                    return Err(Error::Media);
-                }
-                self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
-                let key = FileKey::generate()?;
-                let uploaded = self.inner.transport.upload(&mut source, &key).await?;
-                self.check_witness(id, witness)?;
-                self.retry_pending_locked(id).await?;
-                self.rekey_if_due(id, witness.0).await?;
-                let chat = self.sendable(id)?;
-                let media = document_media(crate::media::DocumentMediaInput {
-                    kind,
-                    name: &source.name,
-                    mime: &mime,
-                    size: source.size,
-                    layer: crate::framing::outgoing_layer(chat.capability_layer),
-                    key: &key,
-                    caption: &options.caption,
-                    metadata: &metadata,
-                })?;
-                let random_id = crate::crypto::random_id()?;
-                let message = types::DecryptedMessage {
-                    no_webpage: false,
-                    silent: false,
-                    random_id,
-                    ttl: chat.ttl,
-                    message: options.caption,
-                    media: Some(media),
-                    entities: None,
-                    via_bot_name: None,
-                    reply_to_random_id: options.reply_to,
-                    grouped_id: options.grouped_id,
-                };
-                let effect = self.protocol(|p| {
-                    p.prepare_message(id, message.into(), Some(uploaded.to_bytes()))
-                })?;
-                runtime::note_pending(
-                    Arc::as_ptr(&self.inner) as usize,
-                    effect.chat_id,
-                    effect.outgoing.random_id,
-                );
-                self.save_sent_file(id, random_id, &effect.outgoing.body, source)
-                    .await;
-                self.transmit(effect, witness.0).await?;
-                drop(_order);
-                Ok(random_id)
-            },
-        )
+                _ => 0,
+            };
+            let known_options = options_payload_charge(&options);
+            let precharged = known_source.saturating_add(known_options);
+            let _opening_payload = self.reserve_payload(Some(id), precharged)?;
+            let protected = self.protocol(|p| Ok(p.mode()))? == StoreMode::Protected;
+            let order = self.outbound(id)?;
+            let early_order = if protected {
+                Some(order.lock().await)
+            } else {
+                None
+            };
+            self.ensure_binding().await?;
+            let witness = self.witness(id)?;
+            let prepared = self.prepare_media_source(id, source, options).await?;
+            let mut source = prepared.source;
+            let options = prepared.options;
+            let mime = prepared.mime;
+            let kind = prepared.kind;
+            let metadata = prepared.metadata;
+            let disk_stream = self.inner.work.policy.is_none() || !protected;
+            let source_charge = if disk_stream && is_path_source {
+                source.size.min(8 * 1024 * 1024)
+            } else {
+                source.size.saturating_mul(4)
+            };
+            let amount = usize::try_from(source_charge)
+                .unwrap_or(usize::MAX)
+                .saturating_add(known_options);
+            let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
+            self.check_witness(id, witness)?;
+            self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
+            let key = FileKey::generate()?;
+            let uploaded = self.inner.transport.upload(&mut source, &key).await?;
+            let _late_order = if early_order.is_none() {
+                Some(order.lock().await)
+            } else {
+                None
+            };
+            let _headroom = self.reserve_headroom(
+                id,
+                4,
+                self.inner.work.policy.map_or(0, |policy| {
+                    policy.frame_bytes.saturating_mul(8).saturating_add(16384)
+                }),
+            )?;
+            self.check_witness(id, witness)?;
+            self.retry_pending_locked(id).await?;
+            self.rekey_if_due(id, witness.0).await?;
+            let chat = self.sendable(id)?;
+            let media = document_media(crate::media::DocumentMediaInput {
+                kind,
+                name: &source.name,
+                mime: &mime,
+                size: source.size,
+                layer: crate::framing::outgoing_layer(chat.capability_layer),
+                key: &key,
+                caption: &options.caption,
+                metadata: &metadata,
+            })?;
+            let random_id = crate::crypto::random_id()?;
+            let message = types::DecryptedMessage {
+                no_webpage: false,
+                silent: false,
+                random_id,
+                ttl: chat.ttl,
+                message: options.caption,
+                media: Some(media),
+                entities: None,
+                via_bot_name: None,
+                reply_to_random_id: options.reply_to,
+                grouped_id: options.grouped_id,
+            };
+            let effect = self
+                .protocol(|p| p.prepare_message(id, message.into(), Some(uploaded.to_bytes())))?;
+            runtime::note_pending(
+                Arc::as_ptr(&self.inner) as usize,
+                effect.chat_id,
+                effect.outgoing.random_id,
+            );
+            self.save_sent_file(id, random_id, &effect.outgoing.body, source)
+                .await;
+            self.transmit(effect, witness.0).await?;
+            drop(_late_order);
+            drop(early_order);
+            Ok(random_id)
+        })
         .await
-    }
-    async fn open_file_source(&self, source: FileSource) -> Result<SourceReader> {
-        self.inner
-            .archive_io
-            .scope(async {
-                crate::media::blocking::spawn(move |cancelled| {
-                    if cancelled.load(Ordering::Acquire) {
-                        return Err(Error::ManagerStopping);
-                    }
-                    source.open()
-                })?
-                .await?
-            })
-            .await
-    }
-    async fn peek_file_source(&self, mut source: SourceReader) -> Result<(SourceReader, Vec<u8>)> {
-        self.inner
-            .archive_io
-            .scope(async {
-                crate::media::blocking::spawn(move |cancelled| {
-                    if cancelled.load(Ordering::Acquire) {
-                        return Err(Error::ManagerStopping);
-                    }
-                    let header = source.peek()?;
-                    Ok((source, header))
-                })?
-                .await?
-            })
-            .await
     }
     /// Reuse a validated server file and its original one-time key without upload.
     pub async fn forward_file(
@@ -315,6 +191,11 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         Some(reference.server_handle().to_bytes()),
                     )
                 })?;
+                runtime::note_pending(
+                    Arc::as_ptr(&self.inner) as usize,
+                    effect.chat_id,
+                    effect.outgoing.random_id,
+                );
                 if self
                     .save_outgoing_with(id, &effect.outgoing.body, |autosave| {
                         self.register_owed_file(autosave, id, random_id, reference.clone());
@@ -423,11 +304,9 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
     }
     /// Download and atomically save a file after validating the reference fingerprint.
     pub async fn save_file(&self, reference: &MediaReference, path: &Path) -> Result<PathBuf> {
-        let timeout_bytes = reference.size().unwrap_or(0);
         self.with_file_timeout_operation(
             Some(reference.chat_id),
             runtime::WorkKind::File,
-            timeout_bytes,
             0,
             async {
                 self.ensure_binding().await?;
@@ -549,6 +428,16 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         body: &[u8],
         after: impl FnOnce(&AutoSave) -> Result<()>,
     ) -> Result<()> {
+        if self
+            .inner
+            .autosave
+            .lock()
+            .map_err(|_| Error::Storage)?
+            .folder()
+            .is_none()
+        {
+            return Ok(());
+        }
         (|| {
             let wrapper = crate::framing::unwrap(body)?;
             let plain = crate::autosave::plain_object(body, "DecryptedMessageLayer")?;
@@ -566,6 +455,15 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         })()
     }
     pub(crate) fn save_received(&self, event: &MessageReceived) {
+        if self
+            .inner
+            .autosave
+            .lock()
+            .ok()
+            .is_none_or(|autosave| autosave.folder().is_none())
+        {
+            return;
+        }
         let result: Result<()> = (|| {
             let mut media = if let Some(media) = &event.media {
                 crate::autosave::plain_object(&media.to_bytes(), "DecryptedMessageMedia")?

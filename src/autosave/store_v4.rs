@@ -192,6 +192,14 @@ pub struct AutoSaveStore {
     uncertain: bool,
 }
 
+impl Drop for AutoSaveStore {
+    fn drop(&mut self) {
+        if self.owner_pid == std::process::id() {
+            let _ = self._lock.unlock();
+        }
+    }
+}
+
 impl AutoSaveStore {
     pub fn open(store_path: PathBuf, key: [u8; 32]) -> Result<Self, SecretChatError> {
         Self::open_inner(store_path, Zeroizing::new(key), None)
@@ -216,6 +224,9 @@ impl AutoSaveStore {
         key: Zeroizing<[u8; 32]>,
         binding: Option<String>,
     ) -> Result<Self, SecretChatError> {
+        if storage_file::is_zero_key(&key) {
+            return Err(parameter("auto-save store key must not be all zeros"));
+        }
         if store_path
             .components()
             .any(|part| part == Component::ParentDir)

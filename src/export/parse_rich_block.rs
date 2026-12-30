@@ -6,7 +6,8 @@ use super::{
     parse_rich_text::*,
 };
 use serde_json::Value;
-fn list_item(item: &Value, ordered: bool) -> RichListItem {
+
+fn list_item(item: &Value, ordered: bool, depth: usize) -> RichListItem {
     let mut r = RichListItem {
         task_state: if !boolean(item, "checkbox") {
             RichTaskState::None_
@@ -24,13 +25,13 @@ fn list_item(item: &Value, ordered: bool) -> RichListItem {
     }
     if type_is(item, "PageListItemBlocks") || type_is(item, "PageListOrderedItemBlocks") {
         r.content = RichListItemContent::Blocks;
-        r.blocks = parse_rich_blocks(array(item, "blocks"));
+        fill_rich_blocks(array(item, "blocks"), depth + 1, &mut r.blocks);
     } else {
-        r.text = Some(parse_rich_text(&item["text"]));
+        r.text = Some(parse_rich_text_depth(&item["text"], depth + 1));
     }
     r
 }
-fn table_cell(data: &Value) -> RichTableCell {
+fn table_cell(data: &Value, depth: usize) -> RichTableCell {
     RichTableCell {
         header: boolean(data, "header"),
         alignment: if boolean(data, "align_right") {
@@ -50,7 +51,7 @@ fn table_cell(data: &Value) -> RichTableCell {
         text: if data["text"].is_null() {
             None
         } else {
-            Some(parse_rich_text(&data["text"]))
+            Some(parse_rich_text_depth(&data["text"], depth + 1))
         },
         colspan: data["colspan"].as_i64(),
         rowspan: data["rowspan"].as_i64(),
@@ -67,14 +68,21 @@ fn related_article(data: &Value) -> RichRelatedArticle {
         published_date: data["published_date"].as_i64(),
     }
 }
-fn text_block(kind: RichBlockKind, text: &Value) -> RichBlock {
-    RichBlock {
-        kind,
-        text: parse_rich_text(text),
-        ..Default::default()
-    }
+fn fill_text_block(kind: RichBlockKind, text: &Value, depth: usize, out: &mut RichBlock) {
+    out.kind = kind;
+    fill_rich_text(text, depth + 1, &mut out.text);
 }
 pub fn parse_rich_block(block: &Value) -> RichBlock {
+    let mut out = Box::new(RichBlock::default());
+    fill_rich_block(block, 0, &mut out);
+    *out
+}
+fn fill_rich_block(block: &Value, depth: usize, out: &mut RichBlock) {
+    if depth >= MAX_RICH_DEPTH {
+        out.kind = RichBlockKind::Unsupported;
+        out.unsupported = true;
+        return;
+    }
     let raw = kind(block);
     let name = raw
         .trim_start_matches("PageBlock")
@@ -89,192 +97,175 @@ pub fn parse_rich_block(block: &Value) -> RichBlock {
         _ => 0,
     };
     if level != 0 {
-        return RichBlock {
-            heading_level: level,
-            ..text_block(RichBlockKind::Heading, &block["text"])
-        };
+        out.heading_level = level;
+        fill_text_block(RichBlockKind::Heading, &block["text"], depth, out);
+        return;
     }
     match name {
-        "Paragraph" => text_block(RichBlockKind::Paragraph, &block["text"]),
-        "Footer" => text_block(RichBlockKind::Footer, &block["text"]),
-        "Thinking" => text_block(RichBlockKind::Thinking, &block["text"]),
-        "Unsupported" => RichBlock {
-            kind: RichBlockKind::Unsupported,
-            unsupported: true,
-            ..Default::default()
-        },
-        "AuthorDate" => RichBlock {
-            date: integer(block, "published_date"),
-            ..text_block(RichBlockKind::AuthorDate, &block["author"])
-        },
-        "Preformatted" => RichBlock {
-            language: string(block, "language").into(),
-            ..text_block(RichBlockKind::Code, &block["text"])
-        },
-        "Divider" => RichBlock {
-            kind: RichBlockKind::Divider,
-            ..Default::default()
-        },
-        "Anchor" => RichBlock {
-            kind: RichBlockKind::Anchor,
-            name: string(block, "name").into(),
-            ..Default::default()
-        },
-        "Cover" => RichBlock {
-            kind: RichBlockKind::Cover,
-            blocks: vec![parse_rich_block(&block["cover"])],
-            ..Default::default()
-        },
-        "Channel" => RichBlock {
-            kind: RichBlockKind::Channel,
-            channel: parse_rich_channel(&block["channel"]),
-            ..Default::default()
-        },
-        "Math" => RichBlock {
-            kind: RichBlockKind::Math,
-            formula: string(block, "source").into(),
-            ..Default::default()
-        },
-        "Photo" => RichBlock {
-            kind: RichBlockKind::Photo,
-            photo_id: integer(block, "photo_id"),
-            caption: parse_rich_caption(&block["caption"]),
-            spoiler: boolean(block, "spoiler"),
-            optional_url: block["url"].as_str().map(str::to_owned),
-            optional_webpage_id: block["webpage_id"].as_i64(),
-            ..Default::default()
-        },
-        "Video" => RichBlock {
-            kind: RichBlockKind::Video,
-            document_id: integer(block, "video_id"),
-            caption: parse_rich_caption(&block["caption"]),
-            autoplay: boolean(block, "autoplay"),
-            r#loop: boolean(block, "loop"),
-            spoiler: boolean(block, "spoiler"),
-            ..Default::default()
-        },
-        "Audio" | "Document" => RichBlock {
-            kind: if name == "Audio" {
+        "Paragraph" => fill_text_block(RichBlockKind::Paragraph, &block["text"], depth, out),
+        "Footer" => fill_text_block(RichBlockKind::Footer, &block["text"], depth, out),
+        "Thinking" => fill_text_block(RichBlockKind::Thinking, &block["text"], depth, out),
+        "Unsupported" => {
+            out.kind = RichBlockKind::Unsupported;
+            out.unsupported = true;
+        }
+        "AuthorDate" => {
+            out.date = integer(block, "published_date");
+            fill_text_block(RichBlockKind::AuthorDate, &block["author"], depth, out);
+        }
+        "Preformatted" => {
+            out.language = string(block, "language").into();
+            fill_text_block(RichBlockKind::Code, &block["text"], depth, out);
+        }
+        "Divider" => out.kind = RichBlockKind::Divider,
+        "Anchor" => {
+            out.kind = RichBlockKind::Anchor;
+            out.name = string(block, "name").into();
+        }
+        "Cover" => {
+            out.kind = RichBlockKind::Cover;
+            out.blocks.push(RichBlock::default());
+            fill_rich_block(&block["cover"], depth + 1, &mut out.blocks[0]);
+        }
+        "Channel" => {
+            out.kind = RichBlockKind::Channel;
+            out.channel = parse_rich_channel(&block["channel"]);
+        }
+        "Math" => {
+            out.kind = RichBlockKind::Math;
+            out.formula = string(block, "source").into();
+        }
+        "Photo" => {
+            out.kind = RichBlockKind::Photo;
+            out.photo_id = integer(block, "photo_id");
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+            out.spoiler = boolean(block, "spoiler");
+            out.optional_url = block["url"].as_str().map(str::to_owned);
+            out.optional_webpage_id = block["webpage_id"].as_i64();
+        }
+        "Video" => {
+            out.kind = RichBlockKind::Video;
+            out.document_id = integer(block, "video_id");
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+            out.autoplay = boolean(block, "autoplay");
+            out.r#loop = boolean(block, "loop");
+            out.spoiler = boolean(block, "spoiler");
+        }
+        "Audio" | "Document" => {
+            out.kind = if name == "Audio" {
                 RichBlockKind::Audio
             } else {
                 RichBlockKind::File
-            },
-            document_id: integer(
+            };
+            out.document_id = integer(
                 block,
                 if name == "Audio" {
                     "audio_id"
                 } else {
                     "document_id"
                 },
-            ),
-            caption: parse_rich_caption(&block["caption"]),
-            ..Default::default()
-        },
-        "Embed" => RichBlock {
-            kind: RichBlockKind::Embed,
-            full_width: boolean(block, "full_width"),
-            allow_scrolling: boolean(block, "allow_scrolling"),
-            caption: parse_rich_caption(&block["caption"]),
-            optional_url: block["url"].as_str().map(str::to_owned),
-            html: block["html"].as_str().map(str::to_owned),
-            poster_photo_id: block["poster_photo_id"].as_i64(),
-            width: block["w"].as_i64(),
-            height: block["h"].as_i64(),
-            ..Default::default()
-        },
-        "EmbedPost" => RichBlock {
-            kind: RichBlockKind::EmbedPost,
-            url: string(block, "url").into(),
-            webpage_id: integer(block, "webpage_id"),
-            author_photo_id: integer(block, "author_photo_id"),
-            author: string(block, "author").into(),
-            date: integer(block, "date"),
-            blocks: parse_rich_blocks(array(block, "blocks")),
-            caption: parse_rich_caption(&block["caption"]),
-            ..Default::default()
-        },
-        "Collage" | "Slideshow" => RichBlock {
-            kind: if name == "Collage" {
+            );
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+        }
+        "Embed" => {
+            out.kind = RichBlockKind::Embed;
+            out.full_width = boolean(block, "full_width");
+            out.allow_scrolling = boolean(block, "allow_scrolling");
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+            out.optional_url = block["url"].as_str().map(str::to_owned);
+            out.html = block["html"].as_str().map(str::to_owned);
+            out.poster_photo_id = block["poster_photo_id"].as_i64();
+            out.width = block["w"].as_i64();
+            out.height = block["h"].as_i64();
+        }
+        "EmbedPost" => {
+            out.kind = RichBlockKind::EmbedPost;
+            out.url = string(block, "url").into();
+            out.webpage_id = integer(block, "webpage_id");
+            out.author_photo_id = integer(block, "author_photo_id");
+            out.author = string(block, "author").into();
+            out.date = integer(block, "date");
+            fill_rich_blocks(array(block, "blocks"), depth + 1, &mut out.blocks);
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+        }
+        "Collage" | "Slideshow" => {
+            out.kind = if name == "Collage" {
                 RichBlockKind::Collage
             } else {
                 RichBlockKind::Slideshow
-            },
-            blocks: parse_rich_blocks(array(block, "items")),
-            caption: parse_rich_caption(&block["caption"]),
-            ..Default::default()
-        },
-        "Map" => RichBlock {
-            kind: RichBlockKind::Map,
-            map_point: parse_rich_map_point(&block["geo"]),
-            zoom: integer(block, "zoom"),
-            map_width: integer(block, "w"),
-            map_height: integer(block, "h"),
-            caption: parse_rich_caption(&block["caption"]),
-            ..Default::default()
-        },
-        "List" | "OrderedList" => RichBlock {
-            kind: RichBlockKind::List,
-            list_kind: if name == "List" {
+            };
+            fill_rich_blocks(array(block, "items"), depth + 1, &mut out.blocks);
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+        }
+        "Map" => {
+            out.kind = RichBlockKind::Map;
+            out.map_point = parse_rich_map_point(&block["geo"]);
+            out.zoom = integer(block, "zoom");
+            out.map_width = integer(block, "w");
+            out.map_height = integer(block, "h");
+            fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
+        }
+        "List" | "OrderedList" => {
+            out.kind = RichBlockKind::List;
+            out.list_kind = if name == "List" {
                 RichListKind::Bullet
             } else {
                 RichListKind::Ordered
-            },
-            ordered_list: if name == "List" {
-                RichOrderedList::default()
-            } else {
-                RichOrderedList {
+            };
+            if name != "List" {
+                out.ordered_list = RichOrderedList {
                     r#type: block["type"].as_str().map(str::to_owned),
                     start: block["start"].as_i64(),
                     reversed: boolean(block, "reversed"),
-                }
-            },
-            list_items: array(block, "items")
+                };
+            }
+            out.list_items = array(block, "items")
                 .iter()
-                .map(|i| list_item(i, name == "OrderedList"))
-                .collect(),
-            ..Default::default()
-        },
-        "Blockquote" | "Pullquote" => RichBlock {
-            quote_caption: parse_rich_text(&block["caption"]),
-            pullquote: name == "Pullquote",
-            ..text_block(RichBlockKind::Quote, &block["text"])
-        },
-        "BlockquoteBlocks" => RichBlock {
-            kind: RichBlockKind::Quote,
-            quote_content: RichQuoteContent::Blocks,
-            blocks: parse_rich_blocks(array(block, "blocks")),
-            quote_caption: parse_rich_text(&block["caption"]),
-            ..Default::default()
-        },
-        "Table" => RichBlock {
-            bordered: boolean(block, "bordered"),
-            striped: boolean(block, "striped"),
-            compact: boolean(block, "compact"),
-            table_rows: array(block, "rows")
+                .map(|i| list_item(i, name == "OrderedList", depth))
+                .collect();
+        }
+        "Blockquote" | "Pullquote" => {
+            fill_rich_text(&block["caption"], depth + 1, &mut out.quote_caption);
+            out.pullquote = name == "Pullquote";
+            fill_text_block(RichBlockKind::Quote, &block["text"], depth, out);
+        }
+        "BlockquoteBlocks" => {
+            out.kind = RichBlockKind::Quote;
+            out.quote_content = RichQuoteContent::Blocks;
+            fill_rich_blocks(array(block, "blocks"), depth + 1, &mut out.blocks);
+            fill_rich_text(&block["caption"], depth + 1, &mut out.quote_caption);
+        }
+        "Table" => {
+            out.bordered = boolean(block, "bordered");
+            out.striped = boolean(block, "striped");
+            out.compact = boolean(block, "compact");
+            out.table_rows = array(block, "rows")
                 .iter()
                 .map(|r| RichTableRow {
-                    cells: array(r, "cells").iter().map(table_cell).collect(),
+                    cells: array(r, "cells")
+                        .iter()
+                        .map(|c| table_cell(c, depth))
+                        .collect(),
                 })
-                .collect(),
-            ..text_block(RichBlockKind::Table, &block["title"])
-        },
-        "Details" => RichBlock {
-            open: boolean(block, "open"),
-            blocks: parse_rich_blocks(array(block, "blocks")),
-            ..text_block(RichBlockKind::Details, &block["title"])
-        },
-        "RelatedArticles" => RichBlock {
-            kind: RichBlockKind::RelatedArticles,
-            text: parse_rich_text(&block["title"]),
-            related_articles: array(block, "articles")
+                .collect();
+            fill_text_block(RichBlockKind::Table, &block["title"], depth, out);
+        }
+        "Details" => {
+            out.open = boolean(block, "open");
+            fill_rich_blocks(array(block, "blocks"), depth + 1, &mut out.blocks);
+            fill_text_block(RichBlockKind::Details, &block["title"], depth, out);
+        }
+        "RelatedArticles" => {
+            out.kind = RichBlockKind::RelatedArticles;
+            fill_rich_text(&block["title"], depth + 1, &mut out.text);
+            out.related_articles = array(block, "articles")
                 .iter()
                 .map(related_article)
-                .collect(),
-            ..Default::default()
-        },
-        "ButtonRow" => RichBlock {
-            kind: RichBlockKind::ButtonRow,
-            button_alignment: if boolean(block, "align_left") {
+                .collect();
+        }
+        "ButtonRow" => {
+            out.kind = RichBlockKind::ButtonRow;
+            out.button_alignment = if boolean(block, "align_left") {
                 RichButtonAlignment::Left
             } else if boolean(block, "align_center") {
                 RichButtonAlignment::Center
@@ -282,30 +273,39 @@ pub fn parse_rich_block(block: &Value) -> RichBlock {
                 RichButtonAlignment::Right
             } else {
                 RichButtonAlignment::Stretch
-            },
-            buttons: array(block, "buttons")
+            };
+            out.buttons = array(block, "buttons")
                 .iter()
-                .filter_map(|b| parse_rich_button(&b["text"], &b["type"], &b["style"], false))
-                .collect(),
-            ..Default::default()
-        },
+                .filter_map(|b| {
+                    parse_rich_button_depth(&b["text"], &b["type"], &b["style"], false, depth + 1)
+                })
+                .collect();
+        }
         _ => {
             if type_is(block, "InputPageBlockMap") {
-                RichBlock {
-                    kind: RichBlockKind::InputMap,
-                    map_point: parse_rich_map_point(&block["geo"]),
-                    zoom: integer(block, "zoom"),
-                    map_width: integer(block, "w"),
-                    map_height: integer(block, "h"),
-                    caption: parse_rich_caption(&block["caption"]),
-                    ..Default::default()
-                }
-            } else {
-                RichBlock::default()
+                out.kind = RichBlockKind::InputMap;
+                out.map_point = parse_rich_map_point(&block["geo"]);
+                out.zoom = integer(block, "zoom");
+                out.map_width = integer(block, "w");
+                out.map_height = integer(block, "h");
+                fill_rich_caption(&block["caption"], depth + 1, &mut out.caption);
             }
         }
     }
 }
+fn fill_rich_blocks(blocks: &[Value], depth: usize, out: &mut Vec<RichBlock>) {
+    if depth >= MAX_RICH_DEPTH {
+        return;
+    }
+    out.reserve(blocks.len());
+    for block in blocks {
+        let idx = out.len();
+        out.push(RichBlock::default());
+        fill_rich_block(block, depth, &mut out[idx]);
+    }
+}
 pub fn parse_rich_blocks(blocks: &[Value]) -> Vec<RichBlock> {
-    blocks.iter().map(parse_rich_block).collect()
+    let mut out = Vec::new();
+    fill_rich_blocks(blocks, 0, &mut out);
+    out
 }

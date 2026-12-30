@@ -69,12 +69,16 @@ impl Event {
             Self::MessageReceived(m) => m
                 .text
                 .len()
+                .saturating_add(m.entities.as_ref().map_or(0, |v| {
+                    v.iter()
+                        .map(|e| zeroize::Zeroizing::new(e.to_bytes()).len())
+                        .sum()
+                }))
                 .saturating_add(
-                    m.entities
+                    m.media
                         .as_ref()
-                        .map_or(0, |v| v.iter().map(|e| e.to_bytes().len()).sum()),
+                        .map_or(0, |m| zeroize::Zeroizing::new(m.to_bytes()).len()),
                 )
-                .saturating_add(m.media.as_ref().map_or(0, |m| m.to_bytes().len()))
                 .saturating_add(
                     m.media_reference
                         .as_ref()
@@ -84,7 +88,9 @@ impl Event {
                 action,
                 action_name,
                 ..
-            } => action.to_bytes().len().saturating_add(action_name.len()),
+            } => zeroize::Zeroizing::new(action.to_bytes())
+                .len()
+                .saturating_add(action_name.len()),
             Self::ChatReady { key_hash, .. } => key_hash.as_ref().map_or(0, Vec::len),
             Self::MessageAcknowledged { random_ids, .. } => {
                 random_ids.len().saturating_mul(std::mem::size_of::<i64>())

@@ -118,7 +118,7 @@ pub fn normalize_path(
             format!("{base} ({index})")
         };
         let path = folder.join(name);
-        if !path.is_dir() {
+        if !path.exists() && path.symlink_metadata().is_err() {
             return Ok(path);
         }
         index += 1;

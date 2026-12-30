@@ -85,6 +85,15 @@ pub struct AcceptedMessage {
     pub action: Option<Value>,
 }
 
+impl Drop for AcceptedMessage {
+    fn drop(&mut self) {
+        if let Some(text) = self.text.as_mut() {
+            text.zeroize();
+        }
+        self.raw_inner_bytes.zeroize();
+    }
+}
+
 impl std::fmt::Debug for AcceptedMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AcceptedMessage")
@@ -287,9 +296,9 @@ impl SecretChat {
             });
         }
         let fingerprint = key_fingerprint(key)?;
-        let mut buf = [0u8; SHARED_KEY_LEN];
+        let mut buf = zeroize::Zeroizing::new([0u8; SHARED_KEY_LEN]);
         buf.copy_from_slice(key);
-        self.active_key = Some(KeySlot(buf));
+        self.active_key = Some(KeySlot(*buf));
         self.key_lifecycle = KeyLifecycleState::Active { fingerprint };
         self.state = ChatState::Ready;
         self.rekey.prior_age = std::time::Duration::ZERO;

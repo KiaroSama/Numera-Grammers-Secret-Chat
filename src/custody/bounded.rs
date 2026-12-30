@@ -80,10 +80,11 @@ impl<S: Storage> CustodyStorage<S> {
         validate_controls(&state, &controls, limits.records, limits.chats)?;
         save_controls(&mut state, &controls)?;
         backend.commit(&state)?;
+        let committed = backend.committed_view().unwrap_or(state);
         Ok(Self {
             backend,
             limits,
-            state,
+            state: committed,
             controls,
             expired_runtime: BTreeSet::new(),
         })
@@ -118,12 +119,15 @@ impl<S: Storage> CustodyStorage<S> {
         control.lost |= lost;
         save_controls(&mut state, &controls)?;
         self.backend.commit(&state)?;
-        self.state = state;
+        self.state = self.backend.committed_view().unwrap_or(state);
         self.controls = controls;
         self.expired_runtime.remove(&id);
         Ok(())
     }
     pub fn resume(&mut self, id: i32) -> Result<()> {
+        if !self.state.chats.contains_key(&id) {
+            return Err(Error::UnknownChat { chat_id: id });
+        }
         let control = self.controls.get(&id).ok_or(Error::InvalidState)?;
         if control.lost {
             return Err(Error::Paused);
@@ -147,8 +151,9 @@ impl<S: Storage> CustodyStorage<S> {
         controls.get_mut(&id).ok_or(Error::InvalidState)?.pause = None;
         save_controls(&mut state, &controls)?;
         self.backend.commit(&state)?;
-        self.state = state;
+        self.state = self.backend.committed_view().unwrap_or(state);
         self.controls = controls;
+        self.expired_runtime.remove(&id);
         Ok(())
     }
     pub fn check_custody(&mut self) -> Result<Vec<i32>> {
@@ -157,13 +162,23 @@ impl<S: Storage> CustodyStorage<S> {
     pub(crate) fn check_custody_at(&mut self, timestamp: u64) -> Result<Vec<i32>> {
         let mut paused = Vec::new();
         for id in self.state.chats.keys().copied().collect::<Vec<_>>() {
+            let chat = &self.state.chats[&id];
             let control = self.controls.get(&id).ok_or(Error::InvalidState)?;
-            if check_chat(&self.state.chats[&id], control, &self.limits, timestamp).is_err() {
-                self.pause(id, PauseReason::Age, false)?;
+            if let Err(error) = check_chat(chat, control, &self.limits, timestamp) {
+                if !(chat.paused && control.pause.is_some()) {
+                    self.pause(id, pause_reason(&error), false)?;
+                }
                 paused.push(id);
             }
         }
         Ok(paused)
+    }
+}
+fn pause_reason(error: &Error) -> PauseReason {
+    if *error == Error::Capacity {
+        PauseReason::Capacity
+    } else {
+        PauseReason::Age
     }
 }
 fn save_controls(state: &mut State, controls: &BTreeMap<i32, Control>) -> Result<()> {
@@ -357,11 +372,9 @@ impl<S: Storage> Storage for CustodyStorage<S> {
                 return Err(Error::Paused);
             }
             if let Err(error) = check_chat(chat, control, &self.limits, now()?) {
-                self.pause(
-                    id,
-                    PauseReason::Age,
-                    operation == Operation::Receive && self.state.mode != StoreMode::Ingress,
-                )?;
+                let reason = pause_reason(&error);
+                let lost = operation == Operation::Receive && self.state.mode != StoreMode::Ingress;
+                crate::ingress::application::without_eligibility(|| self.pause(id, reason, lost))?;
                 return Err(error);
             }
         }
@@ -384,6 +397,12 @@ impl<S: Storage> Storage for CustodyStorage<S> {
         let mut candidate = state.clone();
         let mut controls = self.controls.clone();
         let timestamp = now()?;
+        let any_chat_changed = candidate.chats.iter().any(|(id, chat)| {
+            self.state
+                .chats
+                .get(id)
+                .is_none_or(|previous| !previous.same_contents(chat))
+        });
         for (id, chat) in &mut candidate.chats {
             let control = controls.entry(*id).or_default();
             let held = identities(chat);
@@ -399,6 +418,14 @@ impl<S: Storage> Storage for CustodyStorage<S> {
                     return Err(Error::Paused);
                 }
                 if let Err(error) = check_chat(chat, control, &self.limits, timestamp) {
+                    let changed = self
+                        .state
+                        .chats
+                        .get(id)
+                        .is_none_or(|previous| !previous.same_contents(chat));
+                    if any_chat_changed && !changed {
+                        continue;
+                    }
                     // Loss belongs to newly admitted input in THIS candidate,
                     // never to a previous operation that returned before commit.
                     // Journal-backed ingress retains refused input durably.
@@ -416,15 +443,10 @@ impl<S: Storage> Storage for CustodyStorage<S> {
                                     .any(|key| !previous.service_deliveries.contains_key(key))
                         });
                     if self.state.chats.contains_key(id) {
-                        self.pause(
-                            *id,
-                            if error == Error::Capacity {
-                                PauseReason::Capacity
-                            } else {
-                                PauseReason::Age
-                            },
-                            lost,
-                        )?;
+                        let reason = pause_reason(&error);
+                        crate::ingress::application::without_eligibility(|| {
+                            self.pause(*id, reason, lost)
+                        })?;
                     }
                     return Err(error);
                 }

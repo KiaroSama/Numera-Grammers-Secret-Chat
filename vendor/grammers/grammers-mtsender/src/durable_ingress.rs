@@ -173,23 +173,13 @@ impl DurableWorker {
         result
     }
 }
+#[derive(Default)]
 pub(crate) struct Boundary {
     pub(crate) started: bool,
     pub(crate) dispatched: bool,
     pub(crate) receiver: bool,
     pub(crate) hook: Option<Arc<dyn DurableIngressHook>>,
     pub(crate) executor: Option<DurableWorker>,
-}
-impl Default for Boundary {
-    fn default() -> Self {
-        Self {
-            started: false,
-            dispatched: false,
-            receiver: false,
-            hook: None,
-            executor: None,
-        }
-    }
 }
 impl Boundary {
     pub(crate) fn worker(&self) -> Option<DurableWorker> {

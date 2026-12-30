@@ -93,7 +93,7 @@ impl DurableIngressController {
 
     pub fn capture_and_commit(
         &mut self,
-        update: IngressUpdate,
+        mut update: IngressUpdate,
     ) -> Result<DurableIngressRecord, SecretChatError> {
         self.validate_update(&update)?;
 
@@ -111,13 +111,13 @@ impl DurableIngressController {
             }
             self.store.ensure_current()?;
             return Ok(DurableIngressRecord {
-                stream_id: update.stream_id,
+                stream_id: std::mem::take(&mut update.stream_id),
                 order: update.order,
                 provenance: update.provenance,
                 validated: true,
                 status: CommitReplayStatus::DuplicateIgnored,
                 associated_chat_id: update.associated_chat_id,
-                payload: update.payload,
+                payload: std::mem::take(&mut update.payload),
             });
         }
         self.validate_capacity(&update)?;
@@ -129,7 +129,7 @@ impl DurableIngressController {
             validated: true,
             status: CommitReplayStatus::Committed,
             associated_chat_id: update.associated_chat_id,
-            payload: update.payload,
+            payload: std::mem::take(&mut update.payload),
         };
 
         // Stage candidate state, persist atomically FIRST, and adopt in memory ONLY on commit success.
@@ -262,13 +262,6 @@ impl DurableIngressController {
             return Err(EncryptedIngressStore::refused(
                 "cannot acknowledge non-contiguous ingress order ahead of applied cursor",
             ));
-        }
-        let is_pending = self
-            .pending_by_stream
-            .get(stream_id)
-            .is_some_and(|p| p.contains_key(&order));
-        if !is_pending {
-            return Ok(false);
         }
         self.acknowledge(stream_id, order)
     }

@@ -478,12 +478,19 @@ impl MessageBoxes {
                 Ordering::Equal => {}
                 // Ignore
                 Ordering::Greater => {
-                    if updates
-                        .iter()
-                        .any(|update| matches!(update, tl::enums::Update::NewEncryptedMessage(_)))
-                    {
+                    if updates.iter().any(|update| {
+                        matches!(
+                            update,
+                            tl::enums::Update::NewEncryptedMessage(_)
+                                | tl::enums::Update::Encryption(_)
+                        )
+                    }) {
                         updates.retain(|update| {
-                            matches!(update, tl::enums::Update::NewEncryptedMessage(_))
+                            matches!(
+                                update,
+                                tl::enums::Update::NewEncryptedMessage(_)
+                                    | tl::enums::Update::Encryption(_)
+                            )
                         });
                         skip_seq_advance = true;
                     } else {

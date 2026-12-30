@@ -55,6 +55,7 @@ pub mod autosave;
 pub mod binding;
 pub mod binding_migration;
 pub mod chat;
+pub(crate) mod counting_writer;
 pub mod crypto;
 pub mod custody;
 pub mod dh;

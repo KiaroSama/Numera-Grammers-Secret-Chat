@@ -2,6 +2,9 @@
 use super::model::{Document, Photo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Maximum nesting depth permitted when parsing or rendering rich text/blocks.
+pub(crate) const MAX_RICH_DEPTH: usize = 64;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InlineButtonPeerType {
     #[default]

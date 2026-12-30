@@ -55,36 +55,50 @@ fn axis<T>(
     convert: impl Fn(i64) -> T,
 ) -> Result<Vec<T>> {
     let (sw, sh) = source;
-    let (w, h) = if horizontal {
-        (taps.len(), sh)
+    if horizontal {
+        let w = taps.len();
+        let mut result = Vec::new();
+        result
+            .try_reserve_exact(w * sh * channels)
+            .map_err(|_| ExportError::Image)?;
+        for y in 0..sh {
+            for (start, weights) in taps {
+                for channel in 0..channels {
+                    let mut sum = 0i64;
+                    for (k, weight) in weights.iter().enumerate() {
+                        sum += sample((start + k).min(sw - 1), y, channel) * weight;
+                    }
+                    result.push(convert(sum));
+                }
+            }
+        }
+        Ok(result)
     } else {
-        (sw, taps.len())
-    };
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(w * h * channels)
-        .map_err(|_| ExportError::Image)?;
-    for y in 0..h {
-        for x in 0..w {
-            let (start, weights) = &taps[if horizontal { x } else { y }];
-            for channel in 0..channels {
-                let sum = weights
-                    .iter()
-                    .enumerate()
-                    .map(|(k, weight)| {
-                        let value = if horizontal {
-                            sample((start + k).min(sw - 1), y, channel)
-                        } else {
-                            sample(x, (start + k).min(sh - 1), channel)
-                        };
-                        value * weight
-                    })
-                    .sum();
+        let h = taps.len();
+        let row_len = sw * channels;
+        let mut result = Vec::new();
+        result
+            .try_reserve_exact(sw * h * channels)
+            .map_err(|_| ExportError::Image)?;
+        let mut row_acc = vec![0i64; row_len];
+        for (start, weights) in taps {
+            row_acc.fill(0);
+            for (k, weight) in weights.iter().enumerate() {
+                let src_y = (start + k).min(sh - 1);
+                let mut idx = 0usize;
+                for x in 0..sw {
+                    for channel in 0..channels {
+                        row_acc[idx] += sample(x, src_y, channel) * weight;
+                        idx += 1;
+                    }
+                }
+            }
+            for &sum in &row_acc {
                 result.push(convert(sum));
             }
         }
+        Ok(result)
     }
-    Ok(result)
 }
 
 pub fn smooth_scale(

@@ -29,7 +29,10 @@ pub(crate) fn classify_transfer_error(
             if max_flood_wait_seconds == 0 {
                 return TransferRetry::Fatal;
             }
-            let wait = u64::from(rpc.value.unwrap_or(1)).clamp(1, max_flood_wait_seconds);
+            let wait = u64::from(rpc.value.unwrap_or(1)).max(1);
+            if wait > max_flood_wait_seconds {
+                return TransferRetry::Fatal;
+            }
             TransferRetry::FloodWait(Duration::from_secs(wait))
         }
         InvocationError::Rpc(rpc)
@@ -174,7 +177,7 @@ mod tests {
         );
         assert_eq!(
             classify_transfer_error(&rpc(420, "FLOOD_PREMIUM_WAIT", Some(999)), 30),
-            TransferRetry::FloodWait(Duration::from_secs(30))
+            TransferRetry::Fatal
         );
         assert_eq!(
             classify_transfer_error(&rpc(420, "FLOOD_WAIT", Some(2)), 0),

@@ -6,9 +6,10 @@ license = "MIT OR Apache-2.0"
 description = """
 A sender implementation using the Mobile Transport Protocol.
 """
-homepage = "https://codeberg.org/Lonami/grammers"
-documentation = "https://docs.rs/grammers-mtsender"
 repository = "https://codeberg.org/Lonami/grammers"
+documentation = "https://docs.rs/grammers-mtsender"
+publish = false
+rust-version = "1.95"
 keywords = ["api", "mtproto", "telegram", "tl"]
 categories = ["api-bindings", "network-programming"]
 edition = "2024"

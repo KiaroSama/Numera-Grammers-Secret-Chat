@@ -33,8 +33,8 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -42,7 +42,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::errors::SecretChatError;
 use crate::storage_file;
 
-const ENVELOPE_MAGIC: &[u8; 8] = b"KSCING01";
+const ENVELOPE_MAGIC_V1: &[u8; 8] = b"KSCING01";
+const ENVELOPE_MAGIC: &[u8; 8] = b"KSCING02";
 const NONCE_LEN: usize = 12;
 const MAX_TRACKED_ORDERS: usize = 65_536;
 const MAX_STREAMS: usize = 4096;
@@ -74,6 +75,12 @@ pub struct IngressUpdate {
     pub payload: Vec<u8>,
 }
 
+impl Drop for IngressUpdate {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.payload);
+    }
+}
+
 impl std::fmt::Debug for IngressUpdate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IngressUpdate")
@@ -96,6 +103,12 @@ pub struct DurableIngressRecord {
     pub status: CommitReplayStatus,
     pub associated_chat_id: Option<i64>,
     pub payload: Vec<u8>,
+}
+
+impl Drop for DurableIngressRecord {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.payload);
+    }
 }
 
 impl std::fmt::Debug for DurableIngressRecord {
@@ -229,6 +242,9 @@ pub struct EncryptedIngressStore {
 
 impl EncryptedIngressStore {
     pub fn open(path: impl AsRef<Path>, key: [u8; 32]) -> Result<Self, SecretChatError> {
+        if storage_file::is_zero_key(&key) {
+            return Err(Self::refused("ingress store key must not be all zeros"));
+        }
         let path = storage_file::absolute_store_path(path.as_ref()).map_err(|_| {
             SecretChatError::IngressRefused {
                 reason:
@@ -265,9 +281,19 @@ impl EncryptedIngressStore {
             reason: "OS entropy unavailable for ingress encryption".into(),
         })?;
 
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.key.0));
+        let cipher = Aes256Gcm::new_from_slice(&self.key.0).map_err(|_| {
+            SecretChatError::IngressRefused {
+                reason: "invalid durable ingress key length".into(),
+            }
+        })?;
         let ciphertext = cipher
-            .encrypt(&Nonce::from(nonce_bytes), plaintext.as_slice())
+            .encrypt(
+                &Nonce::from(nonce_bytes),
+                Payload {
+                    msg: plaintext.as_slice(),
+                    aad: ENVELOPE_MAGIC.as_slice(),
+                },
+            )
             .map_err(|_| SecretChatError::IngressRefused {
                 reason: "failed to authenticate durable ingress state".into(),
             })?;
@@ -292,13 +318,21 @@ impl EncryptedIngressStore {
         self.ensure_certain()?;
         let _lock = storage_file::lock_store(&self.path)
             .map_err(|_| Self::refused("failed to acquire durable ingress store lock"))?;
-        let Some(raw) = storage_file::read_store(&self.path)
+        let Some(raw) = storage_file::read_private_store(&self.path)
             .map_err(|_| Self::refused("failed to read durable ingress store"))?
         else {
             self.revision = None;
             return Ok(None);
         };
-        if raw.len() < ENVELOPE_MAGIC.len() + NONCE_LEN + 16 || &raw[..8] != ENVELOPE_MAGIC {
+        if raw.len() < ENVELOPE_MAGIC.len() + NONCE_LEN + 16 {
+            return Err(SecretChatError::StoreCorrupt {
+                chat_id: None,
+                reason: "durable ingress envelope header is invalid".into(),
+            });
+        }
+        let is_v2 = &raw[..8] == ENVELOPE_MAGIC;
+        let is_v1 = &raw[..8] == ENVELOPE_MAGIC_V1;
+        if !is_v2 && !is_v1 {
             return Err(SecretChatError::StoreCorrupt {
                 chat_id: None,
                 reason: "durable ingress envelope header is invalid".into(),
@@ -313,13 +347,30 @@ impl EncryptedIngressStore {
                 })?;
         let nonce = Nonce::from(nonce_arr);
         let ciphertext = &raw[8 + NONCE_LEN..];
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.key.0));
-        let plaintext = Zeroizing::new(cipher.decrypt(&nonce, ciphertext).map_err(|_| {
-            SecretChatError::StoreCorrupt {
+        let cipher =
+            Aes256Gcm::new_from_slice(&self.key.0).map_err(|_| SecretChatError::StoreCorrupt {
                 chat_id: None,
-                reason: "durable ingress authentication tag check failed".into(),
-            }
-        })?);
+                reason: "invalid durable ingress key length".into(),
+            })?;
+        let aad: &[u8] = if is_v2 {
+            ENVELOPE_MAGIC.as_slice()
+        } else {
+            &[]
+        };
+        let plaintext = Zeroizing::new(
+            cipher
+                .decrypt(
+                    &nonce,
+                    Payload {
+                        msg: ciphertext,
+                        aad,
+                    },
+                )
+                .map_err(|_| SecretChatError::StoreCorrupt {
+                    chat_id: None,
+                    reason: "durable ingress authentication tag check failed".into(),
+                })?,
+        );
         let state: PersistedIngressState =
             serde_json::from_slice(&plaintext).map_err(|_| SecretChatError::StoreCorrupt {
                 chat_id: None,
@@ -330,7 +381,7 @@ impl EncryptedIngressStore {
     }
 
     fn check_revision(&self) -> Result<(), SecretChatError> {
-        let current = storage_file::read_store(&self.path)
+        let current = storage_file::read_private_store(&self.path)
             .map_err(|_| Self::refused("failed to read durable ingress store"))?
             .map(|raw| <[u8; 32]>::from(Sha256::digest(&raw)));
         if current != self.revision {

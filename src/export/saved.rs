@@ -144,7 +144,6 @@ pub fn export_saved_records(
         source_root.as_deref(),
         copy_regular_bounded,
     )
-    .map_err(|_| ExportError::Filesystem)
 }
 pub fn export_saved_chat(
     records: &[Value],

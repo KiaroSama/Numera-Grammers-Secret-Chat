@@ -8,6 +8,8 @@ A high level client to interact with Telegram's API.
 """
 documentation = "https://docs.rs/grammers-client"
 repository = "https://codeberg.org/Lonami/grammers"
+publish = false
+rust-version = "1.95"
 keywords = ["mtproto", "telegram", "tl"]
 categories = ["api-bindings"]
 edition = "2024"

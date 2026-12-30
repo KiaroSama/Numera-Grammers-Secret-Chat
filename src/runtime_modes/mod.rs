@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex as RecordMutex, MutexGuard};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 use crate::errors::SecretChatError;
 use crate::manager::{
@@ -280,13 +280,10 @@ impl<T: SecretTransport, S: SecretChatStore> CheckpointTransport<T, S> {
             .try_fold(0usize, |count, delivery| {
                 count.checked_add(delivery.messages.len().max(1))
             });
-        let bytes = Zeroizing::new(
-            serde_json::to_vec(&record.pending_deliveries)
-                .map_err(|_| corrupt("failed to encode pending received messages"))?,
-        );
+        let bytes = crate::counting_writer::json_encoded_len(&record.pending_deliveries)
+            .map_err(|_| corrupt("failed to encode pending received messages"))?;
         if count.is_none_or(|count| count > self.limits.max_retained_messages)
-            || (!record.pending_deliveries.is_empty()
-                && bytes.len() > self.limits.max_retained_bytes)
+            || (!record.pending_deliveries.is_empty() && bytes > self.limits.max_retained_bytes)
         {
             return Err(SecretChatError::ParameterRejected {
                 chat_id: Some(i64::from(record.chat_id)),

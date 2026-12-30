@@ -28,13 +28,12 @@ use std::sync::{Arc, Mutex};
 const LARGE_LEDGER_LOG_BYTES: usize = 1_000_000;
 const VOLATILE_ID_BIT: u64 = 1u64 << 63;
 
-static LAST_LEDGER_SHAPE_WARN_SECS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-static LAST_LEDGER_SHAPE_BYTES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-static LAST_DEFERRED_WARN_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
+fn log_ledger_shape(
+    rate: &mut super::rate_limit::WarnRateState,
+    event: &'static str,
+    ledger: &Ledger,
+    ledger_bytes: usize,
+) {
     let checkpoint_bytes = ledger.checkpoint.as_ref().map_or(0, |c| c.as_bytes().len());
     let (entries, gap_updates, getting_diff) = ledger
         .checkpoint
@@ -43,12 +42,7 @@ fn log_ledger_shape(event: &'static str, ledger: &Ledger, ledger_bytes: usize) {
             grammers_session::updates::MessageBoxes::from_durable_checkpoint(c.as_bytes()).ok()
         })
         .map_or((0, 0, 0), |m| m.durable_shape());
-    if super::rate_limit::allow_ledger_shape_warn(
-        &LAST_LEDGER_SHAPE_WARN_SECS,
-        &LAST_LEDGER_SHAPE_BYTES,
-        super::rate_limit::unix_secs_now(),
-        ledger_bytes,
-    ) {
+    if rate.allow_ledger_shape(super::rate_limit::monotonic_secs_now(), ledger_bytes) {
         tracing::warn!(
             event,
             batches = ledger.batches.len(),
@@ -111,10 +105,13 @@ fn warn_unmaterialized_live_encrypted(before: &[u8], after: &[u8], envelope: &[u
 
 #[cold]
 #[inline(never)]
-fn warn_deferred_or_retired_encrypted(reason: &'static str) {
-    if super::rate_limit::allow_warn_interval(
-        &LAST_DEFERRED_WARN_SECS,
-        super::rate_limit::unix_secs_now(),
+fn warn_deferred_or_retired_encrypted(
+    rate: &mut super::rate_limit::WarnRateState,
+    reason: &'static str,
+) {
+    if rate.allow_interval(
+        reason,
+        super::rate_limit::monotonic_secs_now(),
         super::rate_limit::WARN_RATE_LIMIT_SECS,
     ) {
         tracing::warn!(
@@ -133,7 +130,7 @@ fn is_unresumable_tombstone(state: &State, id: i32) -> bool {
     if state
         .chats
         .get(&id)
-        .is_some_and(|chat| chat.state == ChatState::Closed)
+        .is_some_and(|chat| chat.state == ChatState::Closed || chat.closed_reason.is_some())
     {
         return true;
     }
@@ -166,6 +163,7 @@ pub(super) struct Core {
     pub storage_claimed: bool,
     pub(super) issued: BTreeMap<u64, (i32, [u8; 32])>,
     pub(super) next_permit: u64,
+    pub(super) warn_rate: super::rate_limit::WarnRateState,
     pub(super) volatile_replay: VecDeque<(u64, UpdateAndPeers)>,
     pub(super) volatile_live: VecDeque<grammers_session::updates::UpdatesLike>,
     pub(super) next_volatile_id: u64,
@@ -185,13 +183,13 @@ impl Core {
         self.backend.binding().check_client_key(client)
     }
     pub fn persist(&mut self, mut state: State, ledger: Ledger) -> Result<()> {
-        let encoded = ledger
+        let mut encoded = ledger
             .encode_validated(&self.limits)
             .inspect_err(|_| tracing::warn!(step = "validate", "DurableIngress persist failed"))?;
         let encoded_len = encoded.len();
         state.private_records.insert(
             super::ledger::RECORD.into(),
-            crate::storage::SecretRecord::new(encoded),
+            crate::storage::SecretRecord::new(std::mem::take(&mut *encoded)),
         );
         if let Err(error) = self.backend.commit(&state) {
             tracing::warn!(step = "commit", "DurableIngress persist failed");
@@ -199,7 +197,7 @@ impl Core {
             return Err(error);
         }
         if encoded_len >= LARGE_LEDGER_LOG_BYTES {
-            log_ledger_shape("persist", &ledger, encoded_len);
+            log_ledger_shape(&mut self.warn_rate, "persist", &ledger, encoded_len);
         }
         self.state = state;
         self.ledger = ledger;
@@ -287,8 +285,9 @@ impl DurableIngress {
             .private_records
             .get(super::ledger::RECORD)
             .map_or(0, |record| record.as_bytes().len());
+        let mut warn_rate = super::rate_limit::WarnRateState::default();
         if initial_bytes >= LARGE_LEDGER_LOG_BYTES {
-            log_ledger_shape("open", &ledger, initial_bytes);
+            log_ledger_shape(&mut warn_rate, "open", &ledger, initial_bytes);
         }
         let owner = u64::from_le_bytes(random_bytes()?);
         Ok(Arc::new(Self {
@@ -308,6 +307,7 @@ impl DurableIngress {
                 storage_claimed: false,
                 issued: BTreeMap::new(),
                 next_permit: 1,
+                warn_rate,
                 volatile_replay: VecDeque::new(),
                 volatile_live: VecDeque::new(),
                 next_volatile_id: VOLATILE_ID_BIT,
@@ -354,7 +354,7 @@ impl DurableIngress {
         let _serial = self.prepare_lock.lock().await;
         {
             let mut core = self.core.lock().map_err(|_| Error::Storage)?;
-            if core.attached || core.stopped || core.released {
+            if core.attached || core.stopped || core.released || core.failed {
                 return Err(Error::IngressUnavailable);
             }
             // A client retaining this pool's hook would form an ownership cycle.
@@ -508,26 +508,25 @@ impl DurableIngress {
         }
         match core.state.chats.get(&id) {
             Some(_) if is_unresumable_tombstone(&core.state, id) => {
-                warn_deferred_or_retired_encrypted("tombstone");
+                warn_deferred_or_retired_encrypted(&mut core.warn_rate, "tombstone");
             }
             Some(chat) => {
-                let ready =
-                    !chat.paused && matches!(chat.state, ChatState::Ready | ChatState::Rekeying);
+                let paused = chat.paused;
+                let ready = !paused && matches!(chat.state, ChatState::Ready | ChatState::Rekeying);
                 if !ready {
-                    warn_deferred_or_retired_encrypted(if chat.paused {
-                        "paused"
-                    } else {
-                        "not_ready"
-                    });
+                    warn_deferred_or_retired_encrypted(
+                        &mut core.warn_rate,
+                        if paused { "paused" } else { "not_ready" },
+                    );
                 }
                 return Ok(ready);
             }
             None if core.creation_pending(creating) => {
-                warn_deferred_or_retired_encrypted("creating");
+                warn_deferred_or_retired_encrypted(&mut core.warn_rate, "creating");
                 return Ok(false);
             }
             None => {
-                warn_deferred_or_retired_encrypted("unknown_chat");
+                warn_deferred_or_retired_encrypted(&mut core.warn_rate, "unknown_chat");
             }
         }
         core.mark_row(batch, index, update)?;
@@ -583,7 +582,7 @@ impl DurableIngress {
         creating: bool,
     ) -> Result<()> {
         let mut core = self.core.lock().map_err(|_| Error::Storage)?;
-        if core.stopped || core.released {
+        if core.stopped || core.released || core.failed {
             return Err(Error::IngressUnavailable);
         }
         let row = core
@@ -720,8 +719,15 @@ impl DurableIngress {
     }
     pub fn prune_completed(&self) -> Result<()> {
         let mut core = self.core.lock().map_err(|_| Error::Storage)?;
+        if core.stopped || core.released || core.failed {
+            return Err(Error::IngressUnavailable);
+        }
+        let before_len = core.ledger.batches.len();
         let mut ledger = core.ledger.clone();
         ledger.prune_completed()?;
+        if ledger.batches.len() == before_len {
+            return Ok(());
+        }
         let state = core.state.clone();
         core.persist(state, ledger)
     }

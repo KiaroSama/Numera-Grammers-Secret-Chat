@@ -169,6 +169,7 @@ impl AutoSave {
             ))
         } else if let Some(path) = default {
             let path = std::path::absolute(path).map_err(|_| Error::Storage)?;
+            Self::check_plaintext_configured_root(&path)?;
             let setting = json!({"folder":path.to_str().ok_or(Error::Storage)?,"on":true});
             Ok((
                 Self {
@@ -226,12 +227,12 @@ impl AutoSave {
         Ok(directory)
     }
     pub fn append(&self, id: i32, record: &Value) -> Result<()> {
-        if self.folder.is_none() {
+        let Some(root) = self.folder.as_deref() else {
             return Ok(());
-        }
-        let directory = self.chat_dir(id)?;
-        let lock = chat_lock(self.folder.as_deref().ok_or(Error::Storage)?, id)?;
+        };
+        let lock = chat_lock(root, id)?;
         let _guard = lock.lock().map_err(|_| Error::Storage)?;
+        let directory = self.chat_dir(id)?;
         self.append_unlocked(&directory, record)
     }
     fn append_unlocked(&self, directory: &Path, record: &Value) -> Result<()> {
@@ -355,12 +356,12 @@ impl AutoSave {
         reference: &MediaReference,
         name: &str,
     ) -> Result<()> {
-        if self.folder.is_none() {
+        let Some(root) = self.folder.as_deref() else {
             return Ok(());
-        }
-        self.chat_dir(id)?;
-        let lock = chat_lock(self.folder.as_deref().ok_or(Error::Storage)?, id)?;
+        };
+        let lock = chat_lock(root, id)?;
         let _guard = lock.lock().map_err(|_| Error::Storage)?;
+        let _ = self.chat_dir(id)?;
         let mut owed = self.pending_unlocked(id)?;
         owed.insert(
             random_id.to_string(),
@@ -372,9 +373,10 @@ impl AutoSave {
         self.write_pending(id, &owed)
     }
     pub fn settle(&self, id: i32, random_id: i64) -> Result<()> {
-        self.chat_dir(id)?;
-        let lock = chat_lock(self.folder.as_deref().ok_or(Error::Storage)?, id)?;
+        let root = self.folder.as_deref().ok_or(Error::Storage)?;
+        let lock = chat_lock(root, id)?;
         let _guard = lock.lock().map_err(|_| Error::Storage)?;
+        let _ = self.chat_dir(id)?;
         self.settle_unlocked(id, random_id)
     }
     fn settle_unlocked(&self, id: i32, random_id: i64) -> Result<()> {
@@ -385,9 +387,10 @@ impl AutoSave {
         Ok(())
     }
     pub fn pending(&self, id: i32) -> Result<BTreeMap<String, PendingFile>> {
-        self.chat_dir(id)?;
-        let lock = chat_lock(self.folder.as_deref().ok_or(Error::Storage)?, id)?;
+        let root = self.folder.as_deref().ok_or(Error::Storage)?;
+        let lock = chat_lock(root, id)?;
         let _guard = lock.lock().map_err(|_| Error::Storage)?;
+        let _ = self.chat_dir(id)?;
         self.pending_unlocked(id)
     }
     fn pending_unlocked(&self, id: i32) -> Result<BTreeMap<String, PendingFile>> {
@@ -444,6 +447,7 @@ impl AutoSave {
         let Some(folder) = &self.folder else {
             return Ok(Vec::new());
         };
+        self.check_root(folder)?;
         let directories = match fs::read_dir(folder) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -455,13 +459,15 @@ impl AutoSave {
             if !entry.file_type().map_err(|_| Error::Storage)?.is_dir() {
                 continue;
             }
-            let Some(id) = entry
-                .file_name()
-                .to_str()
-                .and_then(|s| s.parse::<i32>().ok())
-            else {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
+            let Ok(id) = name.parse::<i32>() else {
+                continue;
+            };
+            if id == 0 || name != id.to_string() {
+                continue;
+            }
             for (random, owed) in self.pending(id)? {
                 let random = random.parse().map_err(|_| Error::InvalidState)?;
                 result.push((
@@ -475,12 +481,12 @@ impl AutoSave {
         Ok(result)
     }
     pub fn completed_file(&self, id: i32, random_id: i64, path: &Path) -> Result<()> {
-        if self.folder.is_none() {
+        let Some(root) = self.folder.as_deref() else {
             return Ok(());
-        }
-        let directory = self.chat_dir(id)?;
-        let lock = chat_lock(self.folder.as_deref().ok_or(Error::Storage)?, id)?;
+        };
+        let lock = chat_lock(root, id)?;
         let _guard = lock.lock().map_err(|_| Error::Storage)?;
+        let directory = self.chat_dir(id)?;
         self.append_unlocked(&directory,&json!({"v":1,"type":"file","id":random_id,"path":path.to_str().ok_or(Error::Storage)?}))?;
         self.settle_unlocked(id, random_id)
     }
@@ -515,20 +521,78 @@ impl AutoSave {
 }
 pub fn safe_file_name(value: &str) -> String {
     let name = value.rsplit(['/', '\\']).next().unwrap_or("");
-    let safe: String = name
+    let cleaned: String = name
         .chars()
         .map(|c| {
-            if c < ' ' || "<>:\"/\\|?*".contains(c) {
+            let is_ctrl = c < ' ' || c == '\x7f' || ('\u{80}'..='\u{9f}').contains(&c);
+            let is_bidi = matches!(
+                c,
+                '\u{061c}'
+                    | '\u{200e}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{feff}'
+            );
+            if is_ctrl || is_bidi || "<>:\"/\\|?*".contains(c) {
                 '_'
             } else {
                 c
             }
         })
         .collect();
-    if safe.is_empty() {
+    let trimmed = cleaned.trim_end_matches([' ', '.']);
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return "file.bin".into();
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let reserved = matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    let safe = if reserved {
+        format!("_{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    const MAX_BYTES: usize = 128;
+    if safe.len() <= MAX_BYTES {
+        return safe;
+    }
+    let ext = safe
+        .rfind('.')
+        .filter(|&dot| dot > 0 && safe.len() - dot <= 16)
+        .map(|dot| &safe[dot..])
+        .unwrap_or("");
+    let stem_budget = MAX_BYTES.saturating_sub(ext.len());
+    let mut cut = stem_budget.min(safe.len() - ext.len());
+    while cut > 0 && !safe.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    if cut == 0 {
         "file.bin".into()
     } else {
-        safe
+        format!("{}{ext}", &safe[..cut])
     }
 }
 fn restrict_directory(path: &Path) -> Result<()> {
@@ -665,8 +729,25 @@ impl ArchiveWorker {
         let files = directory.join("files");
         fs::create_dir_all(&files).map_err(|_| Error::Storage)?;
         restrict_directory(&files)?;
-        let path = files.join(format!("{random_id}-{}", safe_file_name(name)));
-        fs::rename(staged, &path).map_err(|_| Error::Storage)?;
+        let safe = safe_file_name(name);
+        let mut path = None;
+        for attempt in 0..10_000usize {
+            let candidate = if attempt == 0 {
+                files.join(format!("{random_id}-{safe}"))
+            } else {
+                files.join(format!("{random_id}-{attempt}-{safe}"))
+            };
+            if !candidate.exists() && fs::symlink_metadata(&candidate).is_err() {
+                path = Some(candidate);
+                break;
+            }
+        }
+        let path = path.ok_or(Error::Capacity)?;
+        if fs::hard_link(staged, &path).is_ok() {
+            let _ = fs::remove_file(staged);
+        } else {
+            fs::rename(staged, &path).map_err(|_| Error::Storage)?;
+        }
         self.archive.append_unlocked(&directory,&json!({"v":1,"type":"file","id":random_id,"path":path.to_str().ok_or(Error::Storage)?}))?;
         self.archive.settle_unlocked(self.id, random_id)?;
         Ok(path)

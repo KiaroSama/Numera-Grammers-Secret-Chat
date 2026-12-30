@@ -115,17 +115,30 @@ fn scan_voice_prefix(bytes: &[u8]) -> Option<(i32, Vec<u8>, [u8; 4], u64)> {
     let mut current_len = 0usize;
     let mut packet_sizes = Vec::new();
     while position < data.len() {
-        let header = data.get(position..position.checked_add(27)?)?;
+        let Some(header_end) = position.checked_add(27) else {
+            break;
+        };
+        let Some(header) = data.get(position..header_end) else {
+            break;
+        };
         if &header[..4] != b"OggS" || header[4] != 0 {
             break;
         }
         let flags = header[5];
         let count = usize::from(header[26]);
-        let lacing_end = position.checked_add(27)?.checked_add(count)?;
-        let lacing = data.get(position + 27..lacing_end)?;
+        let Some(lacing_end) = header_end.checked_add(count) else {
+            break;
+        };
+        let Some(lacing) = data.get(header_end..lacing_end) else {
+            break;
+        };
         let body_len = lacing.iter().map(|n| usize::from(*n)).sum::<usize>();
-        let body_end = lacing_end.checked_add(body_len)?;
-        let body = data.get(lacing_end..body_end)?;
+        let Some(body_end) = lacing_end.checked_add(body_len) else {
+            break;
+        };
+        let Some(body) = data.get(lacing_end..body_end) else {
+            break;
+        };
         let page_serial: [u8; 4] = header[14..18].try_into().ok()?;
         match serial {
             None => {
@@ -225,7 +238,7 @@ pub fn sniff_voice_metadata_reader(
     let to_read = usize::try_from(size)
         .unwrap_or(MAX_VOICE_SNIFF_BYTES)
         .min(MAX_VOICE_SNIFF_BYTES);
-    let mut buffer = Vec::with_capacity(to_read.min(64 * 1024));
+    let mut buffer = zeroize::Zeroizing::new(Vec::with_capacity(to_read.min(64 * 1024)));
     let _ = Read::take(&mut *reader, to_read as u64).read_to_end(&mut buffer);
     let mut result = scan_voice_prefix(&buffer);
     if size > MAX_VOICE_SNIFF_BYTES as u64
@@ -234,7 +247,7 @@ pub fn sniff_voice_metadata_reader(
         let tail_len = size.min(TAIL_GRANULE_SCAN_BYTES);
         let tail_offset = start.saturating_add(size.saturating_sub(tail_len));
         if reader.seek(SeekFrom::Start(tail_offset)).is_ok() {
-            let mut tail = Vec::with_capacity(tail_len as usize);
+            let mut tail = zeroize::Zeroizing::new(Vec::with_capacity(tail_len as usize));
             if Read::take(&mut *reader, tail_len)
                 .read_to_end(&mut tail)
                 .is_ok()

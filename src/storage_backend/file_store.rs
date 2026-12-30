@@ -38,6 +38,12 @@ impl FileStorage {
         account_binding: String,
         protected: bool,
     ) -> Result<Self> {
+        if storage_file::is_zero_key(&key) {
+            return Err(SecretChatError::ParameterRejected {
+                chat_id: None,
+                reason: "store key must not be all zeros".into(),
+            });
+        }
         validate_binding(&account_binding)?;
         let path = storage_file::absolute_store_path(path)
             .map_err(|_| SecretChatError::StorageRequired)?;
@@ -87,8 +93,12 @@ impl FileStorage {
             }
         })?;
         self.check_permissions()?;
-        let raw = storage_file::read_store(&self.path)
-            .map_err(|_| corrupt("failed to read secret-chat store"))?;
+        let raw = if self.protected {
+            storage_file::read_private_store(&self.path)
+        } else {
+            storage_file::read_store(&self.path)
+        }
+        .map_err(|_| corrupt("failed to read secret-chat store"))?;
         let was_missing = raw.is_none();
         let mut state = match raw {
             Some(raw) => self.decode(&raw)?,

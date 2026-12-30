@@ -21,7 +21,10 @@ pub(crate) use audio::apply_audio_metadata;
 pub use audio::{AudioMetadata, sniff_audio_metadata, sniff_audio_metadata_reader};
 pub use config::TransferConfig;
 pub use config::note_transfer_progress;
-pub(crate) use config::{TransferLimiters, current_transfer_config, scope_transfer_with_limiters};
+pub(crate) use config::{
+    TransferLimiters, capture_transfer_scope, current_transfer_config, scope_captured,
+    scope_transfer_with_limiters,
+};
 pub use dimensions::*;
 pub(crate) use download::fetch_chunk_with_retry;
 pub use kind::*;

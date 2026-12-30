@@ -255,9 +255,53 @@ impl SqliteSession {
     /// Open a connection to the SQLite database at `path`,
     /// creating one if it doesn't exist.
     pub async fn open<P: AsRef<Path>>(path: P) -> Result<Self, SqliteSessionError> {
-        let conn = libsql::Builder::new_local(path).build().await?.connect()?;
+        let path_ref = path.as_ref();
+        #[cfg(unix)]
+        if path_ref != Path::new(":memory:") {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            if std::fs::symlink_metadata(path_ref).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(SqliteSessionError::Connection(
+                    libsql::Error::ConnectionFailed(
+                        "session database path must not be a symlink".into(),
+                    ),
+                ));
+            }
+            if !path_ref.exists() {
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(path_ref)
+                    .map_err(|e| {
+                        SqliteSessionError::Connection(libsql::Error::ConnectionFailed(
+                            e.to_string(),
+                        ))
+                    })?;
+                let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            } else {
+                let _ = std::fs::set_permissions(path_ref, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        let conn = libsql::Builder::new_local(path_ref)
+            .build()
+            .await?
+            .connect()?;
         let db = Database(conn);
         db.init().await?;
+        #[cfg(unix)]
+        if path_ref != Path::new(":memory:") {
+            use std::os::unix::fs::PermissionsExt;
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path_ref.display()));
+                if std::fs::symlink_metadata(&sidecar)
+                    .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+                {
+                    let _ =
+                        std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
 
         let home_dc = db
             .fetch_one("SELECT * FROM dc_home LIMIT 1", named_params![], |row| {

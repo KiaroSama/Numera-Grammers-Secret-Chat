@@ -397,7 +397,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         amount: usize,
         future: F,
     ) -> transport::BoxFuture<'a, Result<R>> {
-        self.with_file_timeout_operation(id, kind, amount as u64, amount, future)
+        self.with_file_timeout_operation(id, kind, amount, future)
     }
     pub(crate) fn with_file_timeout_operation<
         'a,
@@ -407,7 +407,6 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         &'a self,
         id: Option<i32>,
         kind: WorkKind,
-        _timeout_bytes: u64,
         amount: usize,
         future: F,
     ) -> transport::BoxFuture<'a, Result<R>> {
@@ -418,6 +417,17 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 return Err(Error::Paused);
             }
             let Some(policy) = self.inner.work.policy else {
+                if kind == WorkKind::File {
+                    let progress = Arc::new(AtomicU64::new(0));
+                    let limiters = self.transfer_limiters();
+                    return crate::media::scope_transfer_with_limiters(
+                        self.transfer_config(),
+                        progress,
+                        Some(limiters),
+                        future,
+                    )
+                    .await;
+                }
                 return future.await;
             };
             let mode = self.protocol(|p| Ok(p.mode()))?;
@@ -511,11 +521,30 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 tokio::select! {result=future=>Some(result),_=interrupt=>None}
             });
             let result = if already_owned {
-                match cancellable.await {
-                    Some(result) => result,
-                    None => {
-                        guard.armed = false;
-                        Err(Error::Paused)
+                if kind == WorkKind::File {
+                    let progress = Arc::new(AtomicU64::new(0));
+                    let limiters = self.transfer_limiters();
+                    match crate::media::scope_transfer_with_limiters(
+                        self.transfer_config(),
+                        progress,
+                        Some(limiters),
+                        cancellable,
+                    )
+                    .await
+                    {
+                        Some(result) => result,
+                        None => {
+                            guard.armed = false;
+                            Err(Error::Paused)
+                        }
+                    }
+                } else {
+                    match cancellable.await {
+                        Some(result) => result,
+                        None => {
+                            guard.armed = false;
+                            Err(Error::Paused)
+                        }
                     }
                 }
             } else if kind == WorkKind::File {
@@ -544,7 +573,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                                         last_shared = shared_now;
                                         let made_progress =
                                             progress.swap(0, Ordering::AcqRel) > 0
-                                                || shared_advanced;
+                                                || (limiters.waiters() > 0 && shared_advanced);
                                         if !made_progress || started.elapsed() >= max_total {
                                             break Err(());
                                         }

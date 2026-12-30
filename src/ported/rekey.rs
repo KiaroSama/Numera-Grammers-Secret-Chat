@@ -392,12 +392,24 @@ impl SecretChat {
         key: KeySlot,
         confirmed: bool,
     ) -> Result<(), SecretChatError> {
+        if self.state() == ChatState::Closed {
+            return Err(SecretChatError::ChatClosed {
+                chat_id: self.chat_id(),
+                reason: "chat is closed".into(),
+            });
+        }
+        // Validate the replacement key before moving `active_key` into `previous`.
+        crate::protocol::key_fingerprint(&key.0)?;
         let accepted_exchange = self
             .rekey
             .exchange
             .filter(|_| self.rekey.role == Some(ExchangeRole::Accepted));
-        self.rekey.previous = self.active_key.take();
-        self.adopt_key(&key.0)?;
+        let previous = self.active_key.take();
+        if let Err(err) = self.adopt_key(&key.0) {
+            self.active_key = previous;
+            return Err(err);
+        }
+        self.rekey.previous = previous;
         self.clear_rekey_exchange()?;
         self.rekey.confirmed = confirmed;
         self.rekey.accepted_exchange = accepted_exchange;

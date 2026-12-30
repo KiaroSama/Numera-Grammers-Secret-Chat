@@ -6,6 +6,7 @@ use crate::{
 };
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
 #[derive(Clone, PartialEq)]
 pub struct MediaReference {
     pub chat_id: i32,
@@ -14,6 +15,11 @@ pub struct MediaReference {
     pub dc_id: i32,
     pub key_fingerprint: i32,
     media: Vec<u8>,
+}
+impl Drop for MediaReference {
+    fn drop(&mut self) {
+        self.media.zeroize();
+    }
 }
 impl std::fmt::Debug for MediaReference {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,7 +104,7 @@ impl MediaReference {
     }
     pub fn to_json(&self) -> Result<serde_json::Value> {
         self.validate()?;
-        serde_json::to_value(Record {
+        let mut record = Record {
             version: 1,
             chat_id: self.chat_id,
             file_id: self.file_id,
@@ -106,8 +112,10 @@ impl MediaReference {
             dc_id: self.dc_id,
             key_fingerprint: self.key_fingerprint,
             media: hex::encode(&self.media),
-        })
-        .map_err(|_| Error::Media)
+        };
+        let encoded = serde_json::to_value(&record).map_err(|_| Error::Media);
+        record.media.zeroize();
+        encoded
     }
     pub fn from_json(value: serde_json::Value) -> Result<Self> {
         let object = value
@@ -157,7 +165,8 @@ impl MediaReference {
             access_hash: record.access_hash,
             dc_id: record.dc_id,
             key_fingerprint: record.key_fingerprint,
-            media: hex::decode(record.media).map_err(|_| Error::MediaField { field: "media" })?,
+            media: hex::decode(Zeroizing::new(record.media))
+                .map_err(|_| Error::MediaField { field: "media" })?,
         };
         reference
             .decoded()
@@ -255,6 +264,69 @@ pub fn forwarded_media(
         M::Photo(m) => m.caption = caption.to_owned(),
         M::Video(m) => m.caption = caption.to_owned(),
         _ => {}
+    }
+    if layer < 45 {
+        if !caption.is_empty() {
+            return Err(Error::MediaCaption { kind: "document" });
+        }
+        match media {
+            M::Document(m) => {
+                let file_name = m
+                    .attributes
+                    .iter()
+                    .find_map(|a| match a {
+                        enums::DocumentAttribute::Filename(f) => Some(f.file_name.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                return Ok(types::DecryptedMessageMediaDocumentLegacyb095434b {
+                    thumb: m.thumb,
+                    thumb_w: m.thumb_w,
+                    thumb_h: m.thumb_h,
+                    file_name,
+                    mime_type: m.mime_type,
+                    size: i32::try_from(m.size).map_err(|_| Error::Media)?,
+                    key: m.key,
+                    iv: m.iv,
+                }
+                .into());
+            }
+            M::DocumentLegacy7afe8ae2(m) => {
+                let file_name = m
+                    .attributes
+                    .iter()
+                    .find_map(|a| match a {
+                        enums::DocumentAttribute::Filename(f) => Some(f.file_name.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                return Ok(types::DecryptedMessageMediaDocumentLegacyb095434b {
+                    thumb: m.thumb,
+                    thumb_w: m.thumb_w,
+                    thumb_h: m.thumb_h,
+                    file_name,
+                    mime_type: m.mime_type,
+                    size: m.size,
+                    key: m.key,
+                    iv: m.iv,
+                }
+                .into());
+            }
+            M::Photo(m) => {
+                return Ok(types::DecryptedMessageMediaPhotoLegacy32798a8c {
+                    thumb: m.thumb,
+                    thumb_w: m.thumb_w,
+                    thumb_h: m.thumb_h,
+                    w: m.w,
+                    h: m.h,
+                    size: m.size,
+                    key: m.key,
+                    iv: m.iv,
+                }
+                .into());
+            }
+            _ => {}
+        }
     }
     if layer < 143 {
         if reference.size()? >= 1u64 << 31 {

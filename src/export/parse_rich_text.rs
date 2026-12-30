@@ -82,7 +82,22 @@ pub fn parse_rich_button(
     style: &Value,
     inline_button: bool,
 ) -> Option<RichText> {
-    let action = parse_inline_button_action(button_type)?;
+    parse_rich_button_depth(text, button_type, style, inline_button, 0)
+}
+pub(super) fn fill_rich_button(
+    text: &Value,
+    button_type: &Value,
+    style: &Value,
+    inline_button: bool,
+    depth: usize,
+    out: &mut RichText,
+) -> bool {
+    if depth >= MAX_RICH_DEPTH {
+        return false;
+    }
+    let Some(action) = parse_inline_button_action(button_type) else {
+        return false;
+    };
     let link_allowed = matches!(
         action.r#type,
         InlineButtonActionType::Callback
@@ -104,21 +119,37 @@ pub fn parse_rich_button(
             RichButtonStyle::Default
         })
     };
-    Some(RichText {
-        r#type: RichTextType::Button,
-        children: vec![parse_rich_text(text)],
-        button: Some(RichButtonPayload { action, style }),
-        ..Default::default()
-    })
+    out.r#type = RichTextType::Button;
+    out.children.push(RichText::default());
+    fill_rich_text(text, depth + 1, &mut out.children[0]);
+    out.button = Some(RichButtonPayload { action, style });
+    true
 }
-fn wrapper(kind: RichTextType, child: &Value) -> RichText {
-    RichText {
-        r#type: kind,
-        children: vec![parse_rich_text(child)],
-        ..Default::default()
-    }
+pub(super) fn parse_rich_button_depth(
+    text: &Value,
+    button_type: &Value,
+    style: &Value,
+    inline_button: bool,
+    depth: usize,
+) -> Option<RichText> {
+    let mut out = Box::new(RichText::default());
+    fill_rich_button(text, button_type, style, inline_button, depth, &mut out).then_some(*out)
+}
+fn fill_child(kind: RichTextType, child: &Value, depth: usize, out: &mut RichText) {
+    out.r#type = kind;
+    out.children.push(RichText::default());
+    fill_rich_text(child, depth + 1, &mut out.children[0]);
 }
 pub fn parse_rich_text(text: &Value) -> RichText {
+    let mut out = Box::new(RichText::default());
+    fill_rich_text(text, 0, &mut out);
+    *out
+}
+pub(super) fn fill_rich_text(text: &Value, depth: usize, out: &mut RichText) {
+    if depth >= MAX_RICH_DEPTH {
+        out.r#type = RichTextType::Plain;
+        return;
+    }
     let name = kind(text)
         .trim_start_matches("Text")
         .trim_start_matches("text");
@@ -126,85 +157,110 @@ pub fn parse_rich_text(text: &Value) -> RichText {
         "Bold" | "Italic" | "Underline" | "Strike" | "Fixed" | "Subscript" | "Superscript"
         | "Marked" | "Spoiler" | "Mention" | "Hashtag" | "BotCommand" | "Cashtag" | "AutoUrl"
         | "AutoEmail" | "AutoPhone" | "BankCard" | "TonAddress" => {
-            wrapper(enum_value(name).unwrap_or_default(), &text["text"])
+            fill_child(
+                enum_value(name).unwrap_or_default(),
+                &text["text"],
+                depth,
+                out,
+            );
         }
-        "Plain" => RichText {
-            r#type: RichTextType::Plain,
-            text: string(text, "text").into(),
-            ..Default::default()
-        },
-        "Url" => RichText {
-            data: string(text, "url").into(),
-            id: integer(text, "webpage_id"),
-            ..wrapper(RichTextType::Url, &text["text"])
-        },
-        "Email" => RichText {
-            data: string(text, "email").into(),
-            ..wrapper(RichTextType::Email, &text["text"])
-        },
-        "Concat" => RichText {
-            r#type: RichTextType::Concat,
-            children: array(text, "texts").iter().map(parse_rich_text).collect(),
-            ..Default::default()
-        },
-        "Phone" => RichText {
-            data: string(text, "phone").into(),
-            ..wrapper(RichTextType::Phone, &text["text"])
-        },
-        "Image" => RichText {
-            r#type: RichTextType::InlineImage,
-            id: integer(text, "document_id"),
-            width: integer(text, "w"),
-            height: integer(text, "h"),
-            ..Default::default()
-        },
-        "Anchor" => RichText {
-            data: string(text, "name").into(),
-            ..wrapper(RichTextType::Anchor, &text["text"])
-        },
-        "Math" => RichText {
-            r#type: RichTextType::Math,
-            data: string(text, "source").into(),
-            ..Default::default()
-        },
-        "CustomEmoji" => RichText {
-            r#type: RichTextType::CustomEmoji,
-            text: string(text, "alt").into(),
-            id: integer(text, "document_id"),
-            custom_emoji_data: integer(text, "document_id").to_string(),
-            ..Default::default()
-        },
-        "MentionName" => RichText {
-            id: integer(text, "user_id"),
-            ..wrapper(RichTextType::MentionName, &text["text"])
-        },
-        "Date" => RichText {
-            date: integer(text, "date"),
-            relative: boolean(text, "relative"),
-            short_time: boolean(text, "short_time"),
-            long_time: boolean(text, "long_time"),
-            short_date: boolean(text, "short_date"),
-            long_date: boolean(text, "long_date"),
-            day_of_week: boolean(text, "day_of_week"),
-            ..wrapper(RichTextType::FormattedDate, &text["text"])
-        },
-        "Diff" => RichText {
-            r#type: RichTextType::Diff,
-            unsupported: true,
-            children: vec![parse_rich_text(&text["text"])],
-            old_children: vec![parse_rich_text(&text["old_text"])],
-            ..Default::default()
-        },
-        "Button" => parse_rich_button(&text["text"], &text["type"], &text["style"], true)
-            .unwrap_or_else(|| parse_rich_text(&text["text"])),
-        _ => RichText::default(),
+        "Plain" => {
+            out.r#type = RichTextType::Plain;
+            out.text = string(text, "text").into();
+        }
+        "Url" => {
+            out.data = string(text, "url").into();
+            out.id = integer(text, "webpage_id");
+            fill_child(RichTextType::Url, &text["text"], depth, out);
+        }
+        "Email" => {
+            out.data = string(text, "email").into();
+            fill_child(RichTextType::Email, &text["text"], depth, out);
+        }
+        "Concat" => {
+            out.r#type = RichTextType::Concat;
+            let items = array(text, "texts");
+            out.children.reserve(items.len());
+            for child in items {
+                let idx = out.children.len();
+                out.children.push(RichText::default());
+                fill_rich_text(child, depth + 1, &mut out.children[idx]);
+            }
+        }
+        "Phone" => {
+            out.data = string(text, "phone").into();
+            fill_child(RichTextType::Phone, &text["text"], depth, out);
+        }
+        "Image" => {
+            out.r#type = RichTextType::InlineImage;
+            out.id = integer(text, "document_id");
+            out.width = integer(text, "w");
+            out.height = integer(text, "h");
+        }
+        "Anchor" => {
+            out.data = string(text, "name").into();
+            fill_child(RichTextType::Anchor, &text["text"], depth, out);
+        }
+        "Math" => {
+            out.r#type = RichTextType::Math;
+            out.data = string(text, "source").into();
+        }
+        "CustomEmoji" => {
+            out.r#type = RichTextType::CustomEmoji;
+            out.text = string(text, "alt").into();
+            out.id = integer(text, "document_id");
+            out.custom_emoji_data = out.id.to_string();
+        }
+        "MentionName" => {
+            out.id = integer(text, "user_id");
+            fill_child(RichTextType::MentionName, &text["text"], depth, out);
+        }
+        "Date" => {
+            out.date = integer(text, "date");
+            out.relative = boolean(text, "relative");
+            out.short_time = boolean(text, "short_time");
+            out.long_time = boolean(text, "long_time");
+            out.short_date = boolean(text, "short_date");
+            out.long_date = boolean(text, "long_date");
+            out.day_of_week = boolean(text, "day_of_week");
+            fill_child(RichTextType::FormattedDate, &text["text"], depth, out);
+        }
+        "Diff" => {
+            out.r#type = RichTextType::Diff;
+            out.unsupported = true;
+            out.children.push(RichText::default());
+            fill_rich_text(&text["text"], depth + 1, &mut out.children[0]);
+            out.old_children.push(RichText::default());
+            fill_rich_text(&text["old_text"], depth + 1, &mut out.old_children[0]);
+        }
+        "Button" => {
+            if !fill_rich_button(
+                &text["text"],
+                &text["type"],
+                &text["style"],
+                true,
+                depth + 1,
+                out,
+            ) {
+                fill_rich_text(&text["text"], depth + 1, out);
+            }
+        }
+        _ => {}
     }
 }
+pub(super) fn parse_rich_text_depth(text: &Value, depth: usize) -> RichText {
+    let mut out = Box::new(RichText::default());
+    fill_rich_text(text, depth, &mut out);
+    *out
+}
 pub fn parse_rich_caption(caption: &Value) -> RichCaption {
-    RichCaption {
-        text: parse_rich_text(&caption["text"]),
-        credit: parse_rich_text(&caption["credit"]),
-    }
+    let mut out = RichCaption::default();
+    fill_rich_caption(caption, 0, &mut out);
+    out
+}
+pub(super) fn fill_rich_caption(caption: &Value, depth: usize, out: &mut RichCaption) {
+    fill_rich_text(&caption["text"], depth, &mut out.text);
+    fill_rich_text(&caption["credit"], depth, &mut out.credit);
 }
 pub fn parse_rich_channel(chat: &Value) -> RichChannel {
     let mut result = RichChannel {

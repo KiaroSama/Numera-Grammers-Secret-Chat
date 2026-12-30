@@ -121,12 +121,17 @@ fn corrupt(reason: &str) -> SecretChatError {
     }
 }
 
-fn validate_flat(flat: &PersistedProtocolState) -> Result<(), SecretChatError> {
-    // Standalone snapshots lack the chat role. Import checks the actual role again.
-    if flat.validate(0, ChatRole::Initiator).is_err()
-        && flat.validate(0, ChatRole::Acceptor).is_err()
+pub(super) fn validate_lifecycle_and_rekey(
+    flat: &PersistedProtocolState,
+) -> Result<(), SecretChatError> {
+    if flat.state == ChatState::Closed
+        && (flat.active_key.is_some()
+            || flat.previous_key.is_some()
+            || flat.secret_key.is_some()
+            || flat.pending_key.is_some()
+            || !flat.pending_frames.is_empty())
     {
-        return Err(corrupt("inconsistent persisted protocol receive state"));
+        return Err(corrupt("closed persisted chat retains sensitive state"));
     }
     if [
         &flat.active_key,
@@ -139,6 +144,11 @@ fn validate_flat(flat: &PersistedProtocolState) -> Result<(), SecretChatError> {
     .any(|key| key.len() != SHARED_KEY_LEN)
     {
         return Err(corrupt("invalid persisted protocol key length"));
+    }
+    if let Some((generator, prime)) = &flat.dh
+        && (!(2..=7).contains(generator) || prime.len() != SHARED_KEY_LEN)
+    {
+        return Err(corrupt("invalid persisted DH parameters"));
     }
     let expected_fingerprint = match flat.key_lifecycle {
         KeyLifecycleState::Active { fingerprint }
@@ -165,7 +175,9 @@ fn validate_flat(flat: &PersistedProtocolState) -> Result<(), SecretChatError> {
             exchange == exchange_id
                 && flat.active_key.is_some()
                 && match role {
-                    PersistedExchangeRole::Requested => flat.secret_key.is_some(),
+                    PersistedExchangeRole::Requested => {
+                        flat.secret_key.is_some() && flat.pending_key.is_none()
+                    }
                     PersistedExchangeRole::Accepted => {
                         flat.secret_key.is_none() && flat.pending_key.is_some()
                     }
@@ -175,6 +187,16 @@ fn validate_flat(flat: &PersistedProtocolState) -> Result<(), SecretChatError> {
     };
     if !phase_valid {
         return Err(corrupt("inconsistent persisted rekey phase"));
+    }
+    Ok(())
+}
+
+fn validate_flat(flat: &PersistedProtocolState) -> Result<(), SecretChatError> {
+    // Standalone snapshots lack the chat role. Import checks the actual role again.
+    if flat.validate(0, ChatRole::Initiator).is_err()
+        && flat.validate(0, ChatRole::Acceptor).is_err()
+    {
+        return Err(corrupt("inconsistent persisted protocol receive state"));
     }
     Ok(())
 }
@@ -404,20 +426,40 @@ impl<'de> Deserialize<'de> for UniqueJson {
 }
 
 /// Migrates the original unversioned flat record or an explicitly tagged v1 record.
+///
+/// The returned JSON string contains persisted key material; callers should wrap
+/// or zeroize it once written or decoded.
 pub fn migrate_json_v1_to_v2(v1_json: &str) -> Result<String, SecretChatError> {
+    use zeroize::Zeroize;
+    fn zeroize_json(value: &mut Value) {
+        match value {
+            Value::String(s) => s.zeroize(),
+            Value::Array(items) => items.iter_mut().for_each(zeroize_json),
+            Value::Object(map) => {
+                for v in map.values_mut() {
+                    zeroize_json(v);
+                }
+            }
+            _ => {}
+        }
+    }
     let invalid = |_| corrupt("invalid flat protocol JSON");
     serde_json::from_str::<UniqueJson>(v1_json).map_err(invalid)?;
     let mut value: Value = serde_json::from_str(v1_json).map_err(invalid)?;
-    let fields = value
-        .as_object_mut()
-        .ok_or_else(|| corrupt("expected flat protocol object"))?;
+    let Some(fields) = value.as_object_mut() else {
+        zeroize_json(&mut value);
+        return Err(corrupt("expected flat protocol object"));
+    };
     if fields
         .remove("format_version")
         .is_some_and(|version| version.as_u64() != Some(u64::from(TYPED_PROTOCOL_FORMAT_V1)))
     {
+        zeroize_json(&mut value);
         return Err(corrupt("unexpected flat protocol format version"));
     }
-    let flat: PersistedProtocolState = serde_json::from_value(value).map_err(invalid)?;
+    let flat_res = serde_json::from_value::<PersistedProtocolState>(value.clone());
+    zeroize_json(&mut value);
+    let flat = flat_res.map_err(invalid)?;
     serde_json::to_string(&TypedPersistedProtocol::from_flat(&flat)?)
         .map_err(|_| corrupt("could not serialize typed protocol"))
 }

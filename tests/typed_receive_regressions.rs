@@ -90,7 +90,7 @@ fn typed_service_actions_preserve_serialized_json() {
             assert_eq!(message.action.as_ref().unwrap()["id"], 0xa82fdd63_u32);
             receiver.take_immediate_actions().remove(0)
         } else {
-            message.action.unwrap()
+            message.action.clone().unwrap()
         };
         assert_eq!(
             serde_json::to_vec(&actual).unwrap(),

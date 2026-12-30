@@ -2,10 +2,7 @@
 //! task-local scope propagation, retry/`FLOOD_WAIT`, and per-RPC auth checks.
 use super::{
     SourceReader,
-    config::{
-        capture_transfer_scope, current_transfer_config, current_upload_part_semaphore,
-        scope_captured,
-    },
+    config::{capture_transfer_scope, current_transfer_config, scope_captured},
     retry::invoke_part_with_retry,
     transfer::TransferGuard,
 };
@@ -109,6 +106,15 @@ pub(super) async fn upload(
             drop(tx);
             Ok((!big).then(|| state.checksum.finalize()))
         }));
+        struct AbortOnDrop<T>(Option<tokio::task::JoinHandle<T>>);
+        impl<T> Drop for AbortOnDrop<T> {
+            fn drop(&mut self) {
+                if let Some(handle) = self.0.take() {
+                    handle.abort();
+                }
+            }
+        }
+        let mut producer = AbortOnDrop(Some(producer));
 
         let mut set = JoinSet::new();
         for _ in 0..workers {
@@ -147,12 +153,17 @@ pub(super) async fn upload(
         }
         if let Some(error) = first_err {
             set.abort_all();
-            producer.abort();
+            if let Some(handle) = producer.0.take() {
+                handle.abort();
+                let _ = handle.await;
+            }
             while set.join_next().await.is_some() {}
-            let _ = producer.await;
             return Err(error);
         }
-        match producer.await {
+        let Some(handle) = producer.0.take() else {
+            return Err(Error::Transport);
+        };
+        match handle.await {
             Ok(Ok(digest)) => digest,
             Ok(Err(error)) => return Err(error),
             Err(_) => return Err(Error::Transport),
@@ -193,8 +204,14 @@ async fn send_one_part(
     file_part: i32,
     bytes: Vec<u8>,
 ) -> Result<()> {
-    let _global_permit = match current_upload_part_semaphore() {
-        Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+    let _global_permit = match super::config::current_limiters() {
+        Some(limiters) => {
+            let _wait = limiters.enter_wait();
+            match super::config::current_upload_part_semaphore() {
+                Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+                None => None,
+            }
+        }
         None => None,
     };
     let ok = invoke_part_with_retry(

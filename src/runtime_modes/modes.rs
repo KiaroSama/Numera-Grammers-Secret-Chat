@@ -424,7 +424,15 @@ impl<T: SecretTransport, S: SecretChatStore> StrongSecretChatManager<T, S> {
                 Some(
                     crate::protocol::ChatState::Requested | crate::protocol::ChatState::Offered,
                 ) => {
-                    let next = self.ingress.lock().await.applied_cursor(&stream)? + 1;
+                    let Some(next) = self
+                        .ingress
+                        .lock()
+                        .await
+                        .applied_cursor(&stream)?
+                        .checked_add(1)
+                    else {
+                        continue;
+                    };
                     outcome.deferred_not_ready.push((id, next));
                 }
                 Some(crate::protocol::ChatState::Ready) => {

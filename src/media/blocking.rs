@@ -108,6 +108,31 @@ impl IoTracker {
         Ok(())
     }
 }
+pub(crate) fn capture_holds() -> Vec<Hold> {
+    HOLDS
+        .try_with(|holds| holds.borrow().iter().filter_map(Weak::upgrade).collect())
+        .unwrap_or_default()
+}
+pub(crate) fn capture_tracker() -> Option<Arc<IoTracker>> {
+    TRACKER.try_with(Arc::clone).ok()
+}
+pub(crate) async fn scope_tracker_and_holds<F: Future>(
+    tracker: Option<Arc<IoTracker>>,
+    holds: Vec<Hold>,
+    future: F,
+) -> F::Output {
+    let weak = holds.iter().map(Arc::downgrade).collect();
+    let result = match tracker {
+        Some(tracker) => {
+            TRACKER
+                .scope(tracker, HOLDS.scope(RefCell::new(weak), future))
+                .await
+        }
+        None => HOLDS.scope(RefCell::new(weak), future).await,
+    };
+    drop(holds);
+    result
+}
 pub(crate) async fn resources<F: Future>(mut initial: Vec<Hold>, future: F) -> F::Output {
     if let Ok(outer) = HOLDS.try_with(|holds| {
         holds

@@ -88,9 +88,9 @@ fn field(cursor: &mut Cursor<'_>, ty: &str, depth: usize) -> Result<Value> {
     Ok(match ty {
         "int" => Value::from(read::<i32>(cursor)?),
         "long" => Value::from(read::<i64>(cursor)?),
-        "double" => serde_json::Number::from_f64(read::<f64>(cursor)?)
-            .map(Value::Number)
-            .ok_or(Error::Media)?,
+        "double" => {
+            serde_json::Number::from_f64(read::<f64>(cursor)?).map_or(Value::Null, Value::Number)
+        }
         "string" => Value::from(read::<String>(cursor)?),
         "bytes" => Value::from(STANDARD.encode(read::<Vec<u8>>(cursor)?)),
         "Bool" => Value::Bool(read::<bool>(cursor)?),

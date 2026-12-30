@@ -278,7 +278,7 @@ impl FileStorage {
             use std::os::unix::fs::OpenOptionsExt;
             options
                 .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
         }
         let lock = options.open(lockpath).map_err(|_| Error::Storage)?;
         lock.try_lock().map_err(|_| Error::Storage)?;
@@ -395,7 +395,7 @@ impl FileStorage {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
         }
         let mut file = match options.open(&self.path) {
             Ok(f) => f,
@@ -403,6 +403,9 @@ impl FileStorage {
             Err(_) => return Err(Error::Storage),
         };
         let metadata = file.metadata().map_err(|_| Error::Storage)?;
+        if !metadata.is_file() {
+            return Err(Error::Storage);
+        }
         if metadata.len() > MAX_STORE_BYTES {
             return Err(Error::InvalidState);
         }

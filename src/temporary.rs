@@ -244,13 +244,16 @@ fn cleanup_with(
         if our_pid && !ACTIVE.lock().is_ok_and(|active| !active.contains(&path)) {
             continue;
         }
-        let Ok(file) = std::fs::OpenOptions::new()
+        let Ok(file) = crate::storage_file::no_follow_options()
             .read(true)
             .write(true)
             .open(&path)
         else {
             continue;
         };
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
         if file.try_lock().is_err() {
             continue;
         }

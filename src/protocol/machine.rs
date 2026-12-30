@@ -244,8 +244,12 @@ impl<S: Storage> Protocol<S> {
         if ttl.is_some_and(|value| value < 0) {
             return Err(Error::MediaField { field: "ttl" });
         }
-        self.admit(Some(id), crate::storage::Operation::Send, text.len())?;
-        if text.len() > 1024 * 1024 {
+        let entities_bytes: usize = entities.as_ref().map_or(0, |list| {
+            list.iter().map(|entity| entity.to_bytes().len()).sum()
+        });
+        let total_bytes = text.len().saturating_add(entities_bytes);
+        self.admit(Some(id), crate::storage::Operation::Send, total_bytes)?;
+        if total_bytes > 1024 * 1024 {
             return Err(Error::Capacity);
         }
         self.transaction_for_chat(id, |chat| {
@@ -544,7 +548,9 @@ impl<S: Storage> Protocol<S> {
     pub fn resume(&mut self, id: i32) -> Result<()> {
         self.transaction_for_chat(id, |chat| {
             chat.validate()?;
-            if matches!(chat.state, ChatState::Suspended | ChatState::Closed) {
+            if matches!(chat.state, ChatState::Suspended | ChatState::Closed)
+                || chat.closed_reason.is_some()
+            {
                 return Err(Error::ChatState);
             }
             chat.paused = false;
@@ -589,6 +595,7 @@ impl<S: Storage> Protocol<S> {
                 }
                 crate::storage::StoreMode::Bounded | crate::storage::StoreMode::Ingress => {
                     chat.paused = true;
+                    chat.closed_reason.get_or_insert(reason);
                 }
             }
             Ok(())

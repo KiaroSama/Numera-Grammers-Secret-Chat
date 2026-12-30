@@ -195,6 +195,13 @@ impl SecretChat {
             _ => None,
         };
 
+        // Pre-validate key adoption before mutating protocol state.
+        if key_slot == 1 {
+            if self.state == ChatState::Closed {
+                return Err(rejected("chat is closed"));
+            }
+            crate::protocol::key_fingerprint(&*key_bytes)?;
+        }
         let mut accepted = Vec::new();
         if sequence > self.in_seq_no {
             // Keep the legacy checkpoint's canonical TL representation.

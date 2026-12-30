@@ -158,8 +158,18 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             return Err(Error::ManagerStopping);
         }
         let (id, access_hash) = match &encrypted {
-            tl::enums::EncryptedChat::Waiting(chat) => (chat.id, chat.access_hash),
-            tl::enums::EncryptedChat::Chat(chat) => (chat.id, chat.access_hash),
+            tl::enums::EncryptedChat::Waiting(chat) => {
+                if chat.participant_id != pending.peer_user_id {
+                    return Err(Error::ChatState);
+                }
+                (chat.id, chat.access_hash)
+            }
+            tl::enums::EncryptedChat::Chat(chat) => {
+                if chat.participant_id != pending.peer_user_id {
+                    return Err(Error::ChatState);
+                }
+                (chat.id, chat.access_hash)
+            }
             tl::enums::EncryptedChat::Discarded(chat) => {
                 self.protocol(|protocol| protocol.set_private_record(record, None))?;
                 return Err(Error::ChatClosed { chat_id: chat.id });
@@ -429,6 +439,22 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         if chat.state == ChatState::Closed || chat.key.is_some() {
                             self.protocol(|p| p.acknowledge_encryption_update(ready.id))?;
                             return Ok(());
+                        }
+                        let binding_ok = ready.access_hash == chat.access_hash
+                            && match (chat.state, chat.is_outbound) {
+                                (ChatState::Requested, true) => {
+                                    ready.participant_id == chat.peer_user_id
+                                }
+                                (ChatState::Waiting, false) => {
+                                    ready.admin_id == chat.peer_user_id
+                                        && chat.peer_public.as_deref()
+                                            == Some(ready.g_a_or_b.as_slice())
+                                }
+                                _ => false,
+                            };
+                        if !binding_ok {
+                            self.close(ready.id).await?;
+                            return Err(Error::ChatState);
                         }
                         let Some(secret) = chat.handshake_secret.as_ref() else {
                             self.close_local(

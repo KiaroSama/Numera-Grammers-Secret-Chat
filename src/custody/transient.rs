@@ -54,9 +54,7 @@ pub(crate) fn validate_protected(state: &State) -> Result<()> {
     if state.mode != StoreMode::Protected
         || state.chats.len() > 64
         || !state.settings.is_empty()
-        || serde_json::to_vec(state)
-            .map_err(|_| Error::InvalidState)?
-            .len()
+        || crate::counting_writer::json_encoded_len(state).map_err(|_| Error::InvalidState)?
             > MAX_STORE
     {
         return Err(Error::InvalidState);
@@ -66,9 +64,7 @@ pub(crate) fn validate_protected(state: &State) -> Result<()> {
             || !chat.gaps.is_empty()
             || !chat.deliveries.is_empty()
             || !chat.service_deliveries.is_empty()
-            || serde_json::to_vec(chat)
-                .map_err(|_| Error::InvalidState)?
-                .len()
+            || crate::counting_writer::json_encoded_len(chat).map_err(|_| Error::InvalidState)?
                 > MAX_CHAT
         {
             return Err(Error::InvalidState);
@@ -226,9 +222,8 @@ impl<S: Storage> TransientStorage<S> {
                 c.outbox.len() + c.gaps.len() + c.deliveries.len() + c.service_deliveries.len()
             })
             .sum::<usize>();
-        let bytes = serde_json::to_vec(state)
-            .map_err(|_| Error::InvalidState)?
-            .len();
+        let bytes =
+            crate::counting_writer::json_encoded_len(state).map_err(|_| Error::InvalidState)?;
         if state.chats.len() > self.limits.chats
             || count > self.limits.records
             || bytes

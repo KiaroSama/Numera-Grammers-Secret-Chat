@@ -181,9 +181,7 @@ impl StreamingDecryptSaver {
             self.cipher.decrypt_in_place(chunk);
             let plain = (self.remaining_plain.min(chunk.len() as u64)) as usize;
             let written = self.temporary.write_all(&chunk[..plain]);
-            if plain < chunk.len() {
-                chunk[plain..].zeroize();
-            }
+            chunk.zeroize();
             written.map_err(|_| Error::Storage)?;
             self.remaining_encrypted -= chunk.len() as u64;
             self.remaining_plain -= plain as u64;

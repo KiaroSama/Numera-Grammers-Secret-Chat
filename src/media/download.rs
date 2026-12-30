@@ -1,10 +1,7 @@
 //! Bounded sliding-window concurrent downloads with retry/`FLOOD_WAIT` and one-pass decryption.
 use super::{
     MediaReference,
-    config::{
-        capture_transfer_scope, current_download_part_semaphore, current_transfer_config,
-        scope_captured,
-    },
+    config::{capture_transfer_scope, current_transfer_config, scope_captured},
     retry::invoke_part_with_retry,
     transfer::TransferGuard,
     upload::PART_SIZE,
@@ -35,8 +32,14 @@ pub(crate) async fn fetch_chunk_with_retry<D: Downloadable>(
     config: super::TransferConfig,
 ) -> Result<Vec<u8>> {
     let skip = i32::try_from(chunk_index).map_err(|_| Error::Capacity)?;
-    let _global_permit = match current_download_part_semaphore() {
-        Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+    let _global_permit = match super::config::current_limiters() {
+        Some(limiters) => {
+            let _wait = limiters.enter_wait();
+            match super::config::current_download_part_semaphore() {
+                Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
+                None => None,
+            }
+        }
         None => None,
     };
     let bytes = invoke_part_with_retry(
@@ -81,7 +84,9 @@ pub(crate) async fn download_file_guarded(
     // Fetch chunk 0 sequentially first so binding/auth failures abort before fan-out.
     let first_chunk = if total_chunks > 0 {
         let len = chunk_expected_len(expected, 0);
-        Some(fetch_chunk_with_retry(client, reference, 0, len, &guard, config).await?)
+        Some(Zeroizing::new(
+            fetch_chunk_with_retry(client, reference, 0, len, &guard, config).await?,
+        ))
     } else {
         None
     };
@@ -111,7 +116,7 @@ pub(crate) async fn download_file_guarded(
         let next_index = Arc::new(AtomicUsize::new(1));
         let window_sem = Arc::new(tokio::sync::Semaphore::new(window));
         let (tx, mut rx) =
-            mpsc::channel::<(usize, Vec<u8>, tokio::sync::OwnedSemaphorePermit)>(window);
+            mpsc::channel::<(usize, Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)>(window);
         let mut set = JoinSet::new();
         for _ in 0..workers {
             let client = client.clone();
@@ -131,9 +136,10 @@ pub(crate) async fn download_file_guarded(
                         return Ok::<(), Error>(());
                     }
                     let len = chunk_expected_len(expected, idx);
-                    let chunk =
+                    let chunk = Zeroizing::new(
                         fetch_chunk_with_retry(&client, &reference, idx, len, &guard, config)
-                            .await?;
+                            .await?,
+                    );
                     // Hold permit until this chunk is written in order so pending RAM stays capped.
                     if tx.send((idx, chunk, permit)).await.is_err() {
                         return Ok(());
@@ -144,23 +150,43 @@ pub(crate) async fn download_file_guarded(
         drop(tx);
 
         let mut next_needed = 1usize;
-        let mut pending: BTreeMap<usize, (Vec<u8>, tokio::sync::OwnedSemaphorePermit)> =
+        let mut pending: BTreeMap<usize, (Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)> =
             BTreeMap::new();
+        let mut worker_error: Option<Error> = None;
         while next_needed < total_chunks {
-            let Some((idx, chunk, permit)) = rx.recv().await else {
+            let received = tokio::select! {
+                biased;
+                joined = set.join_next(), if !set.is_empty() => {
+                    match joined {
+                        Some(Ok(Ok(()))) => continue,
+                        Some(Ok(Err(error))) => {
+                            worker_error = Some(error);
+                            break;
+                        }
+                        Some(Err(_)) => {
+                            worker_error = Some(Error::Transport);
+                            break;
+                        }
+                        None => continue,
+                    }
+                }
+                item = rx.recv() => item,
+            };
+            let Some((idx, chunk, permit)) = received else {
                 break;
             };
             pending.insert(idx, (chunk, permit));
             // Drain every already-received contiguous chunk so one blocking turn
             // decrypts and writes the whole batch instead of bouncing per 512 KiB.
-            let mut batch: Vec<(Vec<u8>, tokio::sync::OwnedSemaphorePermit)> = Vec::new();
+            let mut batch: Vec<(Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)> =
+                Vec::new();
             while let Some(item) = pending.remove(&next_needed) {
                 batch.push(item);
                 next_needed += 1;
             }
             if !batch.is_empty() {
                 let write_guard = Arc::clone(&guard);
-                let (updated, _permits) = super::blocking::spawn(move |cancelled| {
+                let write_res = super::blocking::spawn(move |cancelled| {
                     for (ordered, _) in batch.iter_mut() {
                         if cancelled.load(Ordering::Acquire) {
                             return Err(Error::ManagerStopping);
@@ -169,11 +195,46 @@ pub(crate) async fn download_file_guarded(
                         saver.write_encrypted_chunk(ordered)?;
                     }
                     Ok((saver, batch))
-                })?
-                .await
-                .map_err(|_| Error::Storage)??;
+                });
+                let (updated, _permits) = match write_res {
+                    Ok(handle) => match handle.await {
+                        Ok(Ok(pair)) => pair,
+                        Ok(Err(error)) => {
+                            window_sem.close();
+                            drop(pending);
+                            drop(rx);
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(error);
+                        }
+                        Err(_) => {
+                            window_sem.close();
+                            drop(pending);
+                            drop(rx);
+                            set.abort_all();
+                            while set.join_next().await.is_some() {}
+                            return Err(Error::Storage);
+                        }
+                    },
+                    Err(error) => {
+                        window_sem.close();
+                        drop(pending);
+                        drop(rx);
+                        set.abort_all();
+                        while set.join_next().await.is_some() {}
+                        return Err(error);
+                    }
+                };
                 saver = updated;
             }
+        }
+        if let Some(error) = worker_error {
+            window_sem.close();
+            drop(pending);
+            drop(rx);
+            set.abort_all();
+            while set.join_next().await.is_some() {}
+            return Err(error);
         }
         while let Some(joined) = set.join_next().await {
             match joined {
@@ -228,14 +289,15 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
         return Ok(buffer);
     }
     let first_len = chunk_expected_len(expected, 0);
-    let first = fetch_chunk_with_retry(client, &target, 0, first_len, guard, config).await?;
+    let first =
+        Zeroizing::new(fetch_chunk_with_retry(client, &target, 0, first_len, guard, config).await?);
     buffer[..first_len].copy_from_slice(&first);
     if total_chunks == 1 {
         return Ok(buffer);
     }
     let workers = (total_chunks - 1).min(config.download_workers);
     let next_index = Arc::new(AtomicUsize::new(1));
-    let (tx, mut rx) = mpsc::channel::<(usize, Vec<u8>)>(config.download_workers);
+    let (tx, mut rx) = mpsc::channel::<(usize, Zeroizing<Vec<u8>>)>(config.download_workers);
     let mut set = JoinSet::new();
     for _ in 0..workers {
         let client = client.clone();
@@ -251,8 +313,9 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
                     return Ok::<(), Error>(());
                 }
                 let len = chunk_expected_len(expected, idx);
-                let chunk =
-                    fetch_chunk_with_retry(&client, &target, idx, len, &guard, config).await?;
+                let chunk = Zeroizing::new(
+                    fetch_chunk_with_retry(&client, &target, idx, len, &guard, config).await?,
+                );
                 if tx.send((idx, chunk)).await.is_err() {
                     return Ok(());
                 }
@@ -261,10 +324,38 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
     }
     drop(tx);
     let mut received = 1usize;
-    while let Some((idx, chunk)) = rx.recv().await {
+    let mut worker_error: Option<Error> = None;
+    while received < total_chunks {
+        let item = tokio::select! {
+            biased;
+            joined = set.join_next(), if !set.is_empty() => {
+                match joined {
+                    Some(Ok(Ok(()))) => continue,
+                    Some(Ok(Err(error))) => {
+                        worker_error = Some(error);
+                        break;
+                    }
+                    Some(Err(_)) => {
+                        worker_error = Some(Error::Transport);
+                        break;
+                    }
+                    None => continue,
+                }
+            }
+            msg = rx.recv() => msg,
+        };
+        let Some((idx, chunk)) = item else {
+            break;
+        };
         let start = idx * PART_SIZE;
         buffer[start..start + chunk.len()].copy_from_slice(&chunk);
         received += 1;
+    }
+    if let Some(error) = worker_error {
+        drop(rx);
+        set.abort_all();
+        while set.join_next().await.is_some() {}
+        return Err(error);
     }
     while let Some(joined) = set.join_next().await {
         match joined {

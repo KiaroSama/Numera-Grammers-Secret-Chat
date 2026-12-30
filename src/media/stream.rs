@@ -63,7 +63,12 @@ impl<R: Read> CipherReader<R> {
                 self.scratch.resize(count, 0);
             }
             let read = if count > 0 {
-                self.source.read(&mut self.scratch[..count])?
+                loop {
+                    match self.source.read(&mut self.scratch[..count]) {
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        other => break other?,
+                    }
+                }
             } else {
                 0
             };
@@ -174,9 +179,13 @@ impl<R: Read + Send + Unpin + 'static> AsyncRead for EncryptingReader<R> {
         }
         loop {
             if let Some(pending) = this.pending.as_mut() {
-                let (state, result) = match Pin::new(pending).poll(cx) {
+                let polled = Pin::new(pending).poll(cx);
+                let (state, result) = match polled {
                     Poll::Pending => return Poll::Pending,
-                    Poll::Ready(Err(error)) => return Poll::Ready(Err(io::Error::other(error))),
+                    Poll::Ready(Err(error)) => {
+                        this.pending = None;
+                        return Poll::Ready(Err(io::Error::other(error)));
+                    }
                     Poll::Ready(Ok(value)) => value,
                 };
                 this.pending = None;

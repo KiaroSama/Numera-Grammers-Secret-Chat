@@ -312,6 +312,9 @@ impl RichHtmlRenderer<'_> {
         Ok(result)
     }
     pub fn render_block(&mut self, block: &RichBlock) -> Result<String> {
+        self.with_render_depth(|this| this.render_block_inner(block))
+    }
+    fn render_block_inner(&mut self, block: &RichBlock) -> Result<String> {
         use RichBlockKind as K;
         match block.kind {
             K::Unsupported => self.fallback("unsupported", "Unsupported rich content"),

@@ -130,10 +130,15 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             let stage_hold: Arc<dyn Send + Sync> = stage.clone();
             let permit_hold: Arc<dyn Send + Sync> = Arc::new(permit);
             crate::media::blocking::resources(vec![stage_hold, permit_hold], async {
-                tokio::select! {biased;_=job.worker.cancelled()=>return Err(Error::Paused),result=self.inner.transport.download(&job.reference,&path)=>{result?;}}
-                self.check_generation(generation)?;
-                job.worker.publish(job.key.2, &path, &job.name)?;
-                Ok(())
+                let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let limiters = self.transfer_limiters();
+                let cfg = self.transfer_config();
+                crate::media::scope_transfer_with_limiters(cfg, progress, Some(limiters), async {
+                    tokio::select! {biased;_=job.worker.cancelled()=>return Err(Error::Paused),result=self.inner.transport.download(&job.reference,&path)=>{result?;}}
+                    self.check_generation(generation)?;
+                    job.worker.publish(job.key.2, &path, &job.name)?;
+                    Ok(())
+                }).await
             }).await
         }.await;
         if result.is_err() {

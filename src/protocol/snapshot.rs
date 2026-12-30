@@ -119,6 +119,7 @@ impl PersistedProtocolState {
         {
             return Err(invalid());
         }
+        super::typed_state::validate_lifecycle_and_rekey(self)?;
         let outbound = matches!(role, ChatRole::Initiator);
         let state = json!({
             "id": chat_id,

@@ -11,6 +11,12 @@ use crate::export::{
     model_peers::type_is,
 };
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum CacheKey {
+    Primary(i64, i64),
+    Other(i64, [u8; 32]),
+}
+
 pub fn compute_location_key(location: &FileLocation) -> (i64, i64) {
     let letter = string(&location.data, "thumb_size")
         .chars()
@@ -32,10 +38,27 @@ pub fn compute_location_key(location: &FileLocation) -> (i64, i64) {
         },
     )
 }
+
+fn cache_key(location: &FileLocation) -> CacheKey {
+    let key = compute_location_key(location);
+    let t = (key.0 >> 24) & 0xFF;
+    if t == 5 {
+        use sha2::{Digest, Sha256};
+        let mut sanitized = location.data.clone();
+        if let Some(obj) = sanitized.as_object_mut() {
+            obj.remove("file_reference");
+        }
+        let encoded = serde_json::to_vec(&sanitized).unwrap_or_default();
+        CacheKey::Other(key.0, Sha256::digest(&encoded).into())
+    } else {
+        CacheKey::Primary(key.0, key.1)
+    }
+}
+
 pub struct LoadedFileCache {
     limit: usize,
-    map: BTreeMap<(i64, i64), String>,
-    list: VecDeque<(i64, i64)>,
+    map: BTreeMap<CacheKey, String>,
+    list: VecDeque<CacheKey>,
 }
 impl Default for LoadedFileCache {
     fn default() -> Self {
@@ -54,20 +77,19 @@ impl LoadedFileCache {
         if !location.available() {
             return;
         }
-        let key = compute_location_key(location);
-        self.map.insert(key, path);
-        self.list.push_back(key);
-        if self.list.len() > self.limit
-            && let Some(old) = self.list.pop_front()
-        {
-            self.map.remove(&old);
+        let key = cache_key(location);
+        if self.map.insert(key.clone(), path).is_none() {
+            self.list.push_back(key);
+            if self.list.len() > self.limit
+                && let Some(old) = self.list.pop_front()
+            {
+                self.map.remove(&old);
+            }
         }
     }
     pub fn find(&self, location: &FileLocation) -> Option<&str> {
         if location.available() {
-            self.map
-                .get(&compute_location_key(location))
-                .map(String::as_str)
+            self.map.get(&cache_key(location)).map(String::as_str)
         } else {
             None
         }

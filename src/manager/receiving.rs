@@ -394,7 +394,26 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     self.runtime_refuse(Some(id), crate::storage::RuntimeRefusal::Callback, false);
                     return Err(Error::Paused);
                 }
-                if let Some(event) = events::message_event(id, wrapper, envelope.file.take())? {
+                let event = match events::message_event(id, wrapper, envelope.file.take()) {
+                    Ok(event) => event,
+                    Err(error) => {
+                        if self.protocol(|p| Ok(p.mode()))? != StoreMode::Durable {
+                            self.runtime_refuse(
+                                Some(id),
+                                crate::storage::RuntimeRefusal::Cancelled,
+                                true,
+                            );
+                            return Err(error);
+                        }
+                        self.protocol(|p| p.acknowledge_delivery(id, seq))?;
+                        self.emit(Event::DecryptFailed {
+                            chat_id: id,
+                            reason: "durable delivery carried invalid or mismatched file metadata; invalid mailbox row dropped",
+                        });
+                        continue;
+                    }
+                };
+                if let Some(event) = event {
                     self.inner
                         .delivered
                         .lock()

@@ -24,6 +24,9 @@ fn random_below(bound: &BigUint) -> Result<BigUint, String> {
 }
 
 fn probable(n: &BigInt, rounds: i64) -> Result<bool, String> {
+    if rounds <= 0 {
+        return Err("ValueError: rounds must be positive".into());
+    }
     if n < &BigInt::from(2u8) {
         return Ok(false);
     }

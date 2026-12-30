@@ -208,7 +208,7 @@ async fn restart(mode: Mode, transport: &Transport, store: &Store) -> Mode {
 fn texts(messages: Vec<AcceptedMessage>) -> Vec<String> {
     messages
         .into_iter()
-        .filter_map(|message| message.text)
+        .filter_map(|mut message| message.text.take())
         .collect()
 }
 

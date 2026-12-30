@@ -1,7 +1,7 @@
 //! Lazy block output with Desktop's resume, shrink and vanished-file checks.
 use super::error::{ExportError, Result};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -50,19 +50,33 @@ impl OutputFile {
         // Windows append-only handles deliberately lack FILE_WRITE_DATA, which
         // set_len requires. Resize with write access, then retain a true append
         // handle so later blocks keep the same append semantics on every OS.
-        let resize = OpenOptions::new()
+        let resize = crate::storage_file::no_follow_options()
             .create(true)
             .write(true)
             .truncate(false)
             .open(&self.path)
             .map_err(|_| ExportError::Filesystem)?;
+        if !resize
+            .metadata()
+            .map_err(|_| ExportError::Filesystem)?
+            .is_file()
+        {
+            return Err(ExportError::Filesystem);
+        }
         resize
             .set_len(self.offset)
             .map_err(|_| ExportError::Filesystem)?;
-        let file = OpenOptions::new()
+        let file = crate::storage_file::no_follow_options()
             .append(true)
             .open(&self.path)
             .map_err(|_| ExportError::Filesystem)?;
+        if !file
+            .metadata()
+            .map_err(|_| ExportError::Filesystem)?
+            .is_file()
+        {
+            return Err(ExportError::Filesystem);
+        }
         self.file = Some(file);
         Ok(())
     }

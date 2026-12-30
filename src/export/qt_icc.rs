@@ -482,8 +482,12 @@ pub fn convert_to_srgb<'a, 'p>(
             converted.extend_from_slice(&rgb);
         }
     }
-    let profile = hex::decode(SRGB_PROFILE_HEX).unwrap_or_default();
-    (Cow::Owned(converted), Cow::Owned(profile))
+    static SRGB_PROFILE: std::sync::LazyLock<Vec<u8>> =
+        std::sync::LazyLock::new(|| hex::decode(SRGB_PROFILE_HEX).unwrap_or_default());
+    (
+        Cow::Owned(converted),
+        Cow::Borrowed(SRGB_PROFILE.as_slice()),
+    )
 }
 fn matrix_from_srgb() -> Matrix {
     matrix(PRIMARIES[0])

@@ -2,15 +2,16 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::errors::SecretChatError;
 use crate::storage_file;
 
-const CUSTODY_MAGIC: &[u8; 8] = b"KSCCUS01";
+const CUSTODY_MAGIC_V1: &[u8; 8] = b"KSCCUS01";
+const CUSTODY_MAGIC: &[u8; 8] = b"KSCCUS02";
 const NONCE_LEN: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +274,12 @@ impl std::fmt::Debug for CustodyStore {
 
 impl CustodyStore {
     pub fn open_durable(path: impl AsRef<Path>, key: [u8; 32]) -> Result<Self, SecretChatError> {
+        if storage_file::is_zero_key(&key) {
+            return Err(SecretChatError::ParameterRejected {
+                chat_id: None,
+                reason: "custody store key must not be all zeros".into(),
+            });
+        }
         let path = storage_file::absolute_store_path(path.as_ref())
             .map_err(|_| SecretChatError::StorageRequired)?;
         Ok(Self {
@@ -310,9 +317,19 @@ impl CustodyStore {
         getrandom::fill(&mut nonce_bytes).map_err(|err| SecretChatError::EntropyUnavailable {
             reason: err.to_string(),
         })?;
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.key.0));
+        let cipher =
+            Aes256Gcm::new_from_slice(&self.key.0).map_err(|_| SecretChatError::StoreCorrupt {
+                chat_id: Some(record.chat_id),
+                reason: "invalid custody key length".into(),
+            })?;
         let ciphertext = cipher
-            .encrypt(&Nonce::from(nonce_bytes), plaintext.as_slice())
+            .encrypt(
+                &Nonce::from(nonce_bytes),
+                Payload {
+                    msg: plaintext.as_slice(),
+                    aad: CUSTODY_MAGIC.as_slice(),
+                },
+            )
             .map_err(|_| SecretChatError::StoreCorrupt {
                 chat_id: Some(record.chat_id),
                 reason: "failed to encrypt custody record".into(),
@@ -385,12 +402,20 @@ impl CustodyStore {
     }
 
     fn load_all(&self) -> Result<Vec<CustodyRecord>, SecretChatError> {
-        let Some(raw) = storage_file::read_store(&self.path)
+        let Some(raw) = storage_file::read_private_store(&self.path)
             .map_err(|_| self.storage_error("failed to read custody store"))?
         else {
             return Ok(Vec::new());
         };
-        if raw.len() < CUSTODY_MAGIC.len() + NONCE_LEN + 16 || &raw[..8] != CUSTODY_MAGIC {
+        if raw.len() < CUSTODY_MAGIC.len() + NONCE_LEN + 16 {
+            return Err(SecretChatError::StoreCorrupt {
+                chat_id: None,
+                reason: "custody envelope header is invalid".into(),
+            });
+        }
+        let is_v2 = &raw[..8] == CUSTODY_MAGIC;
+        let is_v1 = &raw[..8] == CUSTODY_MAGIC_V1;
+        if !is_v2 && !is_v1 {
             return Err(SecretChatError::StoreCorrupt {
                 chat_id: None,
                 reason: "custody envelope header is invalid".into(),
@@ -403,10 +428,21 @@ impl CustodyStore {
                     chat_id: None,
                     reason: "custody nonce length invalid".into(),
                 })?;
-        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(self.key.0));
+        let cipher =
+            Aes256Gcm::new_from_slice(&self.key.0).map_err(|_| SecretChatError::StoreCorrupt {
+                chat_id: None,
+                reason: "invalid custody key length".into(),
+            })?;
+        let aad: &[u8] = if is_v2 { CUSTODY_MAGIC.as_slice() } else { &[] };
         let plaintext = Zeroizing::new(
             cipher
-                .decrypt(&Nonce::from(nonce_arr), &raw[8 + NONCE_LEN..])
+                .decrypt(
+                    &Nonce::from(nonce_arr),
+                    Payload {
+                        msg: &raw[8 + NONCE_LEN..],
+                        aad,
+                    },
+                )
                 .map_err(|_| SecretChatError::StoreCorrupt {
                     chat_id: None,
                     reason: "custody authentication tag check failed".into(),

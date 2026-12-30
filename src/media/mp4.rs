@@ -107,7 +107,7 @@ fn scan_mp4_boxes(
                 return None;
             }
             let len = usize::try_from(payload_len).ok()?;
-            let mut moov = vec![0u8; len];
+            let mut moov = zeroize::Zeroizing::new(vec![0u8; len]);
             reader.read_exact(&mut moov).ok()?;
             let parsed = parse_moov(&moov);
             if parsed.duration.is_some() || parsed.width.is_some() || parsed.height.is_some() {
@@ -123,22 +123,48 @@ fn scan_mp4_boxes(
 
 fn parse_moov(moov: &[u8]) -> Mp4Metadata {
     let mut info = Mp4Metadata::default();
+    let mut fallback_dims: Option<(i32, i32)> = None;
     for (box_type, payload) in iter_boxes(moov) {
         if &box_type == b"mvhd" && info.duration.is_none() {
             info.duration = parse_mvhd_duration(payload);
         } else if &box_type == b"trak" && (info.width.is_none() || info.height.is_none()) {
+            let mut is_video = false;
+            let mut dims = None;
             for (child_type, child_payload) in iter_boxes(payload) {
-                if &child_type == b"tkhd"
-                    && let Some((w, h)) = parse_tkhd_dimensions(child_payload)
-                {
-                    info.width.get_or_insert(w);
-                    info.height.get_or_insert(h);
-                    break;
+                if &child_type == b"tkhd" {
+                    dims = parse_tkhd_dimensions(child_payload);
+                } else if &child_type == b"mdia" {
+                    for (mdia_type, mdia_payload) in iter_boxes(mdia_payload_bytes(child_payload)) {
+                        if &mdia_type == b"hdlr"
+                            && mdia_payload.len() >= 12
+                            && &mdia_payload[8..12] == b"vide"
+                        {
+                            is_video = true;
+                        }
+                    }
+                }
+            }
+            if let Some((w, h)) = dims {
+                if is_video {
+                    info.width = Some(w);
+                    info.height = Some(h);
+                } else if fallback_dims.is_none() {
+                    fallback_dims = Some((w, h));
                 }
             }
         }
     }
+    if info.width.is_none()
+        && let Some((w, h)) = fallback_dims
+    {
+        info.width = Some(w);
+        info.height = Some(h);
+    }
     info
+}
+
+fn mdia_payload_bytes(data: &[u8]) -> &[u8] {
+    data
 }
 
 fn iter_boxes(data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
@@ -175,6 +201,9 @@ fn parse_mvhd_duration(payload: &[u8]) -> Option<i32> {
             }
             let ts = u32::from_be_bytes(payload[12..16].try_into().ok()?);
             let dur = u32::from_be_bytes(payload[16..20].try_into().ok()?);
+            if dur == u32::MAX {
+                return None;
+            }
             (u64::from(ts), u64::from(dur))
         }
         1 => {
@@ -183,6 +212,9 @@ fn parse_mvhd_duration(payload: &[u8]) -> Option<i32> {
             }
             let ts = u32::from_be_bytes(payload[20..24].try_into().ok()?);
             let dur = u64::from_be_bytes(payload[24..32].try_into().ok()?);
+            if dur == u64::MAX {
+                return None;
+            }
             (u64::from(ts), dur)
         }
         _ => return None,
@@ -198,9 +230,9 @@ fn parse_mvhd_duration(payload: &[u8]) -> Option<i32> {
 
 fn parse_tkhd_dimensions(payload: &[u8]) -> Option<(i32, i32)> {
     let version = *payload.first()?;
-    let (w_off, h_off) = match version {
-        0 => (76usize, 80usize),
-        1 => (88usize, 92usize),
+    let (matrix_off, w_off, h_off) = match version {
+        0 => (40usize, 76usize, 80usize),
+        1 => (52usize, 88usize, 92usize),
         _ => return None,
     };
     if payload.len() < h_off + 4 {
@@ -208,8 +240,16 @@ fn parse_tkhd_dimensions(payload: &[u8]) -> Option<(i32, i32)> {
     }
     let w_fixed = u32::from_be_bytes(payload[w_off..w_off + 4].try_into().ok()?);
     let h_fixed = u32::from_be_bytes(payload[h_off..h_off + 4].try_into().ok()?);
-    let w = i32::try_from(w_fixed >> 16).ok()?;
-    let h = i32::try_from(h_fixed >> 16).ok()?;
+    let mut w = i32::try_from(w_fixed >> 16).ok()?;
+    let mut h = i32::try_from(h_fixed >> 16).ok()?;
+    // 90° / 270° rotation matrix has a == 0, d == 0 and non-zero b, c.
+    let a = i32::from_be_bytes(payload[matrix_off..matrix_off + 4].try_into().ok()?);
+    let b = i32::from_be_bytes(payload[matrix_off + 4..matrix_off + 8].try_into().ok()?);
+    let c = i32::from_be_bytes(payload[matrix_off + 12..matrix_off + 16].try_into().ok()?);
+    let d = i32::from_be_bytes(payload[matrix_off + 16..matrix_off + 20].try_into().ok()?);
+    if a == 0 && d == 0 && b != 0 && c != 0 {
+        std::mem::swap(&mut w, &mut h);
+    }
     if (1..=MAX_DIMENSION).contains(&w) && (1..=MAX_DIMENSION).contains(&h) {
         Some((w, h))
     } else {

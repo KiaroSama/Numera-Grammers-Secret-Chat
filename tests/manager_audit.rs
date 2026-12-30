@@ -230,7 +230,7 @@ async fn recovering_a_gap_delivers_every_buffered_message_in_order() {
         .await
         .into_iter()
         .filter_map(|event| match event {
-            SecretEvent::MessageReceived { message, .. } => message.text,
+            SecretEvent::MessageReceived { mut message, .. } => message.text.take(),
             _ => None,
         })
         .collect();

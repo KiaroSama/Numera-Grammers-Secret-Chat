@@ -372,13 +372,15 @@ impl EstablishmentTransport for GrammersTransport {
                 let (tx, mut rx) =
                     tokio::sync::mpsc::channel::<(usize, Vec<u8>)>(config.download_workers);
                 let mut set = tokio::task::JoinSet::new();
+                let scope = crate::media::capture_transfer_scope();
                 for _ in 0..workers {
                     let client = self.client.clone();
                     let file = file.clone();
                     let guard = std::sync::Arc::clone(&guard);
                     let next = std::sync::Arc::clone(&next);
                     let tx = tx.clone();
-                    set.spawn(async move {
+                    let scope = scope.clone();
+                    set.spawn(crate::media::scope_captured(scope, async move {
                         loop {
                             let idx = next.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                             if idx >= total_chunks {
@@ -394,14 +396,42 @@ impl EstablishmentTransport for GrammersTransport {
                                 return Ok(());
                             }
                         }
-                    });
+                    }));
                 }
                 drop(tx);
                 let mut received = 1usize;
-                while let Some((idx, chunk)) = rx.recv().await {
+                let mut worker_error: Option<SecretChatError> = None;
+                while received < total_chunks {
+                    let item = tokio::select! {
+                        biased;
+                        joined = set.join_next(), if !set.is_empty() => {
+                            match joined {
+                                Some(Ok(Ok(()))) => continue,
+                                Some(Ok(Err(error))) => {
+                                    worker_error = Some(error);
+                                    break;
+                                }
+                                Some(Err(_)) => {
+                                    worker_error = Some(rejected(None, "encrypted download worker failed"));
+                                    break;
+                                }
+                                None => continue,
+                            }
+                        }
+                        msg = rx.recv() => msg,
+                    };
+                    let Some((idx, chunk)) = item else {
+                        break;
+                    };
                     let start = idx * PART_SIZE;
                     bytes[start..start + chunk.len()].copy_from_slice(&chunk);
                     received += 1;
+                }
+                if let Some(error) = worker_error {
+                    drop(rx);
+                    set.abort_all();
+                    while set.join_next().await.is_some() {}
+                    return Err(error);
                 }
                 while let Some(joined) = set.join_next().await {
                     match joined {

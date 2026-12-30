@@ -259,12 +259,9 @@ impl Ledger {
     pub fn validate(&self, limits: &IngressLimits) -> Result<()> {
         self.encode_validated(limits).map(|_| ())
     }
-    pub fn encode_validated(&self, limits: &IngressLimits) -> Result<Vec<u8>> {
+    pub fn encode_validated(&self, limits: &IngressLimits) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         limits.validate()?;
-        if self.version != 1
-            || self.next_id == 0
-            || self.batches.len() + self.inputs.len() > limits.records
-        {
+        if self.version != 1 || self.next_id == 0 {
             return Err(reject("validate_header", Error::InvalidState));
         }
         if let Some(checkpoint) = &self.checkpoint {
@@ -335,8 +332,9 @@ impl Ledger {
         if self.batches.len() + self.inputs.len() > limits.records {
             return Err(Error::Capacity);
         }
-        let encoded =
-            serde_json::to_vec(self).map_err(|_| reject("validate_encode", Error::InvalidState))?;
+        let encoded = zeroize::Zeroizing::new(
+            serde_json::to_vec(self).map_err(|_| reject("validate_encode", Error::InvalidState))?,
+        );
         if encoded.len() > limits.bytes {
             return Err(Error::Capacity);
         }
@@ -344,9 +342,7 @@ impl Ledger {
     }
     pub fn check_size(&self, limits: &IngressLimits) -> Result<()> {
         if self.batches.len() + self.inputs.len() > limits.records
-            || serde_json::to_vec(self)
-                .map_err(|_| Error::InvalidState)?
-                .len()
+            || crate::counting_writer::json_encoded_len(self).map_err(|_| Error::InvalidState)?
                 > limits.bytes
         {
             return Err(Error::Capacity);

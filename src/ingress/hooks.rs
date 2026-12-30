@@ -209,6 +209,18 @@ impl DurableIngressHook for DurableIngress {
         let frontier = match request {
             Request::Difference(ref request) => Some(request.qts),
             Request::Queue(qts) => Some(qts),
+            Request::Channel(_) => {
+                if !core.verified {
+                    return Err(refuse("guard_request:channel_unverified"));
+                }
+                if dc_id != core.backend.binding().dc_id() {
+                    return Err(refuse("guard_request:channel_dc"));
+                }
+                core.ledger
+                    .check_budget(&core.limits)
+                    .map_err(|_| refuse("guard_request:budget"))?;
+                None
+            }
             Request::State => {
                 if !core.verified
                     || dc_id != core.backend.binding().dc_id()
@@ -386,6 +398,12 @@ impl DurableIngressHook for DurableIngress {
                 (IngressReceiptKind::Difference, output)
             }
             Request::Channel(request) => {
+                if !core.verified {
+                    return Err(refuse("guard_result:channel_unverified"));
+                }
+                if dc_id != core.backend.binding().dc_id() {
+                    return Err(refuse("guard_result:channel_dc"));
+                }
                 let tl::enums::InputChannel::Channel(channel) = request.channel else {
                     return Err(refuse("guard_result:channel_input"));
                 };

@@ -232,7 +232,7 @@ required-features = ["tools"]
 
 [dependencies]
 aes = { version = "0.9", features = ["zeroize"] }
-aes-gcm = "0.11.1"
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
 base64 = "0.23"
 crypto-bigint = { version = "0.7", features = ["alloc", "zeroize"] }
 getrandom = "0.4.4"
@@ -260,8 +260,8 @@ roxmltree = { version = "0.21", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_path_to_error = "=0.1.20"
-sha1 = "0.11.0"
-sha2 = "0.11.3"
+sha1 = { version = "0.11.0", features = ["zeroize"] }
+sha2 = { version = "0.11.3", features = ["zeroize"] }
 stringprep = { version = "0.1", optional = true }
 subtle = "2.6"
 syn = { version = "3", features = ["full"], optional = true }

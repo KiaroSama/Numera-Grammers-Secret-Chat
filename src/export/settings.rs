@@ -156,7 +156,7 @@ impl Settings {
             && self.full_chats & (Self::PERSONAL_CHATS | Self::BOT_CHATS)
                 == Self::PERSONAL_CHATS | Self::BOT_CHATS
             && self.full_chats & (Self::PUBLIC_GROUPS | Self::PUBLIC_CHANNELS) == 0
-            && matches!(self.format, Format::Html | Format::Json)
+            && matches!(self.format, Format::Html | Format::Json | Format::Both)
             && self.media.validate()
             && !(self.single_peer_till > 0 && self.single_peer_till <= self.single_peer_from)
     }

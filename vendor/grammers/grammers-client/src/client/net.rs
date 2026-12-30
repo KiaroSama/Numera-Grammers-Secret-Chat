@@ -35,40 +35,6 @@ fn auth_key_tag(key: &[u8; 256]) -> [u8; 32] {
     tag
 }
 
-#[cfg(test)]
-mod tests {
-    use super::auth_key_tag;
-
-    #[test]
-    fn dc_auth_cache_tag_matches_fixture_and_binds_every_key_bit() {
-        let mut key: [u8; 256] = std::array::from_fn(|i| i as u8);
-        let tag = auth_key_tag(&key);
-        assert_eq!(
-            tag,
-            [
-                0x75, 0x61, 0xe9, 0x28, 0x04, 0xb6, 0x93, 0x58, 0x48, 0xbd, 0x6b, 0x8b, 0xc3, 0x68,
-                0x37, 0xa4, 0xd3, 0x0c, 0xe6, 0x31, 0x9f, 0x19, 0xb4, 0xc3, 0x21, 0x9c, 0x9c, 0x29,
-                0xc6, 0x1d, 0x2b, 0x65,
-            ]
-        );
-        assert_eq!(auth_key_tag(&key), tag);
-        for part in tag.chunks_exact(16) {
-            assert!(!key.windows(part.len()).any(|raw| raw == part));
-        }
-        for byte in 0..key.len() {
-            for bit in 0..8 {
-                key[byte] ^= 1 << bit;
-                assert_ne!(
-                    auth_key_tag(&key),
-                    tag,
-                    "unchanged at byte {byte} bit {bit}"
-                );
-                key[byte] ^= 1 << bit;
-            }
-        }
-    }
-}
-
 /// Method implementations directly related with network connectivity.
 impl Client {
     /// Creates and returns a new client instance upon successful connection to Telegram.
@@ -228,5 +194,39 @@ impl Client {
         Err(InvocationError::Dropped(
             "target authorization changed during import",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auth_key_tag;
+
+    #[test]
+    fn dc_auth_cache_tag_matches_fixture_and_binds_every_key_bit() {
+        let mut key: [u8; 256] = std::array::from_fn(|i| i as u8);
+        let tag = auth_key_tag(&key);
+        assert_eq!(
+            tag,
+            [
+                0x75, 0x61, 0xe9, 0x28, 0x04, 0xb6, 0x93, 0x58, 0x48, 0xbd, 0x6b, 0x8b, 0xc3, 0x68,
+                0x37, 0xa4, 0xd3, 0x0c, 0xe6, 0x31, 0x9f, 0x19, 0xb4, 0xc3, 0x21, 0x9c, 0x9c, 0x29,
+                0xc6, 0x1d, 0x2b, 0x65,
+            ]
+        );
+        assert_eq!(auth_key_tag(&key), tag);
+        for part in tag.as_chunks::<16>().0 {
+            assert!(!key.windows(part.len()).any(|raw| raw == part));
+        }
+        for byte in 0..key.len() {
+            for bit in 0..8 {
+                key[byte] ^= 1 << bit;
+                assert_ne!(
+                    auth_key_tag(&key),
+                    tag,
+                    "unchanged at byte {byte} bit {bit}"
+                );
+                key[byte] ^= 1 << bit;
+            }
+        }
     }
 }

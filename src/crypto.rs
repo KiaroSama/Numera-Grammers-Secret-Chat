@@ -108,7 +108,7 @@ pub fn encrypt_frame(shared_key: &SharedKey, body: &[u8], direction: Direction) 
     }
     let padding = MIN_PADDING + (16 - (unpadded_len + MIN_PADDING) % 16) % 16;
     let padded_len = unpadded_len + padding;
-    let mut frame = Vec::with_capacity(HEADER_LENGTH + padded_len);
+    let mut frame = Zeroizing::new(Vec::with_capacity(HEADER_LENGTH + padded_len));
     frame.extend_from_slice(&shared_key.fingerprint().to_le_bytes());
     frame.extend_from_slice(&[0u8; 16]);
     frame.extend_from_slice(&len.to_le_bytes());
@@ -122,7 +122,8 @@ pub fn encrypt_frame(shared_key: &SharedKey, body: &[u8], direction: Direction) 
     let key = Zeroizing::new(key);
     let iv = Zeroizing::new(iv);
     ige_encrypt(&mut frame[HEADER_LENGTH..], &key, &iv);
-    Ok(frame)
+    // `frame` is now ciphertext; move it out without copying and drop the empty guard.
+    Ok(std::mem::take(&mut *frame))
 }
 pub fn decrypt_frame(
     shared_key: &SharedKey,

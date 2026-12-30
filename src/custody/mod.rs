@@ -41,9 +41,7 @@ pub(crate) fn identities(chat: &Chat) -> BTreeSet<String> {
 pub(crate) fn usage(chat: &Chat) -> Result<(usize, usize)> {
     let count =
         chat.outbox.len() + chat.gaps.len() + chat.deliveries.len() + chat.service_deliveries.len();
-    let bytes = serde_json::to_vec(chat)
-        .map_err(|_| Error::InvalidState)?
-        .len();
+    let bytes = crate::counting_writer::json_encoded_len(chat).map_err(|_| Error::InvalidState)?;
     Ok((count, bytes))
 }
 

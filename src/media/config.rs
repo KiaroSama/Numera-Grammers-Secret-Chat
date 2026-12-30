@@ -20,6 +20,7 @@ pub struct TransferConfig {
     /// Retries per failed part/chunk on transient errors or `Ok(false)` (clamped to `0..=8`, default `3`).
     pub part_retries: usize,
     /// Maximum seconds to wait for a single `FLOOD_WAIT` response (clamped to `0..=120`, default `30`).
+    /// Wait times exceeding this ceiling fail fast instead of retrying early into an active flood ban.
     pub max_flood_wait_seconds: u64,
 }
 
@@ -55,29 +56,57 @@ pub(crate) struct TransferLimiters {
     upload: Arc<Semaphore>,
     download: Arc<Semaphore>,
     activity: Arc<AtomicU64>,
+    waiting_on_limiter: Arc<AtomicU64>,
 }
 
 /// Snapshot of the enclosing transfer's task-local config, progress counter,
-/// and global semaphores so spawned `JoinSet` workers inherit them explicitly.
+/// global semaphores, and blocking-IO tracker/holds so spawned workers inherit them explicitly.
 #[derive(Clone)]
 pub(crate) struct TransferScope {
     config: TransferConfig,
     progress: Arc<AtomicU64>,
     limiters: Option<TransferLimiters>,
+    tracker: Option<Arc<super::blocking::IoTracker>>,
+    holds: Vec<Arc<dyn Send + Sync>>,
 }
 
 impl TransferLimiters {
     pub(crate) fn new(config: TransferConfig) -> Self {
+        Self::with_activity(config, Arc::new(AtomicU64::new(0)))
+    }
+
+    pub(crate) fn with_activity(config: TransferConfig, activity: Arc<AtomicU64>) -> Self {
         let cfg = config.sanitized();
         Self {
             upload: Arc::new(Semaphore::new(cfg.upload_workers)),
             download: Arc::new(Semaphore::new(cfg.download_workers)),
-            activity: Arc::new(AtomicU64::new(0)),
+            activity,
+            waiting_on_limiter: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    pub(crate) fn activity_arc(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.activity)
     }
 
     pub(crate) fn activity_count(&self) -> u64 {
         self.activity.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn waiters(&self) -> u64 {
+        self.waiting_on_limiter.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn enter_wait(&self) -> LimiterWaitGuard {
+        self.waiting_on_limiter.fetch_add(1, Ordering::AcqRel);
+        LimiterWaitGuard(Arc::clone(&self.waiting_on_limiter))
+    }
+}
+
+pub(crate) struct LimiterWaitGuard(Arc<AtomicU64>);
+impl Drop for LimiterWaitGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -112,14 +141,22 @@ pub(crate) fn current_download_part_semaphore() -> Option<Arc<Semaphore>> {
         .ok()
 }
 
+pub(crate) fn current_limiters() -> Option<TransferLimiters> {
+    ACTIVE_LIMITERS.try_with(Clone::clone).ok()
+}
+
 pub(crate) fn capture_transfer_scope() -> Option<TransferScope> {
     let progress = ACTIVE_PROGRESS.try_with(Arc::clone).ok()?;
     let config = current_transfer_config();
     let limiters = ACTIVE_LIMITERS.try_with(Clone::clone).ok();
+    let tracker = super::blocking::capture_tracker();
+    let holds = super::blocking::capture_holds();
     Some(TransferScope {
         config,
         progress,
         limiters,
+        tracker,
+        holds,
     })
 }
 
@@ -129,7 +166,12 @@ pub(crate) async fn scope_captured<F: Future>(
 ) -> F::Output {
     match scope {
         Some(scope) => {
-            scope_transfer_with_limiters(scope.config, scope.progress, scope.limiters, future).await
+            super::blocking::scope_tracker_and_holds(
+                scope.tracker,
+                scope.holds,
+                scope_transfer_with_limiters(scope.config, scope.progress, scope.limiters, future),
+            )
+            .await
         }
         None => future.await,
     }

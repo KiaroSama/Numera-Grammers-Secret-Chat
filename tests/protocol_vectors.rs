@@ -132,8 +132,8 @@ fn burned_official_client_fixture_replays_in_order_with_safe_provenance() {
         );
         assert_eq!(accepted.message_type, expected["type"].as_str().unwrap());
         assert_eq!(accepted.text.as_deref(), expected["text"].as_str());
-        if let Some(t) = accepted.text {
-            delivered_texts.push(t);
+        if let Some(ref t) = accepted.text {
+            delivered_texts.push(t.clone());
         }
     }
 

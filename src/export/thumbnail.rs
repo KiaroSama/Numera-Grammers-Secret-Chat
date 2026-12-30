@@ -5,11 +5,9 @@ use super::{
 };
 use crate::storage_file::open_regular_read;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits};
-#[cfg(unix)]
-use std::io::Write;
 use std::{
     fs,
-    io::{self, Cursor, Read},
+    io::{self, Cursor, Read, Write},
     path::Path,
 };
 
@@ -83,7 +81,6 @@ pub(super) fn decode_image(
     DynamicImage::from_decoder(decoder).ok()
 }
 
-#[cfg(unix)]
 pub(super) fn contained_parent(path: &Path, root: &Path) -> bool {
     path.parent()
         .and_then(|parent| parent.canonicalize().ok())
@@ -91,21 +88,16 @@ pub(super) fn contained_parent(path: &Path, root: &Path) -> bool {
 }
 
 fn write_thumbnail(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut file = crate::storage_file::no_follow_options()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        if let Err(error) = file.write_all(bytes) {
-            drop(file);
-            let _ = fs::remove_file(path);
-            return Err(error);
-        }
-        Ok(())
+    let mut file = crate::storage_file::no_follow_options()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
     }
-    #[cfg(not(unix))]
-    fs::write(path, bytes)
+    Ok(())
 }
 
 /// Returns an empty path and zero dimensions on unreadable, oversized, invalid,
@@ -144,11 +136,9 @@ where
         return empty;
     }
     let source_path = base.join(large_path);
-    #[cfg(unix)]
     let Ok(root) = base.canonicalize() else {
         return empty;
     };
-    #[cfg(unix)]
     if !contained_parent(&source_path, &root) {
         return empty;
     }
@@ -184,13 +174,11 @@ where
     if !safe_relative_path(&thumb) {
         return empty;
     }
-    #[cfg(unix)]
     if fs::symlink_metadata(base.join(&thumb)).is_ok_and(|m| m.file_type().is_symlink()) {
         return empty;
     }
     let result = prepare_relative_path(base, &thumb);
     let destination = base.join(&result);
-    #[cfg(unix)]
     if !contained_parent(&destination, &root) {
         return empty;
     }

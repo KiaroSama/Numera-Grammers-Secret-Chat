@@ -20,7 +20,7 @@ use crate::ingress::{PersistedIngressState, encrypted};
 use crate::storage::{FileStorage, Storage, StoreMode};
 use crate::storage_backend::PersistedStoreSnapshot;
 use crate::storage_file::{
-    MAX_STORE_BYTES, absolute_store_path, atomic_replace, lock_store, read_store,
+    MAX_STORE_BYTES, absolute_store_path, atomic_replace, lock_store, read_private_store,
 };
 use crate::transport::compute_v2_authorization_identity;
 
@@ -351,6 +351,12 @@ fn migrate(
     rebind: impl FnOnce(EncryptedSnapshot<'_>, &str, &str) -> Result<Option<(usize, Vec<u8>)>>,
 ) -> Result<MigrationSummary> {
     let key = Zeroizing::new(key);
+    if crate::storage_file::is_zero_key(&key) {
+        return Err(SecretChatError::ParameterRejected {
+            chat_id: None,
+            reason: "migration key must not be all zeros".into(),
+        });
+    }
     let to_binding = proof.expected_v2_binding()?;
     let old = &proof.legacy_v1_binding;
     if old.len() != 64
@@ -363,7 +369,7 @@ fn migrate(
     }
     let path = absolute_store_path(path).map_err(|_| SecretChatError::StorageRequired)?;
     let _lock = lock_store(&path).map_err(|_| corrupt("store lock is unavailable or invalid"))?;
-    let raw = read_store(&path)
+    let raw = read_private_store(&path)
         .map_err(|_| corrupt("failed to read the store for migration"))?
         .ok_or_else(|| corrupt("cannot migrate a missing store"))?;
     let header_len = magic.len() + NONCE_LEN;

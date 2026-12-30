@@ -53,24 +53,43 @@ pub(super) fn current(owner: u64) -> Option<Application> {
         .flatten()
 }
 pub(crate) fn transition<T>(kind: Kind, chat_id: i32, work: impl FnOnce() -> T) -> T {
-    let flag = CURRENT
+    let saved = CURRENT
         .try_with(|app| {
-            (app.chat_id == chat_id && (app.kind == kind || kind == Kind::Terminal))
-                .then(|| Arc::clone(&app.eligible))
+            (app.chat_id == chat_id && (app.kind == kind || kind == Kind::Terminal)).then(|| {
+                let flag = Arc::clone(&app.eligible);
+                let prev = flag.swap(true, Ordering::AcqRel);
+                (flag, prev)
+            })
         })
         .ok()
         .flatten();
-    if let Some(flag) = &flag {
-        flag.store(true, Ordering::Release);
-    }
-    struct Reset(Option<Arc<AtomicBool>>);
+    struct Reset(Option<(Arc<AtomicBool>, bool)>);
     impl Drop for Reset {
         fn drop(&mut self) {
-            if let Some(flag) = &self.0 {
-                flag.store(false, Ordering::Release);
+            if let Some((flag, prev)) = &self.0 {
+                flag.store(*prev, Ordering::Release);
             }
         }
     }
-    let _reset = Reset(flag);
+    let _reset = Reset(saved);
+    work()
+}
+pub(crate) fn without_eligibility<T>(work: impl FnOnce() -> T) -> T {
+    let saved = CURRENT
+        .try_with(|app| {
+            let flag = Arc::clone(&app.eligible);
+            let prev = flag.swap(false, Ordering::AcqRel);
+            (flag, prev)
+        })
+        .ok();
+    struct Restore(Option<(Arc<AtomicBool>, bool)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some((flag, prev)) = &self.0 {
+                flag.store(*prev, Ordering::Release);
+            }
+        }
+    }
+    let _restore = Restore(saved);
     work()
 }

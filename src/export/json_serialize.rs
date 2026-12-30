@@ -166,7 +166,13 @@ pub fn serialize_text(context: &mut JsonContext, data: &[TextPart], to_objects: 
             continue;
         }
         let additional = match part.kind {
-            TextType::MentionName => ("user_id", part.additional.as_bytes().to_vec()),
+            TextType::MentionName => (
+                "user_id",
+                match part.additional.trim().parse::<i64>() {
+                    Ok(id) => number(id),
+                    Err(_) => serialize_string(&part.additional),
+                },
+            ),
             TextType::CustomEmoji => ("document_id", serialize_string(&part.additional)),
             TextType::Pre => ("language", serialize_string(&part.additional)),
             TextType::TextUrl => ("href", serialize_string(&part.additional)),

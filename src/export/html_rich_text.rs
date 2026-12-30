@@ -27,6 +27,7 @@ pub struct RichHtmlRenderer<'a> {
     pub(crate) message: &'a RichMessage,
     pub(crate) message_id: i64,
     pub(crate) link_active: bool,
+    depth: usize,
     pub(crate) domain: &'a str,
     pub(crate) base: &'a str,
     pub(crate) media: &'a mut dyn RichMediaCallbacks,
@@ -51,6 +52,7 @@ impl<'a> RichHtmlRenderer<'a> {
             message,
             message_id,
             link_active: false,
+            depth: 0,
             domain,
             base,
             media,
@@ -66,7 +68,9 @@ impl<'a> RichHtmlRenderer<'a> {
         self.anchor_occurrences.clear();
         self.text_anchor_ids.clear();
         self.block_anchor_ids.clear();
+        self.depth = 0;
         self.collect_blocks(&self.message.blocks);
+        self.depth = 0;
     }
     fn register_anchor(&mut self, name: &str) -> String {
         let base = format!(
@@ -87,6 +91,10 @@ impl<'a> RichHtmlRenderer<'a> {
         result
     }
     fn collect_text(&mut self, text: &RichText) {
+        if self.depth >= MAX_RICH_DEPTH {
+            return;
+        }
+        self.depth += 1;
         use RichTextType as T;
         match text.r#type {
             T::Anchor => {
@@ -110,12 +118,17 @@ impl<'a> RichHtmlRenderer<'a> {
                 }
             }
         }
+        self.depth -= 1;
     }
     fn collect_caption(&mut self, caption: &RichCaption) {
         self.collect_text(&caption.text);
         self.collect_text(&caption.credit);
     }
     fn collect_blocks(&mut self, blocks: &[RichBlock]) {
+        if self.depth >= MAX_RICH_DEPTH {
+            return;
+        }
+        self.depth += 1;
         for block in blocks {
             use RichBlockKind as K;
             match block.kind {
@@ -181,6 +194,7 @@ impl<'a> RichHtmlRenderer<'a> {
                 _ => {}
             }
         }
+        self.depth -= 1;
     }
     fn fragment_href(&self, target: &str) -> Option<String> {
         if !is_strict_target(target) || !target.starts_with('#') {
@@ -309,7 +323,22 @@ impl<'a> RichHtmlRenderer<'a> {
         result += &self.render_children(text)?;
         Ok(result + &self.context.pop_tag()?)
     }
+    pub(crate) fn with_render_depth<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if self.depth >= MAX_RICH_DEPTH {
+            return Err(ExportError::InvalidRecord);
+        }
+        self.depth += 1;
+        let out = f(self);
+        self.depth -= 1;
+        out
+    }
     pub fn render_text(&mut self, text: &RichText) -> Result<String> {
+        self.with_render_depth(|this| this.render_text_inner(text))
+    }
+    fn render_text_inner(&mut self, text: &RichText) -> Result<String> {
         use RichTextType as T;
         match text.r#type {
             T::Empty => Ok(String::new()),

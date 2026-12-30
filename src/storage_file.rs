@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const MAX_STORE_BYTES: usize = 64 * 1024 * 1024;
 
+pub(crate) fn is_zero_key(key: &[u8; 32]) -> bool {
+    use subtle::ConstantTimeEq;
+    bool::from(key.ct_eq(&[0u8; 32]))
+}
+
 pub(crate) fn absolute_store_path(path: &Path) -> io::Result<PathBuf> {
     if !path.is_absolute() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));

@@ -55,13 +55,27 @@ pub fn format_custom_emoji(emoji: &str, text: &str, base: &str) -> String {
         "<a href=\"\" onclick=\"return ShowNotLoadedEmoji();\">".into()
     } else if emoji == TextPart::UNAVAILABLE_EMOJI {
         "<a href=\"\" onclick=\"return ShowNotAvailableEmoji();\">".into()
+    } else if let Some(safe) = super::html_safe::safe_relative_emoji_href(emoji, base) {
+        format!("<a href = \"{}\">", serialize_string(&safe))
     } else {
-        format!(
-            "<a href = \"{}\">",
-            serialize_string(&format!("{base}{emoji}"))
-        )
+        "<a href=\"\" onclick=\"return ShowNotAvailableEmoji();\">".into()
     };
     format!("{start}{text}</a>")
+}
+fn is_safe_relative_mention_prefix(domain: &str) -> bool {
+    !domain.is_empty()
+        && super::html_safe::is_strict_target(domain)
+        && !domain.starts_with('/')
+        && !domain.contains("//")
+        && !domain.contains([':', '\\', '?', '#', '"', '\'', '<', '>', '%'])
+        && !domain.chars().any(super::html_safe::qt_is_space)
+        && !domain.split('/').any(|seg| seg == "..")
+}
+fn is_safe_relative_mention_token(raw: &str) -> bool {
+    raw.len() >= 2
+        && super::html_safe::is_strict_target(raw)
+        && !raw.contains([':', '/', '\\', '?', '#', '"', '\'', '<', '>', '%'])
+        && !raw.chars().any(super::html_safe::qt_is_space)
 }
 pub fn format_text(data: &[TextPart], domain: &str, base: &str) -> Vec<u8> {
     let mut result = Vec::new();
@@ -71,10 +85,18 @@ pub fn format_text(data: &[TextPart], domain: &str, base: &str) -> Vec<u8> {
         let fragment = match part.kind {
             T::Text | T::Unknown | T::BankCard | T::TonAddress => text,
             T::Mention => {
-                result.extend_from_slice(format!("<a href=\"{domain}").as_bytes());
-                result.extend(byte_mid(&text, 1));
-                result.extend_from_slice(format!("\">{text}</a>").as_bytes());
-                continue;
+                if let Some(href) = super::html_safe::safe_mention_href(&part.text, domain) {
+                    format!("<a href=\"{}\">{text}</a>", serialize_string(&href))
+                } else if is_safe_relative_mention_prefix(domain)
+                    && is_safe_relative_mention_token(&part.text)
+                {
+                    result.extend_from_slice(format!("<a href=\"{domain}").as_bytes());
+                    result.extend(byte_mid(&text, 1));
+                    result.extend_from_slice(format!("\">{text}</a>").as_bytes());
+                    continue;
+                } else {
+                    text
+                }
             }
             T::Hashtag | T::BotCommand | T::Cashtag => {
                 let function = match part.kind {
@@ -94,12 +116,24 @@ pub fn format_text(data: &[TextPart], domain: &str, base: &str) -> Vec<u8> {
                 continue;
             }
             T::Url => format_text_link(&text, &part.text),
-            T::Email => format!("<a href=\"mailto:{text}\">{text}</a>"),
+            T::Email => {
+                if let Some(href) = super::html_safe::safe_email_href(&part.text) {
+                    format!("<a href=\"{}\">{text}</a>", serialize_string(&href))
+                } else {
+                    text
+                }
+            }
             T::TextUrl => format_text_link(&text, &part.additional),
             T::MentionName => {
                 format!("<a href=\"\" onclick=\"return ShowMentionName()\">{text}</a>")
             }
-            T::Phone => format!("<a href=\"tel:{text}\">{text}</a>"),
+            T::Phone => {
+                if let Some(href) = super::html_safe::safe_phone_href(&part.text) {
+                    format!("<a href=\"{}\">{text}</a>", serialize_string(&href))
+                } else {
+                    text
+                }
+            }
             T::Spoiler => format!(
                 "<span class=\"spoiler hidden\" onclick=\"ShowSpoiler(this)\"><span aria-hidden=\"true\">{text}</span></span>"
             ),

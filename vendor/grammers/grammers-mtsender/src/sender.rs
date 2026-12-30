@@ -45,8 +45,7 @@ pub(crate) fn generate_random_id() -> i64 {
     while LAST_ID.load(Ordering::SeqCst) == 0 {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .expect("system time is before epoch")
-            .as_nanos() as i64;
+            .map_or(1i64, |d| (d.as_nanos() as i64).max(1));
 
         if LAST_ID
             .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst)

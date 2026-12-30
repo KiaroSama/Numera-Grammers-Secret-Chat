@@ -129,21 +129,29 @@ pub fn accept(chat: &mut Chat, envelope: Envelope) -> Result<Accepted> {
         }
         return Ok(result);
     }
-    let mut current = Some(envelope);
-    while let Some(envelope) = current {
-        let wrapper = crate::framing::unwrap(&envelope.body)?;
-        check_order(chat, &wrapper)?;
-        chat.peer_in_seq_no = wrapper.in_seq_no / 2;
-        chat.wrapper_layer = wrapper.layer;
-        let sequence = chat.in_seq_no;
-        chat.in_seq_no = chat
-            .in_seq_no
+    // Validate every queued frame in the contiguous chain before mutating chat state.
+    let mut probe_in = chat.in_seq_no;
+    let mut staged: Vec<(i32, Envelope, crate::types::DecryptedMessageLayer)> = Vec::new();
+    let mut next_env = Some(envelope);
+    while let Some(env) = next_env {
+        let w = crate::framing::unwrap(&env.body)?;
+        check_order(chat, &w)?;
+        let next_in = probe_in
             .checked_add(1)
             .filter(|n| *n <= MAX_SEQUENCE_COUNT)
             .ok_or(Error::Sequence)?;
-        result.ready.push((sequence, envelope));
-        current = chat.gaps.remove(&chat.in_seq_no);
+        let seq = probe_in;
+        probe_in = next_in;
+        staged.push((seq, env, w));
+        next_env = chat.gaps.get(&probe_in).cloned();
+    }
+    for (sequence, envelope, wrapper) in staged {
+        chat.peer_in_seq_no = wrapper.in_seq_no / 2;
+        chat.wrapper_layer = wrapper.layer;
+        chat.in_seq_no = sequence + 1;
+        chat.gaps.remove(&chat.in_seq_no);
         chat.gap_key_fingerprints.remove(&chat.in_seq_no);
+        result.ready.push((sequence, envelope));
     }
     if chat.gaps.is_empty() {
         chat.gap_end = None;
