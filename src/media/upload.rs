@@ -319,4 +319,40 @@ mod tests {
         assert_eq!((p1, b1.len()), (1, 137));
         assert_eq!(state.checksum.finalize(), expected_md5);
     }
+
+    #[tokio::test]
+    async fn upload_rejects_denied_guard_and_dropped_client() {
+        use grammers_session::storages::MemorySession;
+        let grammers_mtsender::SenderPool { handle, .. } =
+            grammers_mtsender::SenderPool::new(Arc::new(MemorySession::default()), 123);
+        let client = Client::new(handle);
+        let key = FileKey::generate().unwrap();
+        let mut source = crate::media::FileSource::Bytes {
+            data: vec![0xab; 64],
+            name: "test.bin".into(),
+        }
+        .open()
+        .unwrap();
+        let denied: TransferGuard = Arc::new(|| Err(Error::Authorization));
+        assert_eq!(
+            upload(&client, &mut source, &key, denied)
+                .await
+                .unwrap_err(),
+            Error::Authorization
+        );
+        let cfg = super::super::TransferConfig {
+            part_retries: 0,
+            max_flood_wait_seconds: 0,
+            ..Default::default()
+        };
+        let ok_guard: TransferGuard = Arc::new(|| Ok(()));
+        let err = super::super::config::scope_transfer(
+            cfg,
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            upload(&client, &mut source, &key, ok_guard),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, Error::Transport);
+    }
 }

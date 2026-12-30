@@ -248,3 +248,7 @@ pub(super) fn inspect(body: &[u8]) -> Result<Request> {
     }
     Err(Error::IngressUnavailable)
 }
+
+#[cfg(test)]
+#[path = "requests_tests.rs"]
+mod tests;

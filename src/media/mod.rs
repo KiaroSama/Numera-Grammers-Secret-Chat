@@ -24,6 +24,8 @@ pub(crate) use audio::apply_audio_metadata;
 pub use audio::{AudioMetadata, sniff_audio_metadata, sniff_audio_metadata_reader};
 pub use config::TransferConfig;
 pub use config::note_transfer_progress;
+#[cfg(test)]
+pub(crate) use config::scope_transfer;
 pub(crate) use config::{
     TransferLimiters, capture_transfer_scope, current_transfer_config,
     current_upload_part_semaphore, scope_captured, scope_transfer_with_limiters,

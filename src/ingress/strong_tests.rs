@@ -646,3 +646,75 @@ fn plain_and_volatile_storage_are_rejected_at_rust_type_boundary() {
         assert!(diagnostic.contains(backend));
     }
 }
+
+#[tokio::test]
+async fn strong_manager_v110_facade_coverage() {
+    let f = started().await;
+    let diag = f.manager.ingress_diagnostics().unwrap();
+    assert_eq!(diag.batch_count, 0);
+    assert!(f.manager.retire_paused_chat_ingress(999).is_err());
+    assert!(
+        f.manager
+            .send_message_with_options(999, "hi", crate::manager::SendMessageOptions::default())
+            .await
+            .is_err()
+    );
+    assert!(
+        f.manager
+            .send_files_batch_settled(999, Vec::new())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        f.manager
+            .save_files_concurrent_settled(Vec::new())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        f.manager
+            .send_geo_point_with_options(
+                999,
+                35.0,
+                51.0,
+                crate::manager::InlineMediaOptions::default(),
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        f.manager
+            .send_venue_with_options(
+                999,
+                crate::manager::Venue {
+                    lat: 35.0,
+                    long: 51.0,
+                    title: "T".into(),
+                    address: "A".into(),
+                    provider: "p".into(),
+                    venue_id: "v".into(),
+                },
+                crate::manager::InlineMediaOptions::default(),
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        f.manager
+            .send_contact_with_options(
+                999,
+                "+15550001111",
+                "Ada",
+                "Lovelace",
+                0,
+                crate::manager::InlineMediaOptions::default(),
+            )
+            .await
+            .is_err()
+    );
+    assert!(f.manager.read_history_up_to(999, 10).await.is_err());
+    assert!(f.manager.set_encrypted_typing(999, true).await.is_err());
+    f.manager.stop().await.unwrap();
+}

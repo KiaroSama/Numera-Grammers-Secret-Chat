@@ -503,7 +503,7 @@ impl Downloadable for EncryptedFileRef {
     }
 }
 
-fn input_upload(
+pub(super) fn input_upload(
     file: EncryptedFileUpload,
 ) -> Result<tl::enums::InputEncryptedFile, SecretChatError> {
     let EncryptedFileUpload {
@@ -599,7 +599,7 @@ async fn upload_part_guarded(args: UploadPartArgs<'_>, part: usize) -> Result<()
     Ok(())
 }
 
-fn check_file_size(size: u64) -> Result<usize, SecretChatError> {
+pub(super) fn check_file_size(size: u64) -> Result<usize, SecretChatError> {
     if size == 0 || size > MAX_FILE_BYTES || !size.is_multiple_of(16) {
         return Err(rejected(None, "invalid encrypted file size"));
     }

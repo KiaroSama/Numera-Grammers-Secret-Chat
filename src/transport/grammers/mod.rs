@@ -398,3 +398,7 @@ mod eviction_tests {
         assert!(!same_key_snapshot((2, tag), (2, flipped)));
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod extra_tests;
