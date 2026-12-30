@@ -1,4 +1,4 @@
-//! Best-effort Android-safe inline thumbnails under `desktop-export`.
+//! Best-effort Android-safe inline thumbnails under `auto-thumbs` (pure-Rust `image`).
 //! Official Telegram Android (`DrKLO/Telegram` `SecretChatHelper.java`) drops
 //! `DecryptedMessageMediaPhoto` cached thumbnails above `6000` bytes or `100x100`,
 //! and other encrypted media thumbnails above `20000` bytes or `320x320`.

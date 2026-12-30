@@ -9,6 +9,7 @@ pub struct SendMessageOptions {
     pub reply_to_random_id: Option<i64>,
     pub ttl: Option<i32>,
     pub silent: bool,
+    pub no_webpage: bool,
 }
 
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
@@ -207,6 +208,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             reply_to_random_id,
             ttl,
             silent,
+            no_webpage,
         } = options;
         if ttl.is_some_and(|value| value < 0) {
             return Err(Error::MediaField { field: "ttl" });
@@ -247,10 +249,13 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     p.send_message_with_options(
                         id,
                         text,
-                        (!entities.is_empty()).then_some(entities),
-                        reply_to_random_id,
-                        ttl,
-                        silent,
+                        crate::protocol::TextSendOptions {
+                            entities: (!entities.is_empty()).then_some(entities),
+                            reply_to: reply_to_random_id,
+                            ttl,
+                            silent,
+                            no_webpage,
+                        },
                     )
                 })?;
                 let random_id = effect.outgoing.random_id;
@@ -361,6 +366,33 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 .into(),
             )
             .await
+        })
+        .await
+    }
+    /// Advance Telegram's server-level encrypted read cursor without modifying sequence state.
+    pub async fn read_history_up_to(&self, id: i32, max_date: i32) -> Result<()> {
+        if max_date < 0 {
+            return Err(Error::MediaField { field: "max_date" });
+        }
+        self.with_operation(Some(id), runtime::WorkKind::Ordinary, async {
+            self.ensure_binding().await?;
+            let chat = self.sendable(id)?;
+            self.inner
+                .transport
+                .read_encrypted_history(id, chat.access_hash, max_date)
+                .await
+        })
+        .await
+    }
+    /// Send Telegram's server-level encrypted typing indicator without modifying sequence state.
+    pub async fn set_encrypted_typing(&self, id: i32, typing: bool) -> Result<()> {
+        self.with_operation(Some(id), runtime::WorkKind::Ordinary, async {
+            self.ensure_binding().await?;
+            let chat = self.sendable(id)?;
+            self.inner
+                .transport
+                .set_encrypted_typing(id, chat.access_hash, typing)
+                .await
         })
         .await
     }

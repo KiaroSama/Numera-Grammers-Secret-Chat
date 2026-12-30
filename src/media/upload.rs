@@ -69,6 +69,11 @@ pub(super) async fn upload(
     let mut random = [0; 8];
     getrandom::fill(&mut random).map_err(|_| Error::Randomness)?;
     let id = i64::from_le_bytes(random);
+    let tracker = super::progress::ProgressTracker::new(
+        super::progress::TransferDirection::Upload,
+        size as u64,
+        total as usize,
+    );
     let mut state = ReadState {
         reader,
         remaining: size,
@@ -79,6 +84,7 @@ pub(super) async fn upload(
     // Dispatch part 0 sequentially first so an authorization/binding change on
     // the initial RPC aborts before fanning out concurrent workers.
     if let Some((part, bytes)) = state.next_part(&guard, big).await? {
+        let part_len = bytes.len();
         send_one_part(
             client,
             &guard,
@@ -92,6 +98,7 @@ pub(super) async fn upload(
             },
         )
         .await?;
+        tracker.record(part_len);
     }
 
     let md5_digest = if total > 1 {
@@ -134,6 +141,7 @@ pub(super) async fn upload(
             let rx = Arc::clone(&rx);
             let guard = Arc::clone(&guard);
             let scope = transfer_scope.clone();
+            let tracker = tracker.clone_handle();
             set.spawn(scope_captured(scope, async move {
                 loop {
                     let next = {
@@ -144,6 +152,7 @@ pub(super) async fn upload(
                         return Ok::<(), Error>(());
                     };
                     let (part, bytes) = item?;
+                    let part_len = bytes.len();
                     send_one_part(
                         &client,
                         &guard,
@@ -157,6 +166,7 @@ pub(super) async fn upload(
                         },
                     )
                     .await?;
+                    tracker.record(part_len);
                 }
             }));
         }

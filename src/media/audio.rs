@@ -1,5 +1,7 @@
 //! Pure-Rust bounded audio metadata and embedded cover-art sniffing
 //! (ID3v2.2/2.3/2.4, MP3 Xing/Info/VBRI/CBR duration, FLAC, and MP4/M4A fallback).
+#[path = "audio_containers.rs"]
+mod audio_containers;
 #[path = "audio_flac.rs"]
 mod audio_flac;
 #[path = "audio_mpeg.rs"]
@@ -117,12 +119,9 @@ fn sniff_audio_metadata_with_want<R: Read + Seek + ?Sized>(
     if head_len >= 4 && &head[..4] == b"fLaC" {
         parse_flac(reader, start, file_size, want, &mut out);
     } else if head_len >= 8 && &head[4..8] == b"ftyp" {
-        if want.duration {
-            let _ = reader.seek(SeekFrom::Start(start));
-            if let Some(mp4) = super::mp4::sniff_mp4_metadata_reader(reader, file_size) {
-                out.duration = mp4.duration;
-            }
-        }
+        audio_containers::parse_m4a(reader, start, file_size, want, &mut out);
+    } else if head_len >= 4 && &head[..4] == b"OggS" {
+        audio_containers::parse_ogg_audio(reader, start, file_size, want, &mut out);
     } else {
         if head_len == 10 && &head[..3] == b"ID3" {
             let major = head[3];
@@ -174,9 +173,9 @@ pub(crate) fn apply_audio_metadata<R: Read + Seek + ?Sized>(
     let need_duration = metadata.duration.is_none_or(|d| d == 0);
     let need_title = metadata.title.is_none();
     let need_performer = metadata.performer.is_none();
-    #[cfg(feature = "desktop-export")]
+    #[cfg(feature = "auto-thumbs")]
     let need_thumb = metadata.thumbnail.is_none();
-    #[cfg(not(feature = "desktop-export"))]
+    #[cfg(not(feature = "auto-thumbs"))]
     let need_thumb = false;
     if !need_duration && !need_title && !need_performer && !need_thumb {
         return;
@@ -200,7 +199,7 @@ pub(crate) fn apply_audio_metadata<R: Read + Seek + ?Sized>(
     if need_performer && let Some(p) = info.performer.take() {
         metadata.performer = Some(p);
     }
-    #[cfg(feature = "desktop-export")]
+    #[cfg(feature = "auto-thumbs")]
     if need_thumb && let Some(cover) = info.cover_art.take() {
         super::thumb::auto_media_thumbnail(&cover, metadata);
     }

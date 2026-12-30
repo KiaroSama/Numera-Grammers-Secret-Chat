@@ -23,6 +23,24 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 };
                 (id, self.receive(id, bytes, file, date).await)
             }
+            tl::enums::Update::EncryptedMessagesRead(update) => {
+                if self.sendable(update.chat_id).is_ok() {
+                    self.emit(Event::MessagesRead {
+                        chat_id: update.chat_id,
+                        max_date: update.max_date,
+                        date: update.date,
+                    });
+                }
+                return;
+            }
+            tl::enums::Update::EncryptedChatTyping(update) => {
+                if self.sendable(update.chat_id).is_ok() {
+                    self.emit(Event::PeerTyping {
+                        chat_id: update.chat_id,
+                    });
+                }
+                return;
+            }
             _ => return,
         };
         if result.is_err() {

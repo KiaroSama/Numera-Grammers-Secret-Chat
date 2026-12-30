@@ -403,4 +403,36 @@ impl Transport for GrammersTransport {
             Ok(std::mem::take(&mut *bytes))
         })
     }
+    fn read_encrypted_history(
+        &self,
+        chat_id: i32,
+        access_hash: i64,
+        max_date: i32,
+    ) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.checked_rpc(&tl::functions::messages::ReadEncryptedHistory {
+                peer: peer(chat_id, access_hash),
+                max_date,
+            })
+            .await
+            .map(|_| ())
+            .map_err(|_| Error::Transport)
+        })
+    }
+    fn set_encrypted_typing(
+        &self,
+        chat_id: i32,
+        access_hash: i64,
+        typing: bool,
+    ) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.checked_rpc(&tl::functions::messages::SetEncryptedTyping {
+                peer: peer(chat_id, access_hash),
+                typing,
+            })
+            .await
+            .map(|_| ())
+            .map_err(|_| Error::Transport)
+        })
+    }
 }

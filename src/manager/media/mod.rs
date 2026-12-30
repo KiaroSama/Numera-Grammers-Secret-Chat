@@ -1,4 +1,5 @@
 mod batch;
+mod batch_settled;
 mod external;
 mod prepare;
 use super::*;
@@ -13,6 +14,7 @@ use crate::{
     types,
 };
 pub use batch::BatchFileItem;
+pub use external::{ForwardFileOptions, InlineMediaOptions, Venue};
 use external::{media_name, strip_keys};
 use prepare::options_payload_charge;
 use serde_json::{Value, json};
@@ -26,6 +28,10 @@ pub struct SendFileOptions {
     pub reply_to: Option<i64>,
     pub grouped_id: Option<i64>,
     pub metadata: Metadata,
+    pub ttl: Option<i32>,
+    pub entities: Option<Vec<grammers_tl_types::enums::MessageEntity>>,
+    pub silent: bool,
+    pub no_webpage: bool,
 }
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
     /// Validate kind/metadata before encryption/upload, retaining call order per chat.
@@ -36,6 +42,9 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         options: SendFileOptions,
     ) -> Result<i64> {
         let is_path_source = matches!(source, FileSource::Path { .. });
+        if options.ttl.is_some_and(|t| t < 0) {
+            return Err(Error::MediaField { field: "ttl" });
+        }
         self.with_file_timeout_operation(Some(id), runtime::WorkKind::File, 0, async {
             self.sendable(id)?;
             let known_source = match &source {
@@ -95,25 +104,28 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             self.retry_pending_locked(id).await?;
             self.rekey_if_due(id, witness.0).await?;
             let chat = self.sendable(id)?;
+            let layer = crate::framing::outgoing_layer(chat.capability_layer);
+            let entities =
+                prepare::convert_caption_entities(options.entities, &options.caption, kind, layer)?;
             let media = document_media(crate::media::DocumentMediaInput {
                 kind,
                 name: &source.name,
                 mime: &mime,
                 size: source.size,
-                layer: crate::framing::outgoing_layer(chat.capability_layer),
+                layer,
                 key: &key,
                 caption: &options.caption,
                 metadata: &metadata,
             })?;
             let random_id = crate::crypto::random_id()?;
             let message = types::DecryptedMessage {
-                no_webpage: false,
-                silent: false,
+                no_webpage: options.no_webpage,
+                silent: options.silent,
                 random_id,
-                ttl: chat.ttl,
+                ttl: options.ttl.unwrap_or(chat.ttl),
                 message: options.caption,
                 media: Some(media),
-                entities: None,
+                entities,
                 via_bot_name: None,
                 reply_to_random_id: options.reply_to,
                 grouped_id: options.grouped_id,
@@ -142,13 +154,40 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         caption: &str,
         reply_to: Option<i64>,
     ) -> Result<i64> {
+        self.forward_file_with_options(
+            id,
+            reference,
+            ForwardFileOptions {
+                caption: caption.into(),
+                reply_to,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+    /// Reuse a validated server file with per-message TTL, formatted entities, and silent flags.
+    pub async fn forward_file_with_options(
+        &self,
+        id: i32,
+        reference: &MediaReference,
+        options: ForwardFileOptions,
+    ) -> Result<i64> {
+        if options.ttl.is_some_and(|t| t < 0) {
+            return Err(Error::MediaField { field: "ttl" });
+        }
+        let entities_bytes = options.entities.as_ref().map_or(0, |v| {
+            v.iter()
+                .map(|e| grammers_tl_types::Serializable::to_bytes(e).len())
+                .sum::<usize>()
+        });
         self.with_payload_operation(
             Some(id),
             runtime::WorkKind::File,
             reference
                 .media_bytes()
                 .len()
-                .saturating_add(caption.len())
+                .saturating_add(options.caption.len())
+                .saturating_add(entities_bytes)
                 .saturating_add(256),
             async {
                 self.ensure_binding().await?;
@@ -167,23 +206,33 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 self.retry_pending_locked(id).await?;
                 self.rekey_if_due(id, witness.0).await?;
                 let chat = self.sendable(id)?;
-                let media = forwarded_media(
-                    reference,
-                    crate::framing::outgoing_layer(chat.capability_layer),
-                    caption,
-                )?;
+                let layer = crate::framing::outgoing_layer(chat.capability_layer);
+                let entities = if let Some(raw) = options.entities {
+                    if !raw.is_empty() && options.caption.is_empty() {
+                        return Err(Error::MediaField { field: "entities" });
+                    }
+                    let converted = if layer >= 45 {
+                        crate::entities::convert(raw, layer)
+                    } else {
+                        Vec::new()
+                    };
+                    (!converted.is_empty()).then_some(converted)
+                } else {
+                    None
+                };
+                let media = forwarded_media(reference, layer, &options.caption)?;
                 let random_id = crate::crypto::random_id()?;
                 let message = types::DecryptedMessage {
-                    no_webpage: false,
-                    silent: false,
+                    no_webpage: options.no_webpage,
+                    silent: options.silent,
                     random_id,
-                    ttl: chat.ttl,
-                    message: caption.into(),
+                    ttl: options.ttl.unwrap_or(chat.ttl),
+                    message: options.caption,
                     media: Some(media),
-                    entities: None,
+                    entities,
                     via_bot_name: None,
-                    reply_to_random_id: reply_to,
-                    grouped_id: None,
+                    reply_to_random_id: options.reply_to,
+                    grouped_id: options.grouped_id,
                 };
                 let effect = self.protocol(|p| {
                     p.prepare_message(

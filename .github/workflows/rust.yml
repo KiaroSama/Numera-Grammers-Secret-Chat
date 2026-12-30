@@ -485,6 +485,16 @@ jobs:
             printf '%s\n' 'Unexpected dependency in the headless target graph' >&2
             exit 1
           fi
+      - name: Check pure-Rust auto-thumbs target graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked --no-default-features --features auto-thumbs --lib
+          tree=$(cargo tree --locked --no-default-features --features auto-thumbs -e normal,no-proc-macro --prefix none --format '{p}')
+          if grep -E '^(mozjpeg-sys|mozjpeg|syn|quote|roxmltree) v' <<< "$tree"; then
+            printf '%s\n' 'Unexpected C or tool dependency in auto-thumbs target graph' >&2
+            exit 1
+          fi
 
   coverage:
     name: Library coverage gate (>85%)

@@ -55,6 +55,14 @@ state. Operations verify stored revisions before replacing snapshots. Startup
 replay isolates closed, unknown, and not-ready chats and reports per-chat receive
 errors; a storage failure may still fail the operation itself.
 
+Ledger format v2 encodes binary fields as compact base64 strings while continuing
+to read v1 hex ledgers without data loss. Call `ingress_diagnostics()` to inspect
+structural ledger pressure by chat, `DurableIngress::compact_applied_batches()`
+to strip already-applied updates without dropping deferred rows, and
+`retire_paused_chat_ingress(chat_id)` (paused chats only) to atomically mark a
+chat non-resumable and retire its deferred rows. See
+[ADR 0010](adr/0010-durable-ingress-v2-compaction.md).
+
 Encrypted files require explicit absolute paths, private parent directories,
 exclusive staging, cooperative lockfiles, and caller-owned key custody. If a
 mandatory closure occurs while storage is unavailable, RAM remains closed, but

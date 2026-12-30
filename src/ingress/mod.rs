@@ -1,14 +1,17 @@
 //! Durable receipt before authorization-wide queue acknowledgement.
 pub(crate) mod application;
+mod compaction;
 mod controller;
 mod coordinator;
 pub mod encrypted;
 mod hooks;
 mod ledger;
+mod ledger_v2;
 pub(crate) mod rate_limit;
 mod requests;
 mod shared;
 
+pub use compaction::IngressDiagnostics;
 pub use controller::DurableIngressController;
 pub use coordinator::DurableIngress;
 pub use encrypted::EncryptedIngressStorage;
@@ -19,6 +22,8 @@ pub use shared::IngressProtocolStorage;
 mod attachment_tests;
 #[cfg(test)]
 mod bootstrap_tests;
+#[cfg(test)]
+mod compaction_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]

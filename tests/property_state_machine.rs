@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! This suite owns a synthetic corpus with deterministic fixture keys and no account material.
 //! `GRAMMERS_PROP_SEED` selects one decimal or 0x-prefixed seed. The default corpus
 //! runs at most 35 transitions per seed, with a CI runtime target below two seconds.

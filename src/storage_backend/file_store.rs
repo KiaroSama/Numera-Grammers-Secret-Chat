@@ -10,6 +10,10 @@ use crate::storage_file;
 
 use super::*;
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use storage::EncryptedFileStorage instead; scheduled for removal in v2.0"
+)]
 pub struct FileStorage {
     path: PathBuf,
     account_binding: String,
@@ -266,6 +270,10 @@ impl SecretChatStore for FileStorage {
 
 /// An account-bound file with its own authenticated format and private-file checks on Unix.
 /// On Windows the caller must provide a private directory ACL.
+#[deprecated(
+    since = "1.1.0",
+    note = "Use custody::ProtectedFileStorage instead; scheduled for removal in v2.0"
+)]
 pub struct ProtectedFileStorage(FileStorage);
 
 impl ProtectedFileStorage {

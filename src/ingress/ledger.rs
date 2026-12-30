@@ -140,15 +140,22 @@ pub struct IngressBatch {
     pub id: u64,
     pub identity: String,
     pub kind: ReceiptKind,
+    #[serde(with = "super::ledger_v2::record")]
     pub envelope: SecretRecord,
+    #[serde(with = "super::ledger_v2::record")]
     pub request: SecretRecord,
+    #[serde(with = "super::ledger_v2::record")]
     pub before: SecretRecord,
+    #[serde(with = "super::ledger_v2::record")]
     pub after: SecretRecord,
+    #[serde(with = "super::ledger_v2::record")]
     pub output: SecretRecord,
     pub cursor: usize,
     #[serde(deserialize_with = "crate::storage::strict::deserialize_unique_set")]
     pub applied: BTreeSet<usize>,
     pub created_ms: u64,
+    #[serde(default)]
+    pub compacted: bool,
     #[serde(skip)]
     validated_output_len: Option<usize>,
 }
@@ -156,11 +163,15 @@ impl IngressBatch {
     pub fn updates(&self) -> Result<UpdateAndPeers> {
         durable::decode_output(self.output.as_bytes()).map_err(|_| Error::InvalidState)
     }
+    pub(super) fn set_cached_output_len(&mut self, len: usize) {
+        self.validated_output_len = Some(len);
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputReceipt {
     id: u64,
+    #[serde(with = "super::ledger_v2::record")]
     envelope: SecretRecord,
     created_ms: u64,
     #[serde(skip)]
@@ -170,6 +181,7 @@ struct InputReceipt {
 #[serde(deny_unknown_fields)]
 pub(super) struct Ledger {
     version: u32,
+    #[serde(with = "super::ledger_v2::opt_record")]
     pub checkpoint: Option<SecretRecord>,
     #[serde(default)]
     receipt_frontier: Option<i32>,
@@ -182,7 +194,7 @@ pub(super) struct Ledger {
 impl Default for Ledger {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             checkpoint: None,
             receipt_frontier: None,
             next_id: 1,
@@ -204,6 +216,9 @@ fn reject(check: &'static str, error: Error) -> Error {
     error
 }
 impl Ledger {
+    pub(super) fn inputs_len(&self) -> usize {
+        self.inputs.len()
+    }
     pub(super) fn has_inputs(&self) -> bool {
         !self.inputs.is_empty()
     }
@@ -320,7 +335,7 @@ impl Ledger {
     }
     pub fn encode_validated(&self, limits: &IngressLimits) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         limits.validate()?;
-        if self.version != 1 || self.next_id == 0 {
+        if !matches!(self.version, 1 | 2) || self.next_id == 0 {
             return Err(reject("validate_header", Error::InvalidState));
         }
         if let Some(checkpoint) = &self.checkpoint {
@@ -376,10 +391,12 @@ impl Ledger {
             let count = if let Some(cached_count) = batch.validated_output_len {
                 cached_count
             } else {
-                MessageBoxes::from_durable_checkpoint(batch.before.as_bytes())
-                    .map_err(|_| reject("validate_batch_before", Error::InvalidState))?;
-                MessageBoxes::from_durable_checkpoint(batch.after.as_bytes())
-                    .map_err(|_| reject("validate_batch_after", Error::InvalidState))?;
+                if !batch.compacted {
+                    MessageBoxes::from_durable_checkpoint(batch.before.as_bytes())
+                        .map_err(|_| reject("validate_batch_before", Error::InvalidState))?;
+                    MessageBoxes::from_durable_checkpoint(batch.after.as_bytes())
+                        .map_err(|_| reject("validate_batch_after", Error::InvalidState))?;
+                }
                 batch
                     .updates()
                     .map_err(|e| reject("validate_batch_output", e))?
@@ -397,9 +414,14 @@ impl Ledger {
         if self.batches.len() + self.inputs.len() > limits.records {
             return Err(Error::Capacity);
         }
-        let encoded = zeroize::Zeroizing::new(
-            serde_json::to_vec(self).map_err(|_| reject("validate_encode", Error::InvalidState))?,
-        );
+        let encoded = {
+            let mut normalized = self.clone();
+            normalized.version = 2;
+            zeroize::Zeroizing::new(
+                serde_json::to_vec(&normalized)
+                    .map_err(|_| reject("validate_encode", Error::InvalidState))?,
+            )
+        };
         if encoded.len() > limits.bytes {
             return Err(Error::Capacity);
         }
@@ -547,7 +569,7 @@ impl Ledger {
         } else {
             None
         };
-        let identity = identity(kind, envelope, request);
+        let identity = super::ledger_v2::identity(kind, envelope, request);
         if kind == ReceiptKind::ChannelDifference && !has_secret_updates(output) {
             self.receipt_frontier = Some(next_qts);
             self.checkpoint = Some(SecretRecord::new(after.to_vec()));
@@ -621,6 +643,7 @@ impl Ledger {
             applied: BTreeSet::new(),
             created_ms: original_age
                 .map_or_else(|| input.map_or_else(now, |row| Ok(row.created_ms)), Ok)?,
+            compacted: false,
             validated_output_len: Some(output.0.len()),
         });
         self.receipt_frontier = Some(next.session_state().qts);
@@ -662,17 +685,4 @@ impl Ledger {
         self.batches = remaining;
         Ok(())
     }
-}
-fn identity(kind: ReceiptKind, envelope: &[u8], request: &[u8]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(b"kiaro-ingress-receipt-v1\0");
-    hash.update([match kind {
-        ReceiptKind::Live => 0,
-        ReceiptKind::Difference => 1,
-        ReceiptKind::ChannelDifference => 2,
-    }]);
-    hash.update((request.len() as u64).to_le_bytes());
-    hash.update(request);
-    hash.update(envelope);
-    hex::encode(hash.finalize())
 }

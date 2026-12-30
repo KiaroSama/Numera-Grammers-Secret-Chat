@@ -1,5 +1,31 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.1.0
+
+`v1.1.0` adds backward-compatible capabilities across media, events, batch transfers, ingress durability, and pure-Rust audio sniffing, and begins soft deprecation of the legacy `runtime_modes::*` / `storage_backend::*` compatibility stack (scheduled for removal in `v2.0.0`):
+
+- **Per-message media and inline send options:** `SendFileOptions` gains `ttl`, `entities`, `silent`, and `no_webpage`; `SendMessageOptions` gains `no_webpage` (all `Default`-initialized so callers using `..Default::default()` stay source-compatible). New `forward_file_with_options`, `send_external_document_with_options`, `send_geo_point_with_options`, `send_venue_with_options` (with `Venue`), and `send_contact_with_options` exist on both `SecretChatManager` and `StrongSecretChatManager`; existing positional methods keep delegating to defaults.
+- **Server-level read and typing events:** `Transport` gains default `read_encrypted_history` and `set_encrypted_typing` methods (overridden by `GrammersTransport`). `Event` gains `MessagesRead` and `PeerTyping` (match exhaustively or add a wildcard arm). `SecretChatManager` and `StrongSecretChatManager` gain `read_history_up_to` and `set_encrypted_typing`.
+- **Pure-Rust `auto-thumbs` and `ThumbnailProvider`:** `auto-thumbs` (`dep:image` only, zero C `mozjpeg`) is now decoupled from `desktop-export`. `Options::thumbnail_provider` lets hosts supply validated inline JPEG thumbnails (`<= 20,000 B`, `1..=320px`) for video, video-note, and animation uploads inside `blocking::spawn`.
+- **Settled batch helpers and progress observer:** `send_files_batch_settled` and `save_files_concurrent_settled` return aligned `Vec<Result<...>>` without aborting healthy siblings on per-item errors. `media::scope_transfer_progress` emits numeric, non-secret `TransferProgress` snapshots across single-file, batch, and multi-worker transfers.
+- **`DurableIngress` v2 and paused-chat retirement:** Inner ledger records write compact base64 v2 JSON while transparently reading v1 hex ledgers. `ingress_diagnostics()`, `DurableIngress::compact_applied_batches()`, and `StrongSecretChatManager::retire_paused_chat_ingress(chat_id)` (paused chats only; atomically marks non-resumable and retires deferred rows) prevent stalled accounts. See [ADR 0010](adr/0010-durable-ingress-v2-compaction.md).
+- **M4A `ilst` and Ogg Opus/Vorbis audio sniffing:** `MediaKind::Audio` now extracts `title`, `performer`, `duration`, and optional front cover art from M4A `moov/udta/meta/ilst` (`©nam`, `©ART`, `covr`) and multi-page Ogg Opus/Vorbis (`OpusTags` / `\x03vorbis` + `METADATA_BLOCK_PICTURE`) in addition to ID3v2 and FLAC.
+
+### Legacy stack migration table (`runtime_modes` / `storage_backend` -> canonical stack)
+
+| Legacy API (deprecated in `v1.1.0`, removed in `v2.0.0`) | Canonical replacement |
+| --- | --- |
+| `runtime_modes::PersistentSecretChatManager` | `manager::SecretChatManager` + `storage::EncryptedFileStorage` |
+| `runtime_modes::BoundedSecretChatManager` | `manager::SecretChatManager` + `custody::CustodyStorage` |
+| `runtime_modes::TransientSecretChatManager` | `manager::SecretChatManager` + `custody::TransientStorage` |
+| `runtime_modes::StrongSecretChatManager` | `manager::StrongSecretChatManager` + `ingress::DurableIngress` |
+| `storage_backend::SecretChatStore` | `storage::Storage` |
+| `storage_backend::MemoryStorage` | `storage::MemoryStorage` |
+| `storage_backend::FileStorage` | `storage::EncryptedFileStorage` |
+| `storage_backend::ProtectedFileStorage` | `custody::ProtectedFileStorage` |
+
+See [ADR 0011](adr/0011-single-canonical-manager-stack.md) and [ADR 0012](adr/0012-distribution-and-crates-io-strategy.md).
+
 ## Upgrading to v1.0.3
 
 `v1.0.3` is 100% backward-compatible with `v1.0.2` (additive `AudioMetadata`, `sniff_audio_metadata`, and `sniff_audio_metadata_reader` exports only; no breaking API or storage changes). Production `WorkKind::File` transfers now share a manager-wide `TransferLimiters` activity counter and scale `stall_window` (`operation_seconds >= 5.0`) up to `60s` so slow links running `send_files_batch` do not falsely abort healthy files; stall aborts emit a cold zero-secret `tracing::warn!(reason = "stall_window", ...)`. Direct `MediaKind::Audio` sends in both `send_file` and `send_files_batch` auto-populate omitted or zero `title`, `performer`, `duration`, and (under `desktop-export`) embedded album cover art (`<= 320px`, `<= 20,000 B` JPEG) from ID3v2.2/2.3/2.4, MP3 Xing/Info/VBRI/CBR, and FLAC headers, with MP4/M4A `moov/mvhd` duration fallback.

@@ -184,12 +184,19 @@ pub(crate) async fn download_file_guarded(
     let absolute = std::path::absolute(path).map_err(|_| Error::Storage)?;
 
     let active_dc = Arc::new(AtomicI32::new(reference.dc_id));
+    let tracker = super::progress::ProgressTracker::new(
+        super::progress::TransferDirection::Download,
+        expected as u64,
+        total_chunks,
+    );
     // Fetch chunk 0 sequentially first so binding/auth failures abort before fan-out.
     let first_chunk = if total_chunks > 0 {
         let len = chunk_expected_len(expected, 0);
-        Some(Zeroizing::new(
+        let chunk = Zeroizing::new(
             fetch_chunk_with_dc(client, reference, 0, len, &guard, config, &active_dc).await?,
-        ))
+        );
+        tracker.record(len);
+        Some(chunk)
     } else {
         None
     };
@@ -267,6 +274,7 @@ pub(crate) async fn download_file_guarded(
             let tx = tx.clone();
             let scope = transfer_scope.clone();
             let active_dc = Arc::clone(&active_dc);
+            let tracker = tracker.clone_handle();
             set.spawn(scope_captured(scope, async move {
                 loop {
                     let Ok(permit) = window_sem.clone().acquire_owned().await else {
@@ -283,6 +291,7 @@ pub(crate) async fn download_file_guarded(
                         )
                         .await?,
                     );
+                    tracker.record(len);
                     if tx.send((idx, chunk, permit)).await.is_err() {
                         return Ok(());
                     }
@@ -430,9 +439,15 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
         return Ok(buffer);
     }
     let first_len = chunk_expected_len(expected, 0);
+    let tracker = super::progress::ProgressTracker::new(
+        super::progress::TransferDirection::Download,
+        expected as u64,
+        total_chunks,
+    );
     let first =
         Zeroizing::new(fetch_chunk_with_retry(client, &target, 0, first_len, guard, config).await?);
     buffer[..first_len].copy_from_slice(&first);
+    tracker.record(first_len);
     if total_chunks == 1 {
         return Ok(buffer);
     }
@@ -447,6 +462,7 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
         let next_index = Arc::clone(&next_index);
         let tx = tx.clone();
         let scope = transfer_scope.clone();
+        let tracker = tracker.clone_handle();
         set.spawn(scope_captured(scope, async move {
             loop {
                 let idx = next_index.fetch_add(1, Ordering::AcqRel);
@@ -457,6 +473,7 @@ async fn download_into_zeroizing<D: Downloadable + Clone + Send + Sync + 'static
                 let chunk = Zeroizing::new(
                     fetch_chunk_with_retry(&client, &target, idx, len, &guard, config).await?,
                 );
+                tracker.record(len);
                 if tx.send((idx, chunk)).await.is_err() {
                     return Ok(());
                 }

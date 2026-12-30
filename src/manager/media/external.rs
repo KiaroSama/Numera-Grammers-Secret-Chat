@@ -1,14 +1,49 @@
 use super::*;
 use crate::{media::validate_external_document, storage::Operation};
 
+/// Per-message overrides for zero-upload inline media sends (sticker, geo, venue, contact).
+#[derive(Clone, Default)]
+pub struct InlineMediaOptions {
+    pub reply_to: Option<i64>,
+    pub ttl: Option<i32>,
+    pub silent: bool,
+    pub grouped_id: Option<i64>,
+}
+
+/// Per-message overrides for handle-reusing encrypted file forwards.
+#[derive(Clone, Default)]
+pub struct ForwardFileOptions {
+    pub caption: String,
+    pub entities: Option<Vec<grammers_tl_types::enums::MessageEntity>>,
+    pub reply_to: Option<i64>,
+    pub grouped_id: Option<i64>,
+    pub ttl: Option<i32>,
+    pub silent: bool,
+    pub no_webpage: bool,
+}
+
+/// Structured venue metadata for `send_venue_with_options`.
+#[derive(Clone, Default)]
+pub struct Venue {
+    pub lat: f64,
+    pub long: f64,
+    pub title: String,
+    pub address: String,
+    pub provider: String,
+    pub venue_id: String,
+}
+
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
     async fn send_inline_media(
         &self,
         id: i32,
         media: enums::DecryptedMessageMedia,
-        reply_to: Option<i64>,
+        options: InlineMediaOptions,
         encoded_len: usize,
     ) -> Result<i64> {
+        if options.ttl.is_some_and(|t| t < 0) {
+            return Err(Error::MediaField { field: "ttl" });
+        }
         self.with_payload_operation(Some(id), runtime::WorkKind::File, encoded_len, async {
             self.ensure_binding().await?;
             let witness = self.witness(id)?;
@@ -29,15 +64,15 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             let random_id = crate::crypto::random_id()?;
             let message = types::DecryptedMessage {
                 no_webpage: false,
-                silent: false,
+                silent: options.silent,
                 random_id,
-                ttl: chat.ttl,
+                ttl: options.ttl.unwrap_or(chat.ttl),
                 message: String::new(),
                 media: Some(media),
                 entities: None,
                 via_bot_name: None,
-                reply_to_random_id: reply_to,
-                grouped_id: None,
+                reply_to_random_id: options.reply_to,
+                grouped_id: options.grouped_id,
             };
             let effect = self.protocol(|p| p.prepare_message(id, message.into(), None))?;
             runtime::note_pending(
@@ -61,12 +96,30 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         document: types::DecryptedMessageMediaExternalDocument,
         reply_to: Option<i64>,
     ) -> Result<i64> {
+        self.send_external_document_with_options(
+            id,
+            document,
+            InlineMediaOptions {
+                reply_to,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Send a cloud-hosted `DecryptedMessageMediaExternalDocument` with per-message options.
+    pub async fn send_external_document_with_options(
+        &self,
+        id: i32,
+        document: types::DecryptedMessageMediaExternalDocument,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
         let _ = validate_external_document(&document)?;
         let encoded_len = document.to_bytes().len().saturating_add(256);
         self.send_inline_media(
             id,
             enums::DecryptedMessageMedia::ExternalDocument(document),
-            reply_to,
+            options,
             encoded_len,
         )
         .await
@@ -80,11 +133,31 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         long: f64,
         reply_to: Option<i64>,
     ) -> Result<i64> {
+        self.send_geo_point_with_options(
+            id,
+            lat,
+            long,
+            InlineMediaOptions {
+                reply_to,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Send a `DecryptedMessageMediaGeoPoint` map pin with per-message options.
+    pub async fn send_geo_point_with_options(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
         validate_coords(lat, long)?;
         let media: enums::DecryptedMessageMedia =
             types::DecryptedMessageMediaGeoPoint { lat, long }.into();
         let encoded_len = media.to_bytes().len().saturating_add(256);
-        self.send_inline_media(id, media, reply_to, encoded_len)
+        self.send_inline_media(id, media, options, encoded_len)
             .await
     }
 
@@ -101,26 +174,49 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         venue_id: impl Into<String>,
         reply_to: Option<i64>,
     ) -> Result<i64> {
-        validate_coords(lat, long)?;
-        let title = title.into();
-        let address = address.into();
-        if title.trim().is_empty() {
+        self.send_venue_with_options(
+            id,
+            Venue {
+                lat,
+                long,
+                title: title.into(),
+                address: address.into(),
+                provider: provider.into(),
+                venue_id: venue_id.into(),
+            },
+            InlineMediaOptions {
+                reply_to,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Send a `DecryptedMessageMediaVenue` map pin with structured [`Venue`] and per-message options.
+    pub async fn send_venue_with_options(
+        &self,
+        id: i32,
+        venue: Venue,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
+        validate_coords(venue.lat, venue.long)?;
+        if venue.title.trim().is_empty() {
             return Err(Error::MediaField { field: "title" });
         }
-        if address.trim().is_empty() {
+        if venue.address.trim().is_empty() {
             return Err(Error::MediaField { field: "address" });
         }
         let media: enums::DecryptedMessageMedia = types::DecryptedMessageMediaVenue {
-            lat,
-            long,
-            title,
-            address,
-            provider: provider.into(),
-            venue_id: venue_id.into(),
+            lat: venue.lat,
+            long: venue.long,
+            title: venue.title,
+            address: venue.address,
+            provider: venue.provider,
+            venue_id: venue.venue_id,
         }
         .into();
         let encoded_len = media.to_bytes().len().saturating_add(256);
-        self.send_inline_media(id, media, reply_to, encoded_len)
+        self.send_inline_media(id, media, options, encoded_len)
             .await
     }
 
@@ -133,6 +229,30 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         last_name: impl Into<String>,
         user_id: i32,
         reply_to: Option<i64>,
+    ) -> Result<i64> {
+        self.send_contact_with_options(
+            id,
+            phone_number,
+            first_name,
+            last_name,
+            user_id,
+            InlineMediaOptions {
+                reply_to,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Send a `DecryptedMessageMediaContact` card with per-message options.
+    pub async fn send_contact_with_options(
+        &self,
+        id: i32,
+        phone_number: impl Into<String>,
+        first_name: impl Into<String>,
+        last_name: impl Into<String>,
+        user_id: i32,
+        options: InlineMediaOptions,
     ) -> Result<i64> {
         let phone_number = phone_number.into();
         let first_name = first_name.into();
@@ -154,7 +274,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         }
         .into();
         let encoded_len = media.to_bytes().len().saturating_add(256);
-        self.send_inline_media(id, media, reply_to, encoded_len)
+        self.send_inline_media(id, media, options, encoded_len)
             .await
     }
 

@@ -121,7 +121,7 @@ fn parse_flac_streaminfo(block: &[u8], out: &mut AudioMetadata) {
     }
 }
 
-fn parse_flac_vorbis_comment(block: &[u8], out: &mut AudioMetadata) {
+pub(super) fn parse_flac_vorbis_comment(block: &[u8], out: &mut AudioMetadata) {
     let mut pos = 0usize;
     let Some(vendor_len) = read_le_u32(block, &mut pos) else {
         return;
@@ -157,7 +157,7 @@ fn parse_flac_vorbis_comment(block: &[u8], out: &mut AudioMetadata) {
     }
 }
 
-fn parse_flac_picture(block: &[u8]) -> Option<(u32, &[u8])> {
+pub(super) fn parse_flac_picture(block: &[u8]) -> Option<(u32, &[u8])> {
     let mut pos = 0usize;
     let pic_type = read_be_u32(block, &mut pos)?;
     let mime_len = read_be_u32(block, &mut pos)? as usize;

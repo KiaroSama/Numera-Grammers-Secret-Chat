@@ -9,6 +9,7 @@ use crate::{
     chat::Chat,
     error::{Error, Result},
 };
+pub(crate) use bounded::mark_paused_chat_lost_in_state;
 pub use bounded::{CustodyStorage, PauseReason, PauseStatus};
 pub use limits::{CustodyLimits, IngressLimits, TransientLimits};
 use std::collections::BTreeSet;

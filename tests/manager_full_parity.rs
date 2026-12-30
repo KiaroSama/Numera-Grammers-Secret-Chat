@@ -67,6 +67,7 @@ async fn rich_text_and_reference_media_round_trip() {
                     reply_to_random_id: Some(123),
                     ttl: Some(20),
                     silent: true,
+                    ..Default::default()
                 },
             )
             .await

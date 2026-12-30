@@ -304,3 +304,158 @@ fn sniffs_mpeg2_cbr_id3v1_tail_and_respects_boundaries() {
     assert!(sniff_audio_metadata(b"not audio at all").is_none());
     assert!(synchsafe_u32(&[0x80, 0, 0, 0]).is_none());
 }
+
+fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    out
+}
+
+fn ogg_audio_page(serial: u32, seq: u32, flags: u8, granule: u64, packets: &[&[u8]]) -> Vec<u8> {
+    let mut lacing = Vec::new();
+    let mut body = Vec::new();
+    for pkt in packets {
+        let mut rem = pkt.len();
+        while rem >= 255 {
+            lacing.push(255u8);
+            rem -= 255;
+        }
+        lacing.push(rem as u8);
+        body.extend_from_slice(pkt);
+    }
+    let mut out = Vec::with_capacity(27 + lacing.len() + body.len());
+    out.extend_from_slice(b"OggS\0");
+    out.push(flags);
+    out.extend_from_slice(&granule.to_le_bytes());
+    out.extend_from_slice(&serial.to_le_bytes());
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.push(lacing.len() as u8);
+    out.extend_from_slice(&lacing);
+    out.extend_from_slice(&body);
+    out
+}
+
+fn flac_picture_block(pic_type: u32, mime: &[u8], img: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&pic_type.to_be_bytes());
+    b.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+    b.extend_from_slice(mime);
+    b.extend_from_slice(&0u32.to_be_bytes()); // desc
+    b.extend_from_slice(&[0u8; 16]); // w, h, depth, colors
+    b.extend_from_slice(&(img.len() as u32).to_be_bytes());
+    b.extend_from_slice(img);
+    b
+}
+
+#[test]
+fn m4a_ilst_extracts_duration_title_artist_and_cover() {
+    let ftyp = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42");
+    let mut mvhd = vec![0u8; 100];
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes()); // timescale = 1000
+    mvhd[16..20].copy_from_slice(&12_000u32.to_be_bytes()); // duration = 12s
+    let mvhd_box = mp4_box(b"mvhd", &mvhd);
+
+    let mut nam_data = 1u32.to_be_bytes().to_vec();
+    nam_data.extend_from_slice(&0u32.to_be_bytes());
+    nam_data.extend_from_slice(b"Midnight");
+    let nam = mp4_box(b"\xa9nam", &mp4_box(b"data", &nam_data));
+
+    let mut art_data = 1u32.to_be_bytes().to_vec();
+    art_data.extend_from_slice(&0u32.to_be_bytes());
+    art_data.extend_from_slice(b"Kiaro");
+    let art = mp4_box(b"\xa9ART", &mp4_box(b"data", &art_data));
+
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+    let mut covr_data = 13u32.to_be_bytes().to_vec();
+    covr_data.extend_from_slice(&0u32.to_be_bytes());
+    covr_data.extend_from_slice(&jpeg);
+    let covr = mp4_box(b"covr", &mp4_box(b"data", &covr_data));
+
+    let ilst = mp4_box(b"ilst", &[nam, art, covr].concat());
+    let mut meta_body = vec![0u8; 4]; // FullBox version+flags
+    meta_body.extend_from_slice(&ilst);
+    let udta = mp4_box(b"udta", &mp4_box(b"meta", &meta_body));
+    let moov = mp4_box(b"moov", &[mvhd_box, udta].concat());
+
+    let mut file = vec![0xAA; 16]; // non-zero offset test
+    let start = file.len() as u64;
+    let body = [ftyp, moov].concat();
+    file.extend_from_slice(&body);
+    let mut cur = Cursor::new(&file);
+    cur.set_position(start);
+    let info = sniff_audio_metadata_reader(&mut cur, body.len() as u64).expect("m4a ilst");
+    assert_eq!(info.duration, Some(12));
+    assert_eq!(info.title.as_deref(), Some("Midnight"));
+    assert_eq!(info.performer.as_deref(), Some("Kiaro"));
+    assert_eq!(info.cover_art.as_deref(), Some(jpeg.as_slice()));
+}
+
+#[test]
+fn ogg_opus_and_vorbis_extract_tags_cover_and_duration() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut opus_head = b"OpusHead\x01\x02".to_vec();
+    opus_head.extend_from_slice(&312u16.to_le_bytes()); // pre_skip
+    opus_head.extend_from_slice(&48_000u32.to_le_bytes());
+    opus_head.extend_from_slice(&[0u8; 3]);
+
+    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x02];
+    let pic = flac_picture_block(3, b"image/jpeg", &jpeg);
+    let pic_tag = format!("METADATA_BLOCK_PICTURE={}", STANDARD.encode(&pic));
+    let comments = [
+        b"TITLE=Opus Song".as_slice(),
+        b"ARTIST=Ada",
+        pic_tag.as_bytes(),
+    ];
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend_from_slice(&0u32.to_le_bytes());
+    tags.extend_from_slice(&(comments.len() as u32).to_le_bytes());
+    for c in comments {
+        tags.extend_from_slice(&(c.len() as u32).to_le_bytes());
+        tags.extend_from_slice(c);
+    }
+    let mut opus = ogg_audio_page(1, 0, 0x02, 0, &[&opus_head]);
+    opus.extend_from_slice(&ogg_audio_page(1, 1, 0x00, 0, &[&tags]));
+    opus.extend_from_slice(&ogg_audio_page(1, 2, 0x04, 312 + 48_000 * 9, &[b"pkt"]));
+    let info = sniff_audio_metadata(&opus).expect("ogg opus");
+    assert_eq!(info.title.as_deref(), Some("Opus Song"));
+    assert_eq!(info.performer.as_deref(), Some("Ada"));
+    assert_eq!(info.duration, Some(9));
+    assert_eq!(info.cover_art.as_deref(), Some(jpeg.as_slice()));
+
+    // Verify cover skip when want.cover == false.
+    let no_cover = sniff_audio_metadata_with_want(
+        &mut Cursor::new(&opus),
+        opus.len() as u64,
+        AudioSniffWant {
+            duration: true,
+            title: true,
+            performer: true,
+            cover: false,
+        },
+    )
+    .expect("opus no cover");
+    assert!(no_cover.cover_art.is_none());
+
+    // Ogg Vorbis basic tags + duration.
+    let mut vorbis_head = b"\x01vorbis".to_vec();
+    vorbis_head.extend_from_slice(&0u32.to_le_bytes()); // version
+    vorbis_head.push(2); // channels
+    vorbis_head.extend_from_slice(&44_100u32.to_le_bytes()); // sample rate at 12..16
+    vorbis_head.extend_from_slice(&[0u8; 14]);
+    let mut vtags = b"\x03vorbis".to_vec();
+    vtags.extend_from_slice(&0u32.to_le_bytes());
+    vtags.extend_from_slice(&2u32.to_le_bytes());
+    for c in [b"TITLE=Vorbis Track".as_slice(), b"ARTIST=Grace"] {
+        vtags.extend_from_slice(&(c.len() as u32).to_le_bytes());
+        vtags.extend_from_slice(c);
+    }
+    let mut vorbis = ogg_audio_page(2, 0, 0x02, 0, &[&vorbis_head]);
+    vorbis.extend_from_slice(&ogg_audio_page(2, 1, 0x00, 0, &[&vtags]));
+    vorbis.extend_from_slice(&ogg_audio_page(2, 2, 0x04, 44_100 * 7, &[b"pkt"]));
+    let vinfo = sniff_audio_metadata(&vorbis).expect("ogg vorbis");
+    assert_eq!(vinfo.title.as_deref(), Some("Vorbis Track"));
+    assert_eq!(vinfo.performer.as_deref(), Some("Grace"));
+    assert_eq!(vinfo.duration, Some(7));
+}

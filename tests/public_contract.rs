@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 use std::collections::BTreeSet;
 
 use numera_grammers_secret_chat::public_api::{PUBLIC_EXPORTS, RustSurfaceStatus};

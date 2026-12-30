@@ -63,6 +63,16 @@ pub enum Event {
         random_id: i64,
         cause: &'static str,
     },
+    /// Server-level read cursor update from `Update::EncryptedMessagesRead`.
+    MessagesRead {
+        chat_id: i32,
+        max_date: i32,
+        date: i32,
+    },
+    /// Ephemeral peer typing update from `Update::EncryptedChatTyping` (never persisted).
+    PeerTyping {
+        chat_id: i32,
+    },
 }
 impl Event {
     pub(crate) fn payload_size(&self) -> usize {
@@ -111,6 +121,8 @@ impl Event {
             Self::ServiceActionReceived { .. } => "ServiceActionReceived",
             Self::DecryptFailed { .. } => "DecryptFailed",
             Self::SendFailed { .. } => "SendFailed",
+            Self::MessagesRead { .. } => "MessagesRead",
+            Self::PeerTyping { .. } => "PeerTyping",
         }
     }
     pub fn chat_id(&self) -> i32 {
@@ -121,7 +133,9 @@ impl Event {
             | Self::MessageAcknowledged { chat_id, .. }
             | Self::ServiceActionReceived { chat_id, .. }
             | Self::DecryptFailed { chat_id, .. }
-            | Self::SendFailed { chat_id, .. } => *chat_id,
+            | Self::SendFailed { chat_id, .. }
+            | Self::MessagesRead { chat_id, .. }
+            | Self::PeerTyping { chat_id } => *chat_id,
             Self::MessageReceived(message) => message.chat_id,
         }
     }

@@ -263,6 +263,13 @@ impl<T: Transport> StrongSecretChatManager<T> {
                     _ => None,
                 };
                 let Some(id) = id else {
+                    if matches!(
+                        &update,
+                        tl::enums::Update::EncryptedMessagesRead(_)
+                            | tl::enums::Update::EncryptedChatTyping(_)
+                    ) {
+                        self.inner.manager.handle_update(&update).await;
+                    }
                     self.inner.ingress.acknowledge_nonsecret(batch.id, index)?;
                     batch_progressed = true;
                     continue;

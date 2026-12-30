@@ -89,6 +89,8 @@ fn name(value: &str) -> Result<&str> {
             | "ServiceActionReceived"
             | "DecryptFailed"
             | "SendFailed"
+            | "MessagesRead"
+            | "PeerTyping"
     ) {
         Ok(value)
     } else {

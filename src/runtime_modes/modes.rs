@@ -17,6 +17,10 @@ use crate::storage_backend::{PersistedChatRecord, SecretChatStore, corrupt};
 
 use super::*;
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use manager::SecretChatManager with custody::CustodyStorage instead; scheduled for removal in v2.0"
+)]
 pub struct BoundedSecretChatManager<T: SecretTransport, S: SecretChatStore> {
     persistent: PersistentSecretChatManager<T, S>,
     custody: Mutex<CustodyStore>,
@@ -170,6 +174,10 @@ impl<T: SecretTransport, S: SecretChatStore> BoundedSecretChatManager<T, S> {
     }
 }
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use manager::SecretChatManager with custody::TransientStorage instead; scheduled for removal in v2.0"
+)]
 pub struct TransientSecretChatManager<T: SecretTransport, S: SecretChatStore> {
     inner: CoreSecretChatManager<T>,
     transport: Arc<T>,
@@ -278,6 +286,10 @@ pub struct ReplayOutcome {
     pub chat_errors: Vec<(i32, i64, SecretChatError)>,
 }
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use manager::StrongSecretChatManager with ingress::DurableIngress instead; scheduled for removal in v2.0"
+)]
 pub struct StrongSecretChatManager<T: SecretTransport, S: SecretChatStore> {
     persistent: PersistentSecretChatManager<T, S>,
     ingress: Mutex<DurableIngressController>,

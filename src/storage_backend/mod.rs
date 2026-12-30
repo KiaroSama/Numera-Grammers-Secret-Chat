@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Account-bound storage for secret-chat checkpoints.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -411,6 +412,10 @@ impl PersistedStoreSnapshot {
     }
 }
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use storage::Storage instead; scheduled for removal in v2.0"
+)]
 pub trait SecretChatStore: Send + Sync {
     fn load_all(&self) -> Result<PersistedStoreSnapshot>;
     fn get(&self, chat_id: i32) -> Result<Option<PersistedChatRecord>> {
@@ -436,6 +441,10 @@ pub trait SecretChatStore: Send + Sync {
     }
 }
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use storage::MemoryStorage instead; scheduled for removal in v2.0"
+)]
 pub struct MemoryStorage(Mutex<PersistedStoreSnapshot>);
 
 impl MemoryStorage {

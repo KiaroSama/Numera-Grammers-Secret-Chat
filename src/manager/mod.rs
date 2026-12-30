@@ -52,7 +52,7 @@ use crate::{
 pub use conversation::SendMessageOptions;
 pub use custody::{BoundedSecretChatManager, TransientSecretChatManager};
 pub use events::{Event, MessageReceived};
-pub use media::{BatchFileItem, SendFileOptions};
+pub use media::{BatchFileItem, ForwardFileOptions, InlineMediaOptions, SendFileOptions, Venue};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     path::PathBuf,
@@ -76,6 +76,7 @@ pub struct Options {
     pub auto_save_folder: Option<PathBuf>,
     pub handler_cleanup_timeout: Duration,
     pub admission: Option<Admission>,
+    pub thumbnail_provider: Option<Arc<dyn crate::media::ThumbnailProvider>>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -84,6 +85,7 @@ impl Default for Options {
             auto_save_folder: None,
             handler_cleanup_timeout: Duration::from_secs(5),
             admission: None,
+            thumbnail_provider: None,
         }
     }
 }

@@ -380,7 +380,7 @@ fn v0911_multipart_sub_10mib_chunked_md5_matches_single_pass() {
     assert_eq!(full_decrypted, payload);
 }
 
-#[cfg(feature = "desktop-export")]
+#[cfg(feature = "auto-thumbs")]
 #[tokio::test]
 async fn v0911_photo_auto_generates_android_safe_thumb_when_omitted() {
     let (a, b, world, id) = established().await;
@@ -576,7 +576,7 @@ async fn audio_auto_sniffs_id3_tags_duration_and_cover_art() {
     let got_b = collect(&b);
 
     let mut png_cover = Vec::new();
-    #[cfg(feature = "desktop-export")]
+    #[cfg(feature = "auto-thumbs")]
     {
         let img = image::RgbImage::from_fn(24, 24, |x, y| {
             image::Rgb([(x * 10) as u8, (y * 10) as u8, 180])
@@ -588,7 +588,7 @@ async fn audio_auto_sniffs_id3_tags_duration_and_cover_art() {
             )
             .unwrap();
     }
-    #[cfg(not(feature = "desktop-export"))]
+    #[cfg(not(feature = "auto-thumbs"))]
     png_cover.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
 
     let make_frame = |fid: &[u8; 4], payload: &[u8]| {
@@ -652,13 +652,13 @@ async fn audio_auto_sniffs_id3_tags_duration_and_cover_art() {
     assert_eq!(audio.duration, 4);
     assert_eq!(audio.title.as_deref(), Some("Be To Madyoonam"));
     assert_eq!(audio.performer.as_deref(), Some("Moein"));
-    #[cfg(feature = "desktop-export")]
+    #[cfg(feature = "auto-thumbs")]
     {
         assert!(!doc.thumb.is_empty());
         assert!(doc.thumb.len() <= 20_000);
         assert!(doc.thumb_w > 0 && doc.thumb_w <= 320);
         assert!(doc.thumb_h > 0 && doc.thumb_h <= 320);
     }
-    #[cfg(not(feature = "desktop-export"))]
+    #[cfg(not(feature = "auto-thumbs"))]
     assert!(doc.thumb.is_empty());
 }

@@ -1,6 +1,6 @@
 [package]
 name = "numera-grammers-secret-chat"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -51,8 +51,9 @@ resolver = "3"
 
 [features]
 default = ["desktop-export"]
+auto-thumbs = ["dep:image"]
 desktop-export = [
-    "dep:image",
+    "auto-thumbs",
     "dep:mozjpeg",
     "dep:mozjpeg-sys",
     "dep:punycode",

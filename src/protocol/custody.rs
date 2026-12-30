@@ -5,6 +5,13 @@ impl<S: Storage> Protocol<CustodyStorage<S>> {
     pub fn custody_status(&self, id: i32) -> Result<PauseStatus> {
         self.storage.status(id)
     }
+    pub(crate) fn reload_from_storage(&mut self) -> Result<()> {
+        let Some(state) = self.storage.resume_storage()? else {
+            return Err(Error::InvalidState);
+        };
+        self.state = state;
+        Ok(())
+    }
     pub fn pause_custody(&mut self, id: i32, reason: PauseReason, lost: bool) -> Result<()> {
         let result = self.storage.pause(id, reason, lost);
         if let Some(view) = self.storage.committed_view() {

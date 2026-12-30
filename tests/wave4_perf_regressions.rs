@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 #![allow(clippy::unwrap_used)]
 //! Regression tests for Wave 4 performance optimizations (Plans 088-092).
 

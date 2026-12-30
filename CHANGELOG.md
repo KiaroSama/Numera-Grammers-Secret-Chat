@@ -5,6 +5,30 @@ package by commit and reads this file before moving its pin. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) with the pre-1.0 rule that a minor bump may break.
 
+## 1.1.0 - 2026-12-30
+
+### Added
+- Rich media send options across `SecretChatManager` and `StrongSecretChatManager`: extended `SendFileOptions` (`ttl`, `entities`, `silent`, `no_webpage`) and `SendMessageOptions` (`no_webpage`), plus `InlineMediaOptions`, `ForwardFileOptions`, `Venue`, `convert_caption_entities`, and `*_with_options` helpers.
+- Read receipts and typing indicators: `Transport::read_encrypted_history` and `set_encrypted_typing` (wired in `GrammersTransport`), `Event::{MessagesRead, PeerTyping}` forwarding across both managers, and `read_history_up_to` / `set_encrypted_typing`.
+- Pure-Rust `auto-thumbs` Cargo feature (`dep:image` only, no C `mozjpeg`) split out of `desktop-export`, plus `ThumbnailProvider` / `GeneratedThumbnail` (`Options::thumbnail_provider`) for caller-supplied thumbnail generation in headless builds.
+- Per-item settled batch APIs (`send_files_batch_settled`, `save_files_concurrent_settled`) on both managers and opt-in `media::scope_transfer_progress` transfer progress observers (`TransferDirection`, `TransferProgress`, `ProgressObserver`).
+- Durable ingress `v2` base64 encoding (`"b64:"`-prefixed with `v1` hex read fallback), ledger compaction and diagnostics (`IngressDiagnostics`, `ledger_diagnostics`, `compact_applied_batches`, `retire_paused_chat_ingress_atomic`), and `StrongSecretChatManager::{ingress_diagnostics, retire_paused_chat_ingress}` (ADR `0010`).
+- Pure-Rust M4A (`moov/udta/meta/ilst` `©nam`/`©ART`/`covr` + `mvhd` duration) and multi-page Ogg Opus/Vorbis metadata and pre-decode-capped `METADATA_BLOCK_PICTURE` cover-art sniffing in `src/media/audio_containers.rs`.
+- `matrix-evidence --check-manifest-sync` CLI check and unified CLI diagnostics.
+- ADRs `0011` (single canonical manager stack) and `0012` (distribution and crates.io strategy), plus `## Upgrading to v1.1.0` migration table in `docs/integration-boundaries.md`.
+
+### Changed
+- Performance: pipelined downloads, bypassed unguarded ingress work, hoisted AES-IGE IVs, reused `CipherReader` buffers, and specialized `qt_scale` (documented in `docs/benchmarks/transfer-throughput.md`).
+- Deprecated legacy `runtime_modes::*` and `storage_backend::*` public types/traits in favor of `manager::*` (scheduled for removal in `v2.0.0`).
+- Deduplicated shared helpers (`schema_tl`, `dh::fixed_power`, `ogg::looks_like_voice`, `storage_file::atomic_write_temp`), lifted all 21 `#[allow(dead_code, clippy::all)]` attributes from `src/ported/mod.rs`, split large modules under the 800-line ceiling, and synced architecture docs and ADRs.
+- Tightened `cargo-deny` policy, hardened secret scanner and signing scripts, aligned the CI coverage gate to `> 85%`, and added a zero-`mozjpeg` `auto-thumbs` CI check.
+
+### Fixed
+- Fixed correctness, media, export, zeroization, and vendored hardening issues identified during the full repository audit, including unambiguous `b64:` vs hex `SecretRecord` decoding and detached `DurableIngress` inspection/compaction checks.
+
+### Tests
+- Added coverage for media send options, read/typing events, `auto-thumbs` / `ThumbnailProvider`, settled batches, transfer progress observers, v2 ingress compaction, M4A/Opus/Vorbis metadata sniffing, and matrix manifest sync; registered `2,471` expected Rust cases in `migration/current-rust-cases.json`.
+
 ## 1.0.3 - 2026-12-30
 
 ### Fixed

@@ -9,7 +9,7 @@ pub mod typed_state;
 pub use helpers::*;
 pub(crate) use incoming::{check_sequence_neighbors, sequence_gap_fits};
 pub use machine::{Effects, Event, Protocol, SendEffect, ServiceEvent};
-pub(crate) use machine::{prepare_action, rewrite_retained_as_deletes};
+pub(crate) use machine::{TextSendOptions, prepare_action, rewrite_retained_as_deletes};
 pub use snapshot::{PersistedExchangeRole, PersistedProtocolState};
 
 use serde::{Deserialize, Serialize};

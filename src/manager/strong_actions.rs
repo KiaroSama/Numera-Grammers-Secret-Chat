@@ -190,6 +190,30 @@ impl<T: Transport> StrongSecretChatManager<T> {
         self.ready()?;
         self.inner.manager.send_files_batch(id, items).await
     }
+    /// Upload multiple files concurrently without aborting healthy siblings on per-item errors.
+    pub async fn send_files_batch_settled(
+        &self,
+        id: i32,
+        items: Vec<BatchFileItem>,
+    ) -> Result<Vec<Result<i64>>> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_files_batch_settled(id, items)
+            .await
+    }
+    /// Download and atomically save multiple files concurrently without aborting healthy siblings.
+    pub async fn save_files_concurrent_settled(
+        &self,
+        items: Vec<(crate::media::MediaReference, std::path::PathBuf)>,
+    ) -> Result<Vec<Result<std::path::PathBuf>>> {
+        self.ready()?;
+        Ok(self
+            .inner
+            .manager
+            .save_files_concurrent_settled(items)
+            .await)
+    }
     /// Download and atomically save multiple files concurrently under semaphore backpressure.
     pub async fn save_files_concurrent(
         &self,
@@ -420,6 +444,101 @@ impl<T: Transport> StrongSecretChatManager<T> {
     pub async fn flush_history(&self, id: i32) -> Result<()> {
         self.ready()?;
         self.inner.manager.flush_history(id).await
+    }
+    /// Forward an encrypted file handle with per-message options.
+    pub async fn forward_file_with_options(
+        &self,
+        id: i32,
+        reference: &crate::media::MediaReference,
+        options: ForwardFileOptions,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .forward_file_with_options(id, reference, options)
+            .await
+    }
+    /// Send a cloud-hosted external document with per-message options.
+    pub async fn send_external_document_with_options(
+        &self,
+        id: i32,
+        document: crate::types::DecryptedMessageMediaExternalDocument,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_external_document_with_options(id, document, options)
+            .await
+    }
+    /// Send a map pin with per-message options.
+    pub async fn send_geo_point_with_options(
+        &self,
+        id: i32,
+        lat: f64,
+        long: f64,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_geo_point_with_options(id, lat, long, options)
+            .await
+    }
+    /// Send a structured [`Venue`] map pin with per-message options.
+    pub async fn send_venue_with_options(
+        &self,
+        id: i32,
+        venue: Venue,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_venue_with_options(id, venue, options)
+            .await
+    }
+    /// Send a contact card with per-message options.
+    pub async fn send_contact_with_options(
+        &self,
+        id: i32,
+        phone_number: impl Into<String>,
+        first_name: impl Into<String>,
+        last_name: impl Into<String>,
+        user_id: i32,
+        options: InlineMediaOptions,
+    ) -> Result<i64> {
+        self.ready()?;
+        self.inner
+            .manager
+            .send_contact_with_options(id, phone_number, first_name, last_name, user_id, options)
+            .await
+    }
+    /// Advance Telegram's server-level encrypted read cursor without modifying sequence state.
+    pub async fn read_history_up_to(&self, id: i32, max_date: i32) -> Result<()> {
+        self.ready()?;
+        self.inner.manager.read_history_up_to(id, max_date).await
+    }
+    /// Send Telegram's server-level encrypted typing indicator without modifying sequence state.
+    pub async fn set_encrypted_typing(&self, id: i32, typing: bool) -> Result<()> {
+        self.ready()?;
+        self.inner.manager.set_encrypted_typing(id, typing).await
+    }
+    /// Inspect non-secret ledger size, batch counts, per-chat deferred rows, and oldest batch age.
+    pub fn ingress_diagnostics(&self) -> Result<crate::ingress::IngressDiagnostics> {
+        self.ready()?;
+        self.inner.ingress.ledger_diagnostics()
+    }
+    /// Atomically mark an already-paused chat permanently non-resumable and retire its deferred
+    /// ingress rows so healthy chats on the same account can proceed.
+    pub fn retire_paused_chat_ingress(&self, chat_id: i32) -> Result<usize> {
+        self.ready()?;
+        let retired = self
+            .inner
+            .ingress
+            .retire_paused_chat_ingress_atomic(chat_id)?;
+        self.inner.manager.protocol(|p| p.reload_from_storage())?;
+        Ok(retired)
     }
     /// Keep automatic plaintext saving disabled for strong ingress.
     pub async fn stop_auto_save_secret_chats(&self) -> Result<()> {

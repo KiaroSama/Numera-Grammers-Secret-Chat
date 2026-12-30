@@ -109,6 +109,24 @@ pub trait Transport: Clone + Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Vec<u8>>> {
         Box::pin(async { Err(crate::error::Error::Media) })
     }
+    /// Advance Telegram's server-level read cursor for an encrypted chat.
+    fn read_encrypted_history(
+        &self,
+        _chat_id: i32,
+        _access_hash: i64,
+        _max_date: i32,
+    ) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Publish Telegram's server-level typing status for an encrypted chat.
+    fn set_encrypted_typing(
+        &self,
+        _chat_id: i32,
+        _access_hash: i64,
+        _typing: bool,
+    ) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 /// Classify a native SDK invocation failure without retaining its RPC payload.
 pub fn classify_invocation_error(error: grammers_client::InvocationError) -> RpcFailure {

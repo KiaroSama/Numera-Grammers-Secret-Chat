@@ -152,25 +152,32 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     self.retry_pending_locked(id).await?;
                     self.rekey_if_due(id, witness.0).await?;
                     let chat = self.sendable(id)?;
+                    let layer = crate::framing::outgoing_layer(chat.capability_layer);
+                    let entities = prepare::convert_caption_entities(
+                        options.entities,
+                        &options.caption,
+                        kind,
+                        layer,
+                    )?;
                     let media = document_media(crate::media::DocumentMediaInput {
                         kind,
                         name: &source.name,
                         mime: &mime,
                         size: source.size,
-                        layer: crate::framing::outgoing_layer(chat.capability_layer),
+                        layer,
                         key: &key,
                         caption: &options.caption,
                         metadata: &metadata,
                     })?;
                     let random_id = crate::crypto::random_id()?;
                     let message = types::DecryptedMessage {
-                        no_webpage: false,
-                        silent: false,
+                        no_webpage: options.no_webpage,
+                        silent: options.silent,
                         random_id,
-                        ttl: chat.ttl,
+                        ttl: options.ttl.unwrap_or(chat.ttl),
                         message: options.caption,
                         media: Some(media),
-                        entities: None,
+                        entities,
                         via_bot_name: None,
                         reply_to_random_id: options.reply_to,
                         grouped_id: options.grouped_id,

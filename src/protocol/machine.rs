@@ -31,6 +31,14 @@ pub struct Protocol<S: Storage> {
     state: State,
     running: bool,
 }
+pub(crate) struct TextSendOptions {
+    pub(crate) entities: Option<Vec<enums::MessageEntity>>,
+    pub(crate) reply_to: Option<i64>,
+    pub(crate) ttl: Option<i32>,
+    pub(crate) silent: bool,
+    pub(crate) no_webpage: bool,
+}
+
 impl<S: Storage> Protocol<S> {
     pub fn open(mut storage: S, authorization: String) -> Result<Self> {
         let state = match storage.load()? {
@@ -229,18 +237,32 @@ impl<S: Storage> Protocol<S> {
         entities: Option<Vec<enums::MessageEntity>>,
         reply_to: Option<i64>,
     ) -> Result<SendEffect> {
-        self.send_message_with_options(id, text, entities, reply_to, None, false)
+        self.send_message_with_options(
+            id,
+            text,
+            TextSendOptions {
+                entities,
+                reply_to,
+                ttl: None,
+                silent: false,
+                no_webpage: false,
+            },
+        )
     }
 
     pub(crate) fn send_message_with_options(
         &mut self,
         id: i32,
         text: String,
-        entities: Option<Vec<enums::MessageEntity>>,
-        reply_to: Option<i64>,
-        ttl: Option<i32>,
-        silent: bool,
+        opts: TextSendOptions,
     ) -> Result<SendEffect> {
+        let TextSendOptions {
+            entities,
+            reply_to,
+            ttl,
+            silent,
+            no_webpage,
+        } = opts;
         if ttl.is_some_and(|value| value < 0) {
             return Err(Error::MediaField { field: "ttl" });
         }
@@ -254,7 +276,7 @@ impl<S: Storage> Protocol<S> {
         }
         self.transaction_for_chat(id, |chat| {
             let message = types::DecryptedMessage {
-                no_webpage: false,
+                no_webpage,
                 silent,
                 random_id: random_id()?,
                 ttl: ttl.unwrap_or(chat.ttl),

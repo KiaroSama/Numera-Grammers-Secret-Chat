@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Restartable, bounded, transient, and durable-ingress secret-chat managers.
 //!
 //! For pre-ack durable ingress, install the journal hook on your original pool
@@ -330,6 +331,10 @@ impl<T: SecretTransport, S: SecretChatStore> SecretTransport for CheckpointTrans
     }
 }
 
+#[deprecated(
+    since = "1.1.0",
+    note = "Use manager::SecretChatManager with storage::EncryptedFileStorage instead; scheduled for removal in v2.0"
+)]
 pub struct PersistentSecretChatManager<T: SecretTransport, S: SecretChatStore> {
     inner: Arc<CoreSecretChatManager<CheckpointTransport<T, S>>>,
     checkpoint: Arc<CheckpointTransport<T, S>>,

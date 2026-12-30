@@ -189,6 +189,30 @@ fn save_controls(state: &mut State, controls: &BTreeMap<i32, Control>) -> Result
     );
     Ok(())
 }
+
+/// Atomically mark an already-paused chat permanently non-resumable (`control.lost = true`)
+/// inside an uncommitted `State` snapshot. Refuses active chats with `Error::ChatState`.
+pub(crate) fn mark_paused_chat_lost_in_state(state: &mut State, chat_id: i32) -> Result<()> {
+    let chat = state
+        .chats
+        .get(&chat_id)
+        .ok_or(Error::UnknownChat { chat_id })?;
+    if !chat.paused {
+        return Err(Error::ChatState);
+    }
+    let mut controls: BTreeMap<i32, Control> = match state.private_records.get(CONTROL) {
+        Some(record) => {
+            serde_json::from_slice(record.as_bytes()).map_err(|_| Error::InvalidState)?
+        }
+        None => return Err(Error::ChatState),
+    };
+    let control = controls.entry(chat_id).or_default();
+    if control.pause.is_none() {
+        return Err(Error::ChatState);
+    }
+    control.lost = true;
+    save_controls(state, &controls)
+}
 fn validate_controls(
     state: &State,
     controls: &BTreeMap<i32, Control>,

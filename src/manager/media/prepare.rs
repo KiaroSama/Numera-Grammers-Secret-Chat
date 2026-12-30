@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::media::MediaKind;
-#[cfg(feature = "desktop-export")]
+#[cfg(feature = "auto-thumbs")]
 use std::io::Read;
 
 pub(super) struct PreparedMedia {
@@ -17,6 +17,11 @@ pub(super) fn options_payload_charge(options: &SendFileOptions) -> usize {
     options
         .caption
         .len()
+        .saturating_add(options.entities.as_ref().map_or(0, |v| {
+            v.iter()
+                .map(|e| grammers_tl_types::Serializable::to_bytes(e).len())
+                .sum::<usize>()
+        }))
         .saturating_add(options.metadata.thumbnail.as_ref().map_or(0, Vec::len))
         .saturating_add(options.metadata.waveform.as_ref().map_or(0, Vec::len))
         .saturating_add(options.metadata.title.as_ref().map_or(0, String::len))
@@ -24,6 +29,28 @@ pub(super) fn options_payload_charge(options: &SendFileOptions) -> usize {
         .saturating_add(options.metadata.sticker_alt.as_ref().map_or(0, String::len))
         .saturating_add(options.mime_type.as_ref().map_or(0, String::len))
         .saturating_add(1024)
+}
+
+pub(super) fn convert_caption_entities(
+    raw: Option<Vec<grammers_tl_types::enums::MessageEntity>>,
+    caption: &str,
+    kind: MediaKind,
+    layer: i32,
+) -> Result<Option<Vec<crate::enums::MessageEntity>>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if caption.is_empty() || kind.captionless() {
+        return Err(Error::MediaField { field: "entities" });
+    }
+    if layer < 45 {
+        return Ok(None);
+    }
+    let converted = crate::entities::convert(raw, layer);
+    Ok((!converted.is_empty()).then_some(converted))
 }
 
 impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
@@ -34,6 +61,11 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         source: FileSource,
         mut options: SendFileOptions,
     ) -> Result<PreparedMedia> {
+        let thumb_provider = self.inner.options.thumbnail_provider.clone();
+        let source_path = match &source {
+            FileSource::Path { path, .. } => Some(path.clone()),
+            _ => None,
+        };
         let prepared = self
             .inner
             .archive_io
@@ -106,7 +138,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         source.reader(),
                         media_size,
                     );
-                    #[cfg(feature = "desktop-export")]
+                    #[cfg(feature = "auto-thumbs")]
                     if kind == MediaKind::Photo
                         && metadata.thumbnail.is_none()
                         && source.size > 0
@@ -124,6 +156,27 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                             crate::media::thumb::auto_photo_metadata(&bytes, &mut metadata);
                         }
                         let _ = source.rewind();
+                    }
+                    if metadata.thumbnail.is_none()
+                        && matches!(
+                            kind,
+                            MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation
+                        )
+                        && let Some(provider) = thumb_provider
+                        && let Some(generated) = provider
+                            .generate(kind, source_path.as_deref(), &mime)
+                            .and_then(crate::media::thumb_provider::validated_thumbnail)
+                    {
+                        metadata.thumbnail = Some(generated.jpeg_bytes);
+                        metadata.thumbnail_size = Some((generated.width, generated.height));
+                    }
+                    if options.ttl.is_some_and(|t| t < 0) {
+                        return Err(Error::MediaField { field: "ttl" });
+                    }
+                    if options.entities.as_ref().is_some_and(|e| !e.is_empty())
+                        && (options.caption.is_empty() || kind.captionless())
+                    {
+                        return Err(Error::MediaField { field: "entities" });
                     }
                     metadata.validate(kind)?;
                     Ok(PreparedMedia {

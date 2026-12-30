@@ -66,6 +66,7 @@ pub(crate) struct TransferScope {
     config: TransferConfig,
     progress: Arc<AtomicU64>,
     limiters: Option<TransferLimiters>,
+    observer: Option<super::progress::ProgressObserver>,
     tracker: Option<Arc<super::blocking::IoTracker>>,
     holds: Vec<Arc<dyn Send + Sync>>,
 }
@@ -150,11 +151,13 @@ pub(crate) fn capture_transfer_scope() -> Option<TransferScope> {
     let config = current_transfer_config();
     let limiters = ACTIVE_LIMITERS.try_with(Clone::clone).ok();
     let tracker = super::blocking::capture_tracker();
+    let observer = super::progress::capture_progress_observer();
     let holds = super::blocking::capture_holds();
     Some(TransferScope {
         config,
         progress,
         limiters,
+        observer,
         tracker,
         holds,
     })
@@ -166,10 +169,18 @@ pub(crate) async fn scope_captured<F: Future>(
 ) -> F::Output {
     match scope {
         Some(scope) => {
-            super::blocking::scope_tracker_and_holds(
-                scope.tracker,
-                scope.holds,
-                scope_transfer_with_limiters(scope.config, scope.progress, scope.limiters, future),
+            super::progress::scope_observer(
+                scope.observer,
+                super::blocking::scope_tracker_and_holds(
+                    scope.tracker,
+                    scope.holds,
+                    scope_transfer_with_limiters(
+                        scope.config,
+                        scope.progress,
+                        scope.limiters,
+                        future,
+                    ),
+                ),
             )
             .await
         }

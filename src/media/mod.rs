@@ -7,12 +7,15 @@ mod download;
 mod kind;
 mod metadata;
 mod mp4;
+pub mod progress;
 mod reference;
 mod retry;
 mod source;
 mod stream;
-#[cfg(feature = "desktop-export")]
+#[cfg(feature = "auto-thumbs")]
 pub(crate) mod thumb;
+pub mod thumb_provider;
+pub use thumb_provider::{GeneratedThumbnail, ThumbnailProvider};
 mod transfer;
 mod upload;
 mod v4;
@@ -30,6 +33,7 @@ pub(crate) use download::fetch_chunk_with_retry;
 pub use kind::*;
 pub use metadata::*;
 pub use mp4::*;
+pub use progress::{TransferDirection, TransferProgress, scope_transfer_progress};
 pub use reference::*;
 pub(crate) use retry::invoke_part_with_retry;
 pub use source::*;
