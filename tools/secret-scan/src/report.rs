@@ -52,7 +52,21 @@ pub fn validate_report(bytes: &[u8], code: i32) -> Result<Vec<Value>> {
     Ok(findings.clone())
 }
 pub fn summary(findings: &[Value], scope: &str) -> String {
-    let mut lines=vec!["## Gitleaks".to_owned(),String::new(),format!("Scanner: **{}**",super::VERSION),String::new(),format!("Scope: **{scope}**"),String::new(),"Rules: Pinned built-in Gitleaks rules with standard exclusions and four exact public-fixture/source-checksum exemptions. Full history describes revision coverage, not universal byte or credential coverage.".into(),String::new()];
+    let mut lines = vec![
+        "## Gitleaks".to_owned(),
+        String::new(),
+        format!("Scanner: **{}**", super::VERSION),
+        String::new(),
+        format!("Scope: **{scope}**"),
+        String::new(),
+        format!(
+            "Rules: Pinned built-in Gitleaks rules with standard exclusions and {} exact public-fixture/source-checksum exemptions ({} current, {} historical). Full history describes revision coverage, not universal byte or credential coverage.",
+            super::config::EXEMPTION_COUNT,
+            super::config::CURRENT_EXEMPTION_COUNT,
+            super::config::HISTORICAL_EXEMPTION_COUNT
+        ),
+        String::new(),
+    ];
     if findings.is_empty() {
         lines.push("No matching secrets were found in the scanned Git history.".into());
     } else {
@@ -128,5 +142,15 @@ mod tests {
             assert!(!rendered.contains(marker));
         }
         assert!(rendered.contains("a&#124;&lt;script&gt; file.rs"));
+        let allowlist_count = super::super::config::configuration()
+            .split("[[rules.allowlists]]")
+            .skip(1)
+            .count();
+        assert_eq!(allowlist_count, super::super::config::EXEMPTION_COUNT);
+        assert!(rendered.contains(&format!(
+            "{allowlist_count} exact public-fixture/source-checksum exemptions ({} current, {} historical)",
+            super::super::config::CURRENT_EXEMPTION_COUNT,
+            super::super::config::HISTORICAL_EXEMPTION_COUNT
+        )));
     }
 }

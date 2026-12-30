@@ -45,7 +45,7 @@ jobs:
           [[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           printf 'channel=%s\n' "$channel" >> "$GITHUB_OUTPUT"
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
         with:
           toolchain: ${{ steps.pin.outputs.channel }}
 

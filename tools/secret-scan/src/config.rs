@@ -12,6 +12,10 @@ const API_TL_SHA256: &str = "0dc1c3ee1976ecf352d8af005eca949d89afa10aff4b067a8f8
 const API_TL_LAYER237_SHA256: &str =
     "8e3dfe7dd5fe9e334329a38c7706011128c41a8cd094df79366ddd2c7672372c";
 
+pub const CURRENT_EXEMPTION_COUNT: usize = 6;
+pub const HISTORICAL_EXEMPTION_COUNT: usize = 3;
+pub const EXEMPTION_COUNT: usize = CURRENT_EXEMPTION_COUNT + HISTORICAL_EXEMPTION_COUNT;
+
 fn arithmetic_bytes(step: usize, start: usize) -> String {
     (0..256)
         .map(|index| format!("{:02x}", (index * step + start) % 256))
@@ -59,6 +63,7 @@ pub fn configuration() -> String {
             "Verified official TL schema SHA-256 checksum (Layer 237)",
         ),
     ];
+    debug_assert_eq!(exemptions.len(), CURRENT_EXEMPTION_COUNT);
     for (path, field, value, description) in exemptions {
         config.push_str(&format!(
             r#"
@@ -71,7 +76,7 @@ regexes = ['''^\s*"{field}"\s*:\s*"{value}",?\s*$''']
 "#
         ));
     }
-    for (commit, path, line, description) in [
+    let historical = [
         (
             "675c57e597af95b5d12acae9fbd964275e53ec68",
             r"^telethon_secret_chat/ingress_provenance\.py$",
@@ -90,7 +95,9 @@ regexes = ['''^\s*"{field}"\s*:\s*"{value}",?\s*$''']
             r#"^\s*"key": "[0-9a-f]{512}",\s*$"#,
             "Original offline vector from a throwaway chat",
         ),
-    ] {
+    ];
+    debug_assert_eq!(historical.len(), HISTORICAL_EXEMPTION_COUNT);
+    for (commit, path, line, description) in historical {
         config.push_str(&format!(
             r#"
 [[rules.allowlists]]
@@ -104,4 +111,56 @@ regexes = ['''{line}''']
         ));
     }
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arithmetic_bytes_produces_expected_512_hex_chars() {
+        let out = arithmetic_bytes(11, 5);
+        assert_eq!(out.len(), 512);
+        assert!(
+            out.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        assert!(out.starts_with("05101b"));
+        assert!(out.ends_with("e4effa"));
+    }
+
+    #[test]
+    fn configuration_has_balanced_allowlists_and_expected_counts() {
+        let cfg = configuration();
+        assert!(cfg.starts_with("[extend]\nuseDefault = true\n"));
+        assert!(cfg.contains("[[rules]]\nid = \"generic-api-key\""));
+        let blocks: Vec<&str> = cfg.split("[[rules.allowlists]]").skip(1).collect();
+        assert_eq!(blocks.len(), EXEMPTION_COUNT);
+        assert_eq!(
+            blocks.iter().filter(|b| b.contains("commits = [")).count(),
+            HISTORICAL_EXEMPTION_COUNT
+        );
+        for block in &blocks {
+            assert_eq!(
+                block.matches("'''").count() % 2,
+                0,
+                "unbalanced literal string: {block}"
+            );
+            assert!(block.contains("condition = \"AND\""));
+            assert!(block.contains("regexTarget = \"line\""));
+            assert!(block.contains("description = \""));
+            assert!(block.contains("paths = ['''"));
+            assert!(block.contains("regexes = ['''"));
+        }
+        for needle in [
+            "receive-oracle\\.json",
+            "kdf-telethon-reference\\.json",
+            "upstream-hashes|local-patches",
+            "ingress_provenance\\.py",
+            "tdexport-source\\.json",
+            "official-client-2026-09-29\\.json",
+        ] {
+            assert!(cfg.contains(needle), "missing exemption needle: {needle}");
+        }
+    }
 }

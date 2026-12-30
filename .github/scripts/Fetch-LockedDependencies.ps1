@@ -4,9 +4,15 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 # Mirror the exact locked grammers commit locally from the official GitHub mirror
 # and redirect Codeberg fetches to it so every Cargo step avoids Codeberg HTTP 503/504.
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
 $mirror = Join-Path $cargoHome 'grammers-mirror.git'
-$rev = '24326e69044e08bd66e6eb3175f65903be6d1a10'
+$upstreamHashes = Get-Content -Raw (Join-Path $repoRoot 'vendor\grammers\upstream-hashes.json') | ConvertFrom-Json
+$rev = [string]$upstreamHashes.revision
+if ($rev -notmatch '^[0-9a-f]{40}$') {
+    Write-CiLog ERROR 'Invalid grammers revision in vendor/grammers/upstream-hashes.json'
+    exit 1
+}
 git -C $mirror cat-file -e "$rev^{commit}" 2>$null
 if ($LASTEXITCODE -ne 0) {
     if (Test-Path -LiteralPath $mirror) { Remove-Item -LiteralPath $mirror -Recurse -Force }
@@ -30,7 +36,16 @@ if ($LASTEXITCODE -ne 0) {
 git -C $mirror cat-file -e "$rev^{commit}" 2>$null
 if ($LASTEXITCODE -eq 0) {
     $mirrorUrl = 'file:///' + ($mirror -replace '\\', '/')
-    git config --global "url.$mirrorUrl.insteadOf" 'https://codeberg.org/Lonami/grammers.git'
+    $env:GIT_CONFIG_COUNT = '1'
+    $env:GIT_CONFIG_KEY_0 = "url.$mirrorUrl.insteadOf"
+    $env:GIT_CONFIG_VALUE_0 = 'https://codeberg.org/Lonami/grammers.git'
+    if ($env:GITHUB_ENV) {
+        @(
+            "GIT_CONFIG_COUNT=$env:GIT_CONFIG_COUNT"
+            "GIT_CONFIG_KEY_0=$env:GIT_CONFIG_KEY_0"
+            "GIT_CONFIG_VALUE_0=$env:GIT_CONFIG_VALUE_0"
+        ) | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+    }
 }
 
 $delays = 5, 10, 20, 30

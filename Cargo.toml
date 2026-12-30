@@ -22,7 +22,10 @@ include = [
     "Cargo.lock",
     "README.md",
     "LICENSE",
-    "docs/rust-*.md",
+    "docs/*.md",
+    "docs/adr/*.md",
+    "docs/benchmarks/*.md",
+    "docs/design/*.md",
     "docs/signing/publisher.json",
     "vendor/grammers/*/src/**",
     "vendor/grammers/*/Cargo.toml",
@@ -237,7 +240,7 @@ base64 = "0.23"
 crypto-bigint = { version = "0.7", features = ["alloc", "zeroize"] }
 getrandom = "0.4.4"
 glass_pumpkin = { version = "=2.0.0", features = ["getrandom"] }
-grammers-client = { version = "=0.12.0", path = "vendor/grammers/grammers-client", features = ["markdown", "html"] }
+grammers-client = { version = "=0.12.0", path = "vendor/grammers/grammers-client", features = ["markdown"] }
 grammers-crypto = { version = "=0.12.0", git = "https://codeberg.org/Lonami/grammers.git", rev = "24326e69044e08bd66e6eb3175f65903be6d1a10" }
 grammers-mtsender = { version = "=0.12.0", path = "vendor/grammers/grammers-mtsender" }
 grammers-session = { version = "=0.12.0", path = "vendor/grammers/grammers-session", default-features = false }
@@ -268,6 +271,8 @@ syn = { version = "3", features = ["full"], optional = true }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+# Hold tracing-core at 0.1.36: newer releases break Windows MSVC once_cell/std
+# compilation under hickory-resolver (grammers-mtsender/proxy).
 tracing = "0.1"
 unicode-general-category = { version = "1", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
@@ -277,6 +282,8 @@ zeroize = { version = "1.9", features = ["derive"] }
 libc = "0.2"
 
 [dev-dependencies]
+# Enable HTML parsing only for parser regression and canary tests so headless builds drop html5ever.
+grammers-client = { version = "=0.12.0", path = "vendor/grammers/grammers-client", features = ["markdown", "html"] }
 proc-macro2 = "1"
 proptest = "1"
 # AST audits parse full files even without tools.
@@ -285,6 +292,18 @@ syn = { version = "3", features = ["full", "visit"] }
 [build-dependencies]
 grammers-tl-gen = { version = "=0.12.0", git = "https://codeberg.org/Lonami/grammers.git", rev = "24326e69044e08bd66e6eb3175f65903be6d1a10" }
 grammers-tl-parser = { version = "=2.0.0", git = "https://codeberg.org/Lonami/grammers.git", rev = "24326e69044e08bd66e6eb3175f65903be6d1a10" }
+
+[profile.dev.package.crypto-bigint]
+opt-level = 2
+
+[profile.dev.package.num-bigint]
+opt-level = 2
+
+[profile.dev.package.glass_pumpkin]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
 
 [lints.rust]
 unsafe_code = "forbid"

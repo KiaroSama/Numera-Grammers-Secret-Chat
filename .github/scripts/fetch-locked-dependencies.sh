@@ -5,9 +5,14 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/log.sh"
 # Mirror the exact locked grammers commit locally from the official GitHub mirror
 # and redirect Codeberg fetches to it so every Cargo step (including downstream
 # git-consumer lockfile generation) avoids Codeberg HTTP 503/504 rate limits.
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 mirror="$cargo_home/grammers-mirror.git"
-rev="24326e69044e08bd66e6eb3175f65903be6d1a10"
+rev="$(jq -er '.revision' "$repo_root/vendor/grammers/upstream-hashes.json")"
+if ! [[ "$rev" =~ ^[0-9a-f]{40}$ ]]; then
+  log ERROR 'Invalid grammers revision in vendor/grammers/upstream-hashes.json'
+  exit 1
+fi
 if ! git -C "$mirror" cat-file -e "${rev}^{commit}" 2>/dev/null; then
   rm -rf "$mirror"
   mkdir -p "$mirror"
@@ -27,7 +32,16 @@ if ! git -C "$mirror" cat-file -e "${rev}^{commit}" 2>/dev/null; then
   done
 fi
 if git -C "$mirror" cat-file -e "${rev}^{commit}" 2>/dev/null; then
-  git config --global "url.file://${mirror}.insteadOf" "https://codeberg.org/Lonami/grammers.git"
+  export GIT_CONFIG_COUNT=1
+  export GIT_CONFIG_KEY_0="url.file://${mirror}.insteadOf"
+  export GIT_CONFIG_VALUE_0="https://codeberg.org/Lonami/grammers.git"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    {
+      printf 'GIT_CONFIG_COUNT=%s\n' "$GIT_CONFIG_COUNT"
+      printf 'GIT_CONFIG_KEY_0=%s\n' "$GIT_CONFIG_KEY_0"
+      printf 'GIT_CONFIG_VALUE_0=%s\n' "$GIT_CONFIG_VALUE_0"
+    } >> "$GITHUB_ENV"
+  fi
 fi
 
 delays=(5 10 20 30)

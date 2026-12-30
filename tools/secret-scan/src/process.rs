@@ -94,6 +94,7 @@ pub fn run(
         .map_err(|_| "A required scanner process could not be started.")?;
     let mut running = Running(Some(child));
     let until = Instant::now() + timeout;
+    let mut delay_ms = 2u64;
     loop {
         let completed = running
             .0
@@ -118,8 +119,9 @@ pub fn run(
         if Instant::now() >= until {
             return Err("A scanner process exceeded its bounded deadline or output limit.");
         }
-        // Bound deadline overshoot without adding a process-wait dependency.
-        std::thread::sleep(Duration::from_millis(25));
+        // Adaptive polling cuts short-command latency without adding a wait dependency.
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(50);
     }
 }
 #[cfg(unix)]

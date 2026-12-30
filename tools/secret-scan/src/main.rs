@@ -64,17 +64,92 @@ fn is_git_log_invocation<S: AsRef<OsStr>>(arguments: &[S]) -> bool {
     false
 }
 
+fn reject_debug_mode(value: Option<&str>) -> Result<()> {
+    if value == Some("1") {
+        return Err(
+            "Disable Actions step debug logging before scanning; no clean result was recorded.",
+        );
+    }
+    Ok(())
+}
+fn validate_event_name(event: &str) -> Result<()> {
+    if !matches!(
+        event,
+        "push" | "pull_request" | "schedule" | "workflow_dispatch"
+    ) {
+        return Err("Unsupported workflow event.");
+    }
+    Ok(())
+}
+fn parse_pr_base_head(bytes: &[u8]) -> Result<(String, String)> {
+    let event: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "The pull request event is invalid.")?;
+    let base = event["pull_request"]["base"]["sha"]
+        .as_str()
+        .ok_or("The pull request base revision is invalid.")?;
+    let head = event["pull_request"]["head"]["sha"]
+        .as_str()
+        .ok_or("The pull request head revision is invalid.")?;
+    if !valid_revision(base) || !valid_revision(head) {
+        return Err("The pull request revision is invalid.");
+    }
+    Ok((base.to_owned(), head.to_owned()))
+}
+fn validated_real_git(raw: &OsStr) -> Result<PathBuf> {
+    let candidate = Path::new(raw);
+    if !candidate.is_absolute() {
+        return Err("The verified Git executable path must be absolute.");
+    }
+    let canon = fs::canonicalize(candidate)
+        .map_err(|_| "The verified Git executable could not be resolved.")?;
+    let metadata =
+        fs::metadata(&canon).map_err(|_| "The verified Git executable is unavailable.")?;
+    if !metadata.is_file() {
+        return Err("The verified Git executable must be a regular file.");
+    }
+    let name = canon
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or("The verified Git executable name is invalid.")?;
+    let valid_name = if cfg!(windows) {
+        name.eq_ignore_ascii_case("git.exe")
+    } else {
+        name == "git"
+    };
+    if !valid_name {
+        return Err("The verified Git executable must be named git.");
+    }
+    if let Ok(self_exe) = std::env::current_exe().and_then(fs::canonicalize)
+        && canon == self_exe
+    {
+        return Err("The verified Git executable must not resolve to the scanner wrapper.");
+    }
+    Ok(canon)
+}
+fn check_report_size(len: u64) -> Result<()> {
+    if len > 64 * 1024 * 1024 {
+        return Err("The scanner report exceeds its bounded input size.");
+    }
+    Ok(())
+}
 fn wrapper() -> Result<i32> {
+    use std::io::Write;
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let history = is_git_log_invocation(&arguments);
-    let real = environment("GITLEAKS_REAL_GIT")?;
+    let raw_real = environment("GITLEAKS_REAL_GIT")?;
+    let real = validated_real_git(raw_real.as_os_str())?;
     let status = Command::new(real)
         .args(arguments)
         .status()
         .map_err(|_| "The verified Git child could not complete.")?;
     let code = status.code().unwrap_or(-1);
     if history {
-        fs::write(environment("GITLEAKS_GIT_STATUS")?, code.to_string())
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(environment("GITLEAKS_GIT_STATUS")?)
+            .map_err(|_| "The Git-history child status could not be opened.")?;
+        writeln!(file, "{code}")
             .map_err(|_| "The Git-history child status could not be recorded.")?;
         if code != 0 {
             eprintln!("ERROR: The Git-history child did not complete successfully.");
@@ -83,17 +158,20 @@ fn wrapper() -> Result<i32> {
     Ok(code)
 }
 pub fn verify_child_status(path: &Path) -> Result<()> {
-    if fs::read(path).map_err(|_| "The Git-history child did not confirm completion.")? != b"0" {
+    let contents = fs::read_to_string(path)
+        .map_err(|_| "The Git-history child did not confirm completion.")?;
+    let lines: Vec<&str> = contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() || lines.iter().any(|line| *line != "0") {
         return Err("The Git-history child did not complete successfully.");
     }
     Ok(())
 }
 fn scan() -> Result<i32> {
-    if std::env::var("RUNNER_DEBUG").as_deref() == Ok("1") {
-        return Err(
-            "Disable Actions step debug logging before scanning; no clean result was recorded.",
-        );
-    }
+    reject_debug_mode(std::env::var("RUNNER_DEBUG").ok().as_deref())?;
     let workspace = fs::canonicalize(environment("GITHUB_WORKSPACE")?)
         .map_err(|_| "The complete Git workspace is unavailable.")?;
     let git_directory = workspace.join(".git");
@@ -102,12 +180,7 @@ fn scan() -> Result<i32> {
     }
     let event =
         std::env::var("GITHUB_EVENT_NAME").map_err(|_| "The workflow event is unavailable.")?;
-    if !matches!(
-        event.as_str(),
-        "push" | "pull_request" | "schedule" | "workflow_dispatch"
-    ) {
-        return Err("Unsupported workflow event.");
-    }
+    validate_event_name(&event)?;
     log(Level::Info, "Starting the repository secret scan.");
     log(
         Level::Debug,
@@ -193,18 +266,8 @@ fn scan() -> Result<i32> {
     let scope = if event == "pull_request" {
         let bytes = fs::read(environment("GITHUB_EVENT_PATH")?)
             .map_err(|_| "The pull request event could not be read.")?;
-        let event: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| "The pull request event is invalid.")?;
-        let base = event["pull_request"]["base"]["sha"]
-            .as_str()
-            .ok_or("The pull request base revision is invalid.")?;
-        let head = event["pull_request"]["head"]["sha"]
-            .as_str()
-            .ok_or("The pull request head revision is invalid.")?;
-        for revision in [base, head] {
-            if !valid_revision(revision) {
-                return Err("The pull request revision is invalid.");
-            }
+        let (base, head) = parse_pr_base_head(&bytes)?;
+        for revision in [&base, &head] {
             let checked = process::run(
                 Command::new("git").arg("-C").arg(&git_directory).args([
                     "cat-file",
@@ -277,13 +340,11 @@ fn scan() -> Result<i32> {
         return Err("Gitleaks reported scanner errors; no clean result was recorded.");
     }
     verify_child_status(&status_path)?;
-    if fs::metadata(&report_path)
-        .map_err(|_| "Gitleaks did not produce a complete report.")?
-        .len()
-        > 64 * 1024 * 1024
-    {
-        return Err("The scanner report exceeds its bounded input size.");
-    }
+    check_report_size(
+        fs::metadata(&report_path)
+            .map_err(|_| "Gitleaks did not produce a complete report.")?
+            .len(),
+    )?;
     let findings = report::validate_report(
         &fs::read(report_path).map_err(|_| "The complete scanner report could not be read.")?,
         code,
@@ -370,12 +431,60 @@ mod tests {
         let dir = PrivateDir::new(&std::env::temp_dir()).unwrap();
         let status = dir.0.join("git-status");
         assert!(verify_child_status(&status).is_err());
-        for value in ["", "1", "-1", "0\n", "0\n1"] {
+        for value in ["", "\n", "1", "-1", "0\n1", "1\n0\n", "0\n2\n"] {
             fs::write(&status, value).unwrap();
-            assert!(verify_child_status(&status).is_err());
+            assert!(verify_child_status(&status).is_err(), "accepted {value:?}");
         }
-        fs::write(&status, "0").unwrap();
-        assert!(verify_child_status(&status).is_ok());
+        for value in ["0", "0\n", "0\n0\n"] {
+            fs::write(&status, value).unwrap();
+            assert!(verify_child_status(&status).is_ok(), "rejected {value:?}");
+        }
+    }
+
+    #[test]
+    fn debug_event_pr_json_and_report_size_refusals() {
+        assert!(reject_debug_mode(None).is_ok());
+        assert!(reject_debug_mode(Some("0")).is_ok());
+        assert!(reject_debug_mode(Some("1")).is_err());
+        for ev in ["push", "pull_request", "schedule", "workflow_dispatch"] {
+            assert!(validate_event_name(ev).is_ok());
+        }
+        assert!(validate_event_name("issue_comment").is_err());
+        let base = "0".repeat(40);
+        let head = "a".repeat(40);
+        let ok = format!(
+            r#"{{"pull_request":{{"base":{{"sha":"{base}"}},"head":{{"sha":"{head}"}}}}}}"#
+        );
+        assert_eq!(parse_pr_base_head(ok.as_bytes()).unwrap(), (base, head));
+        assert!(parse_pr_base_head(b"not json").is_err());
+        assert!(
+            parse_pr_base_head(
+                br#"{"pull_request":{"base":{"sha":"HEAD"},"head":{"sha":"main"}}}"#
+            )
+            .is_err()
+        );
+        assert!(check_report_size(64 * 1024 * 1024).is_ok());
+        assert!(check_report_size(64 * 1024 * 1024 + 1).is_err());
+    }
+
+    #[test]
+    fn validated_real_git_enforces_absolute_basename_and_distinct_exe() {
+        let dir = PrivateDir::new(&std::env::temp_dir()).unwrap();
+        let name = if cfg!(windows) { "git.exe" } else { "git" };
+        let fake_git = dir.0.join(name);
+        fs::write(&fake_git, b"").unwrap();
+        assert!(validated_real_git(fake_git.as_os_str()).is_ok());
+        assert!(validated_real_git(OsStr::new(name)).is_err());
+        let bad = dir.0.join(if cfg!(windows) { "git.cmd" } else { "sh" });
+        fs::write(&bad, b"").unwrap();
+        assert!(validated_real_git(bad.as_os_str()).is_err());
+        assert!(validated_real_git(dir.0.as_os_str()).is_err());
+        if let Ok(self_exe) = std::env::current_exe() {
+            assert!(validated_real_git(self_exe.as_os_str()).is_err());
+        }
+        if let Ok(real) = process::real_git() {
+            assert!(validated_real_git(real.as_os_str()).is_ok());
+        }
     }
 
     #[test]

@@ -331,7 +331,7 @@ fn build() -> Installed {
         installed: executable.is_file() && installed_root.join(".crates2.json").is_file(),
         lock_unchanged,
         manifest_has_vendor: manifest_text.contains("vendor/grammers/*/src/**")
-            && manifest_text.contains("docs/rust-*.md"),
+            && manifest_text.contains("docs/*.md"),
         standalone_tools,
     }
 }

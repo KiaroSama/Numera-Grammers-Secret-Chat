@@ -20,7 +20,7 @@ env:
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   toolchain:
@@ -97,6 +97,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TERM_COLOR: always
       RUSTFLAGS: ${{ matrix.profile == 'portable-aes' && '--cfg aes_backend="soft"' || '' }}
+      TSC_RUST_AES_BACKEND: ${{ matrix.profile == 'portable-aes' && 'soft' || 'default' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,12 +109,16 @@ jobs:
           set -euo pipefail
           canonical_temp=$(cd "$RUNNER_TEMP" && pwd -P)
           printf 'TMPDIR=%s\n' "$canonical_temp" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
         if: matrix.os != 'windows-11-arm'
         with:
           toolchain: ${{ matrix.toolchain }}
           targets: ${{ matrix.target }}
           components: rustfmt,clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.os != 'windows-11-arm'
+        with:
+          prefix-key: rust-build-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.toolchain }}-${{ matrix.profile }}
       - name: Install native Windows ARM64 toolchain
         if: matrix.os == 'windows-11-arm'
         shell: pwsh
@@ -187,16 +192,22 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --no-deps --all-features
-      - name: Audit locked dependencies
+      - name: Install prebuilt audit and deny tools
+        if: matrix.os == 'ubuntu-24.04' && matrix.toolchain == needs.toolchain.outputs.channel && matrix.profile == 'debug'
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.20.2
+      - name: Audit locked dependencies and supply-chain policy
         if: matrix.os == 'ubuntu-24.04' && matrix.toolchain == needs.toolchain.outputs.channel && matrix.profile == 'debug'
         shell: bash
         run: |
           set -euo pipefail
-          cargo install cargo-audit --version '=0.23.0' --locked
           # Upstream grammers-session -> serde_with lists optional chrono in Cargo.lock;
           # the workspace dependency tree has no activated chrono edge.
           # cargo-audit scans the complete lockfile, including optional dependencies.
           cargo audit --deny warnings --ignore RUSTSEC-2026-0543
+          cargo audit --file tools/secret-scan/Cargo.lock --deny warnings
+          cargo deny check
       - name: Test the standalone secret scanner helper
         if: matrix.os == 'ubuntu-24.04' && matrix.toolchain == needs.toolchain.outputs.channel && matrix.profile == 'debug'
         shell: bash
@@ -223,7 +234,6 @@ jobs:
             target/release/Numera-Grammers-Secret-Chat matrix-evidence --doctests rust-doctests.txt
             tee -a rust-tests.txt < rust-doctests.txt
           else
-            cargo build --locked --all-features --all-targets
             cargo test --locked --all-features --all-targets --no-fail-fast -- --test-threads=2 2>&1 | tee rust-tests.txt
             cargo test --locked --all-features --doc -- --format pretty 2>&1 | tee rust-doctests.txt
             target/debug/Numera-Grammers-Secret-Chat matrix-evidence --doctests rust-doctests.txt
@@ -247,7 +257,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content rust-doctests.txt | Add-Content rust-tests.txt -Encoding utf8
       - name: Compile from a path containing spaces (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.os == 'windows-2025'
         shell: pwsh
         run: |
           $targetDir = Join-Path $env:RUNNER_TEMP 'Secret Chat Space Path'
@@ -423,9 +433,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: rust-vendored-${{ matrix.os }}
       - name: Fetch locked dependencies
         shell: pwsh
         run: ./.github/scripts/Fetch-LockedDependencies.ps1
@@ -434,10 +447,8 @@ jobs:
         run: |
           . .github/scripts/Log.ps1
           Write-CiLog INFO 'Testing vendored session, proxy, client, and parser code with the workspace lock'
-          foreach ($crate in 'grammers-session', 'grammers-mtsender', 'grammers-client') {
-            cargo test --locked --package $crate --all-features
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          cargo test --locked -p grammers-session -p grammers-mtsender -p grammers-client --all-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   headless:
     name: Check library without default features
@@ -448,9 +459,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: rust-headless
       - name: Fetch locked dependencies
         shell: bash
         run: bash .github/scripts/fetch-locked-dependencies.sh
@@ -478,13 +492,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
           components: rustfmt,clippy,llvm-tools-preview
-      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          tool: cargo-llvm-cov
+          prefix-key: rust-coverage
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-llvm-cov@0.9.4
       - name: Fetch locked dependencies
         shell: bash
         run: bash .github/scripts/fetch-locked-dependencies.sh
@@ -666,6 +683,7 @@ jobs:
           chmod 600 "$work/publisher.pfx" "$work/key.pem"
           jq -er .public_key_pem docs/signing/publisher.json > "$work/public.pem"
           archive="native-$NATIVE_TARGET.tar.gz"
+          (cd unsigned && sha256sum --strict --check SHA256SUMS)
           mkdir -p signed
           cp "unsigned/$archive" "signed/$archive"
           openssl dgst -sha256 -sign "$work/key.pem" -out "signed/$archive.sig" "signed/$archive"
@@ -690,9 +708,12 @@ jobs:
           if (-not $env:NUMERA_SIGNING_PASSWORD) { throw 'Missing signing password' }
           $work = Join-Path $env:RUNNER_TEMP ("sign-" + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $cert = $null
+          $rsa = $null
           try {
             $pfx = Join-Path $work 'publisher.pfx'
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:NUMERA_SIGNING_PFX_BASE64))
+            Remove-Item Env:NUMERA_SIGNING_PFX_BASE64 -ErrorAction SilentlyContinue
             $cert = [System.Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12FromFile(
               $pfx,
               $env:NUMERA_SIGNING_PASSWORD,
@@ -703,9 +724,19 @@ jobs:
             $imported = $null
             try {
               $imported = Import-PfxCertificate -FilePath $pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password (ConvertTo-SecureString $env:NUMERA_SIGNING_PASSWORD -AsPlainText -Force)
+              Remove-Item Env:NUMERA_SIGNING_PASSWORD -ErrorAction SilentlyContinue
               $archive = "native-$env:NATIVE_TARGET.zip"
+              $archivePath = Join-Path unsigned $archive
+              $unsignedSums = Get-Content -LiteralPath (Join-Path unsigned 'SHA256SUMS') | Where-Object { $_ -match "\s+\*?$([regex]::Escape($archive))$" } | Select-Object -First 1
+              if (-not $unsignedSums -or $unsignedSums -notmatch '^(?<hash>[0-9a-f]{64})\s+') {
+                throw "Missing unsigned archive SHA-256 entry for $archive"
+              }
+              $actualUnsignedHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualUnsignedHash -ne $Matches.hash) {
+                throw "Unsigned archive SHA-256 mismatch for $archive"
+              }
               $pkg = Join-Path $work 'pkg'
-              Expand-Archive -LiteralPath (Join-Path unsigned $archive) -DestinationPath $pkg
+              Expand-Archive -LiteralPath $archivePath -DestinationPath $pkg
               $binary = Join-Path $pkg 'bin/Numera-Grammers-Secret-Chat.exe'
               if (-not (Test-Path -LiteralPath $binary)) { throw 'Release archive missing bin/Numera-Grammers-Secret-Chat.exe' }
               $arch = if ($env:NATIVE_TARGET -like 'aarch64-*') { 'arm64' } else { 'x64' }
@@ -768,6 +799,8 @@ jobs:
               $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
               [IO.File]::WriteAllText("$dest.sha256", "$hash *$archive`n", [Text.ASCIIEncoding]::new())
             } finally {
+              if ($rsa) { $rsa.Dispose() }
+              if ($cert) { $cert.Dispose() }
               if ($imported) {
                 $store.Remove($imported)
               }
@@ -785,7 +818,7 @@ jobs:
 
   publish:
     name: Publish signed native packages
-    if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0'
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: signing
     environment: numera-signing
     runs-on: ubuntu-24.04

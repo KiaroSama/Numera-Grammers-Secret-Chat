@@ -80,6 +80,7 @@ cp -- "$inventory" "$output/source-files.nul"
 extracted="$work/Source Archive With Spaces"
 mkdir -p -- "$extracted"
 tar -xf "$output/numera-grammers-secret-chat-source.tar" -C "$extracted"
+export CARGO_TARGET_DIR="$work/target"
 log INFO 'Compiling the extracted source archive from a path containing spaces'
 cargo check --locked --all-targets --all-features --manifest-path "$extracted/Cargo.toml"
 
