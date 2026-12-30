@@ -37,11 +37,13 @@ pub struct UpdatesReceiver {
     buffer: VecDeque<UpdateAndPeers>,
     should_get_state: bool,
     should_catch_up: bool,
+    self_is_bot: Option<bool>,
 }
 
 async fn prepare_channel_difference(
     mut request: tl::functions::updates::GetChannelDifference,
     session: Arc<ErasedSession>,
+    self_is_bot: &mut Option<bool>,
 ) -> Result<
     Option<tl::functions::updates::GetChannelDifference>,
     Box<dyn std::error::Error + Send + Sync>,
@@ -61,15 +63,18 @@ async fn prepare_channel_difference(
             channel_id: id,
             access_hash: auth.hash(),
         });
-        request.limit = if session
-            .peer(PeerId::self_user())
-            .await?
-            .map(|user| match user {
-                PeerInfo::User { bot, .. } => bot.unwrap_or(false),
+        let is_bot = match *self_is_bot {
+            Some(cached) => cached,
+            None => match session.peer(PeerId::self_user()).await? {
+                Some(PeerInfo::User { bot, .. }) => {
+                    let v = bot.unwrap_or(false);
+                    *self_is_bot = Some(v);
+                    v
+                }
                 _ => false,
-            })
-            .unwrap_or(false)
-        {
+            },
+        };
+        request.limit = if is_bot {
             BOT_CHANNEL_DIFF_LIMIT
         } else {
             USER_CHANNEL_DIFF_LIMIT
@@ -148,6 +153,7 @@ impl UpdatesReceiver {
             buffer,
             should_get_state,
             should_catch_up,
+            self_is_bot: None,
         })
     }
 
@@ -210,7 +216,13 @@ impl UpdatesReceiver {
                     match self.message_box.get_channel_difference() {
                         Some(gd) => {
                             let channel_id = requested_channel_id(&gd.channel)?;
-                            match prepare_channel_difference(gd, session.clone()).await? {
+                            match prepare_channel_difference(
+                                gd,
+                                session.clone(),
+                                &mut self.self_is_bot,
+                            )
+                            .await?
+                            {
                                 Some(request) => Some(request),
                                 None => {
                                     self.end_channel_difference(
@@ -422,12 +434,7 @@ impl UpdatesReceiver {
         let Some(hook) = &self.durable else {
             return Ok(false);
         };
-        if let Some(input) = hook
-            .run(|hook| hook.pending_live())
-            .await?
-            .into_iter()
-            .next()
-        {
+        if let Some(input) = hook.run(|hook| hook.peek_first_live()).await? {
             Box::pin(self.process_staged_updates(input)).await?;
             return Ok(true);
         }
@@ -532,12 +539,17 @@ impl UpdatesReceiver {
     }
     async fn refresh_durable(&mut self) -> Result<(), InvocationError> {
         if let Some(worker) = &self.durable {
-            let (checkpoint, pending) = worker
-                .run(|hook| Ok((hook.restore()?, hook.replay()?)))
+            let seen = self.seen_receipts.clone();
+            let (checkpoint, held_ids, pending) = worker
+                .run(move |hook| {
+                    let checkpoint = hook.restore()?;
+                    let (held_ids, unseen) = hook.replay_since(&seen)?;
+                    Ok((checkpoint, held_ids, unseen))
+                })
                 .await?;
             let staged =
                 MessageBoxes::from_durable_checkpoint(&checkpoint).map_err(|_| IngressRefused)?;
-            let held = pending.iter().map(|(id, _)| *id).collect::<BTreeSet<_>>();
+            let held = held_ids.into_iter().collect::<BTreeSet<_>>();
             self.seen_receipts.retain(|id| held.contains(id));
             for (id, output) in pending {
                 if self.seen_receipts.insert(id) {

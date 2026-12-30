@@ -192,29 +192,45 @@ fn parse_tasklist_output(pid: u32, stdout: &[u8], stderr: &[u8]) -> ProcessState
 }
 
 pub(crate) fn cleanup(parent: &Path, prefix: &str) {
-    cleanup_with(parent, prefix, native_process, |path| {
+    static CLEANED: std::sync::LazyLock<Mutex<HashSet<(PathBuf, String)>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
+    let key = (
+        std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf()),
+        prefix.to_owned(),
+    );
+    if let Ok(seen) = CLEANED.lock()
+        && seen.contains(&key)
+    {
+        return;
+    }
+    if cleanup_with(parent, prefix, native_process, |path| {
         std::fs::remove_file(path)
-    });
+    }) && let Ok(mut seen) = CLEANED.lock()
+    {
+        seen.insert(key);
+    }
 }
 fn cleanup_with(
     parent: &Path,
     prefix: &str,
     probe: impl Fn(u32) -> ProcessState,
     remove: impl Fn(&Path) -> io::Result<()>,
-) {
+) -> bool {
     if !prefix_valid(prefix) {
-        return;
+        return false;
     }
     let Ok(parent) = std::path::absolute(parent) else {
-        return;
+        return false;
     };
     let Ok(entries) = std::fs::read_dir(parent) else {
         tracing::warn!("Owned temporary cleanup deferred");
-        return;
+        return false;
     };
+    let mut all_clear = true;
     let mut pids = HashMap::new();
     for entry in entries {
         let Ok(entry) = entry else {
+            all_clear = false;
             continue;
         };
         let path = entry.path();
@@ -242,6 +258,7 @@ fn cleanup_with(
         }
         let our_pid = pid == std::process::id();
         if our_pid && !ACTIVE.lock().is_ok_and(|active| !active.contains(&path)) {
+            all_clear = false;
             continue;
         }
         let Ok(file) = crate::storage_file::no_follow_options()
@@ -249,21 +266,27 @@ fn cleanup_with(
             .write(true)
             .open(&path)
         else {
+            all_clear = false;
             continue;
         };
         if !file.metadata().is_ok_and(|m| m.is_file()) {
+            all_clear = false;
             continue;
         }
         if file.try_lock().is_err() {
+            all_clear = false;
             continue;
         }
         if !our_pid && *pids.entry(pid).or_insert_with(|| probe(pid)) != ProcessState::Dead {
+            all_clear = false;
             continue;
         }
         if remove(&path).is_err() {
+            all_clear = false;
             tracing::warn!("Owned temporary cleanup deferred");
         }
     }
+    all_clear
 }
 #[cfg(test)]
 mod tests;

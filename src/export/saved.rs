@@ -1,7 +1,7 @@
 //! Validated offline export boundary. Export failures never disclose archived contents or paths.
 use super::{
     error::{ExportError, Result},
-    files::{normalize_path, prepare_relative_path},
+    files::{PathAllocator, normalize_path},
     format::DateContext,
     html_writer::HtmlWriter,
     json_writer::JsonWriter,
@@ -185,7 +185,7 @@ pub fn export_saved_chat_with_copier(
         move |source, target, _| copier(source, target),
     )
 }
-fn allowed_source(source: &Path, output_root: &Path, source_root: Option<&Path>) -> bool {
+fn allowed_source(source: &Path, output_root: &Path, canon_source_root: Option<&Path>) -> bool {
     let Ok(metadata) = fs::symlink_metadata(source) else {
         return false;
     };
@@ -198,14 +198,13 @@ fn allowed_source(source: &Path, output_root: &Path, source_root: Option<&Path>)
     if resolved.starts_with(output_root) {
         return false;
     }
-    let Some(root) = source_root else {
+    let Some(canon_root) = canon_source_root else {
         return true;
     };
-    let (Ok(canon_root), Ok(canon_source)) = (fs::canonicalize(root), fs::canonicalize(source))
-    else {
+    let Ok(canon_source) = fs::canonicalize(source) else {
         return false;
     };
-    if !canon_source.starts_with(&canon_root) {
+    if !canon_source.starts_with(canon_root) {
         return false;
     }
     let Ok(abs_source) = std::path::absolute(source) else {
@@ -217,7 +216,7 @@ fn allowed_source(source: &Path, output_root: &Path, source_root: Option<&Path>)
         if current
             .parent()
             .and_then(|parent| fs::canonicalize(parent).ok())
-            .is_some_and(|parent| parent.starts_with(&canon_root))
+            .is_some_and(|parent| parent.starts_with(canon_root))
             && fs::symlink_metadata(&current).is_ok_and(|meta| meta.file_type().is_symlink())
         {
             return false;
@@ -270,9 +269,18 @@ fn export_saved_chat_scoped(
     settings.path = normalize_path(&settings, None, &dates)?;
     let (mut messages, mut sources) = parse_with_sources(records, own, peer, &dates)?;
     let output_root = resolve_path(&settings.path)?;
+    let canon_source_root = match source_root {
+        Some(root) => fs::canonicalize(root).ok(),
+        None => None,
+    };
     // Snapshot source eligibility before a writer creates its own output or
     // assets. A missing attachment must never become generated export media.
-    sources.retain(|_, source| allowed_source(source.as_path(), &output_root, source_root));
+    sources.retain(|_, source| {
+        if source_root.is_some() && canon_source_root.is_none() {
+            return false;
+        }
+        allowed_source(source.as_path(), &output_root, canon_source_root.as_deref())
+    });
     let mut peers = BTreeMap::new();
     peers.insert(own.id, Peer::User(PeerUser::from(own)));
     peers.insert(peer.id, Peer::User(PeerUser::from(peer)));
@@ -327,6 +335,7 @@ fn copy_files(
     copier: &mut impl FnMut(&Path, &Path, u64) -> Result<()>,
 ) -> Result<usize> {
     let mut copied = 0;
+    let mut allocator = PathAllocator::new();
     for message in messages {
         if skip_message_by_date(message, s) {
             continue;
@@ -361,7 +370,7 @@ fn copy_files(
         if file.skip_reason != SkipReason::None {
             continue;
         }
-        let relative = prepare_relative_path(&s.path, &file.suggested_path);
+        let relative = allocator.prepare(&s.path, &file.suggested_path);
         let target = s.path.join(&relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|_| ExportError::Filesystem)?;

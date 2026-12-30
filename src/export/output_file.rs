@@ -2,13 +2,13 @@
 use super::error::{ExportError, Result};
 use std::{
     fs,
-    io::Write,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
 };
 pub struct OutputFile {
     path: PathBuf,
     offset: u64,
-    file: Option<std::fs::File>,
+    file: Option<BufWriter<std::fs::File>>,
 }
 impl OutputFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -28,7 +28,9 @@ impl OutputFile {
         self.offset == 0
     }
     pub fn close(&mut self) {
-        self.file = None;
+        if let Some(mut writer) = self.file.take() {
+            let _ = writer.flush();
+        }
     }
     fn reopen(&mut self) -> Result<()> {
         if self.file.is_some() {
@@ -77,7 +79,7 @@ impl OutputFile {
         {
             return Err(ExportError::Filesystem);
         }
-        self.file = Some(file);
+        self.file = Some(BufWriter::with_capacity(64 * 1024, file));
         Ok(())
     }
     pub fn write_block(&mut self, block: &[u8]) -> Result<()> {
@@ -86,7 +88,6 @@ impl OutputFile {
             if !block.is_empty() {
                 let file = self.file.as_mut().ok_or(ExportError::WriterState)?;
                 file.write_all(block).map_err(|_| ExportError::Filesystem)?;
-                file.flush().map_err(|_| ExportError::Filesystem)?;
                 self.offset = self
                     .offset
                     .checked_add(block.len() as u64)

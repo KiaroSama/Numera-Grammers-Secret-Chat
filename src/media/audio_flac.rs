@@ -1,5 +1,5 @@
 //! Bounded FLAC metadata block parser (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`).
-use super::{AudioMetadata, MAX_COVER_BYTES, MAX_DURATION_SECONDS, MAX_TAG_BYTES};
+use super::{AudioMetadata, AudioSniffWant, MAX_COVER_BYTES, MAX_DURATION_SECONDS, MAX_TAG_BYTES};
 use std::io::{Read, Seek, SeekFrom};
 use zeroize::Zeroizing;
 
@@ -10,15 +10,26 @@ pub(super) fn parse_flac<R: Read + Seek + ?Sized>(
     reader: &mut R,
     start: u64,
     file_size: u64,
+    want: AudioSniffWant,
     out: &mut AudioMetadata,
 ) {
     let mut pos = 4u64;
-    let mut front_cover = false;
+    let mut front_cover = !want.cover;
     let mut fallback_cover: Option<Vec<u8>> = None;
     let mut blocks_seen = 0usize;
     let mut bytes_read = 0usize;
     loop {
         if blocks_seen >= MAX_FLAC_METADATA_BLOCKS || bytes_read >= MAX_FLAC_TOTAL_READ {
+            break;
+        }
+        if !want.duration && !want.title && !want.performer && front_cover {
+            break;
+        }
+        if (!want.duration || out.duration.is_some())
+            && (!want.title || out.title.is_some())
+            && (!want.performer || out.performer.is_some())
+            && front_cover
+        {
             break;
         }
         blocks_seen += 1;
@@ -49,7 +60,8 @@ pub(super) fn parse_flac<R: Read + Seek + ?Sized>(
             break;
         }
         let want_block = match block_type {
-            0 | 4 => true,
+            0 => want.duration && out.duration.is_none(),
+            4 => (want.title && out.title.is_none()) || (want.performer && out.performer.is_none()),
             6 => !front_cover,
             _ => false,
         };

@@ -142,6 +142,7 @@ pub(crate) struct StreamingDecryptSaver {
     cipher: IgeDecryptor,
     remaining_encrypted: u64,
     remaining_plain: u64,
+    plain_buf: zeroize::Zeroizing<Vec<u8>>,
     absolute: std::path::PathBuf,
     #[cfg(unix)]
     parent: std::path::PathBuf,
@@ -166,6 +167,7 @@ impl StreamingDecryptSaver {
             cipher: IgeDecryptor::new(&key.key, &key.iv),
             remaining_encrypted: expected,
             remaining_plain: size,
+            plain_buf: zeroize::Zeroizing::new(Vec::new()),
             absolute,
             #[cfg(unix)]
             parent,
@@ -173,14 +175,39 @@ impl StreamingDecryptSaver {
         })
     }
 
+    fn flush_plain_buf(&mut self) -> Result<()> {
+        if self.plain_buf.is_empty() {
+            return Ok(());
+        }
+        let written = self.temporary.write_all(&self.plain_buf);
+        self.plain_buf.zeroize();
+        written.map_err(|_| Error::Storage)
+    }
+
     pub(crate) fn write_encrypted_chunk(&mut self, chunk: &mut [u8]) -> Result<()> {
+        const BUF_CAP: usize = 512 * 1024;
         if !chunk.len().is_multiple_of(16) || (chunk.len() as u64) > self.remaining_encrypted {
             return Err(Error::Media);
         }
         if !chunk.is_empty() {
             self.cipher.decrypt_in_place(chunk);
             let plain = (self.remaining_plain.min(chunk.len() as u64)) as usize;
-            let written = self.temporary.write_all(&chunk[..plain]);
+            let written = if self.plain_buf.is_empty() && plain >= BUF_CAP {
+                self.temporary.write_all(&chunk[..plain])
+            } else {
+                if self.plain_buf.len().saturating_add(plain) > BUF_CAP
+                    && let Err(err) = self.flush_plain_buf()
+                {
+                    chunk.zeroize();
+                    return Err(err);
+                }
+                if plain >= BUF_CAP {
+                    self.temporary.write_all(&chunk[..plain])
+                } else {
+                    self.plain_buf.extend_from_slice(&chunk[..plain]);
+                    Ok(())
+                }
+            };
             chunk.zeroize();
             written.map_err(|_| Error::Storage)?;
             self.remaining_encrypted -= chunk.len() as u64;
@@ -190,12 +217,13 @@ impl StreamingDecryptSaver {
     }
 
     pub(crate) fn finish(
-        self,
+        mut self,
         before_persist: impl FnOnce() -> Result<()>,
     ) -> Result<std::path::PathBuf> {
         if self.remaining_encrypted != 0 || self.remaining_plain != 0 {
             return Err(Error::Media);
         }
+        self.flush_plain_buf()?;
         self.temporary
             .as_file()
             .sync_all()

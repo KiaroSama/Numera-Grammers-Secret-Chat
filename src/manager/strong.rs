@@ -227,13 +227,19 @@ impl<T: Transport> StrongSecretChatManager<T> {
             return Ok(());
         }
     }
-    fn message_ready(&self, batch: u64, index: usize) -> Result<bool> {
+    fn message_ready_with_update(
+        &self,
+        batch: u64,
+        index: usize,
+        update: &tl::enums::Update,
+    ) -> Result<bool> {
         let manager = &self.inner.manager.inner;
         // Keep creation admission locked until the journal makes its decision.
         let slots = manager.creation_slots.lock().map_err(|_| Error::Storage)?;
-        self.inner.ingress.message_ready(
+        self.inner.ingress.message_ready_with_update(
             batch,
             index,
+            update,
             !slots.is_empty() || manager.creating.load(Ordering::Acquire) > 0,
         )
     }
@@ -245,7 +251,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
             let output = batch.updates()?;
             for (index, (update, _peers)) in output.0.into_iter().enumerate() {
                 self.ready()?;
-                if self.inner.ingress.row_applied(batch.id, index)? {
+                if index < batch.cursor || batch.applied.contains(&index) {
                     continue;
                 }
                 let id = match &update {
@@ -266,7 +272,7 @@ impl<T: Transport> StrongSecretChatManager<T> {
                 }
                 let is_message = matches!(&update, tl::enums::Update::NewEncryptedMessage(_));
                 if is_message {
-                    if !self.message_ready(batch.id, index)? {
+                    if !self.message_ready_with_update(batch.id, index, &update)? {
                         batch_progressed |= self.inner.ingress.row_applied(batch.id, index)?;
                         continue;
                     }
@@ -354,7 +360,15 @@ impl<T: Transport> StrongSecretChatManager<T> {
                     continue;
                 }
                 let deferred = if is_message {
-                    !self.message_ready(batch.id, index)?
+                    // `update` was moved into `apply`, so re-check via the ledger row only on deferred errors.
+                    let manager = &self.inner.manager.inner;
+                    let slots = manager.creation_slots.lock().map_err(|_| Error::Storage)?;
+                    let creating =
+                        !slots.is_empty() || manager.creating.load(Ordering::Acquire) > 0;
+                    !self
+                        .inner
+                        .ingress
+                        .message_ready(batch.id, index, creating)?
                 } else {
                     self.inner
                         .manager

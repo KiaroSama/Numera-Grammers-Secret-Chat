@@ -55,6 +55,8 @@ fn is_pristine_zero_state(checkpoint: &[u8]) -> bool {
     machine.is_empty() && state.pts == 0 && state.qts == 0 && state.date == 0
 }
 
+type ReplaySince = (Vec<u64>, Vec<(u64, UpdateAndPeers)>);
+
 impl DurableIngressHook for DurableIngress {
     fn prepare_attachment(&self) -> std::result::Result<(), IngressRefused> {
         let mut core = self
@@ -136,6 +138,107 @@ impl DurableIngressHook for DurableIngress {
         self.notification.notify_one();
         result.map_err(|ref error| refuse_with("stage_live:persist", "live", error))
     }
+    fn stage_live_batch(
+        &self,
+        dc_id: i32,
+        inputs: &[grammers_session::updates::UpdatesLike],
+    ) -> std::result::Result<(), IngressRefused> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        if inputs.len() == 1 {
+            return self.stage_live(dc_id, &inputs[0]);
+        }
+        let mut core = self
+            .core
+            .lock()
+            .map_err(|_| refuse("stage_live_batch:lock"))?;
+        core.ready().map_err(|_| refuse("stage_live_batch:ready"))?;
+        if dc_id != core.backend.binding().dc_id() {
+            core.failed = true;
+            return Err(refuse("stage_live_batch:dc_mismatch"));
+        }
+        let mut ledger: Option<super::ledger::Ledger> = None;
+        let mut volatile_pending = Vec::new();
+        for input in inputs {
+            if super::ledger::is_channel_only_live(input) {
+                if core.ledger.paused {
+                    core.failed = true;
+                    return Err(refuse_with(
+                        "stage_live_batch:channel_paused",
+                        "live",
+                        &crate::error::Error::Paused,
+                    ));
+                }
+                let encoded =
+                    grammers_session::updates::durable::encode_live(input).map_err(|_| {
+                        refuse_with(
+                            "stage_live_batch:channel_encode",
+                            "live",
+                            &crate::error::Error::Capacity,
+                        )
+                    })?;
+                if encoded.len() > core.limits.batch_bytes {
+                    core.failed = true;
+                    return Err(refuse_with(
+                        "stage_live_batch:channel_batch_bytes",
+                        "live",
+                        &crate::error::Error::Capacity,
+                    ));
+                }
+                let owned =
+                    grammers_session::updates::durable::decode_live(&encoded).map_err(|_| {
+                        refuse_with(
+                            "stage_live_batch:channel_decode",
+                            "live",
+                            &crate::error::Error::InvalidState,
+                        )
+                    })?;
+                volatile_pending.push(owned);
+            } else {
+                let target = ledger.get_or_insert_with(|| core.ledger.clone());
+                let staged = grammers_session::updates::durable::encode_live(input)
+                    .map_err(|_| crate::error::Error::Capacity)
+                    .and_then(|envelope| target.stage_live(envelope, &core.limits));
+                if let Err(ref error) = staged {
+                    core.failed = true;
+                    return Err(refuse_with("stage_live_batch:stage", "live", error));
+                }
+            }
+        }
+        if let Some(updated) = ledger {
+            let state = core.state.clone();
+            if let Err(ref error) = core.persist(state, updated) {
+                core.failed = true;
+                return Err(refuse_with("stage_live_batch:persist", "live", error));
+            }
+        }
+        for owned in volatile_pending {
+            if core.volatile_live.len() >= core.limits.records {
+                core.volatile_live.pop_front();
+            }
+            core.volatile_live.push_back(owned);
+        }
+        self.notification.notify_one();
+        Ok(())
+    }
+    fn peek_first_live(
+        &self,
+    ) -> std::result::Result<Option<grammers_session::updates::UpdatesLike>, IngressRefused> {
+        let mut core = self
+            .core
+            .lock()
+            .map_err(|_| refuse("peek_first_live:lock"))?;
+        core.ready().map_err(|_| refuse("peek_first_live:ready"))?;
+        if let Some(item) = core
+            .ledger
+            .peek_first_live()
+            .map_err(|_| refuse("peek_first_live:decode"))?
+        {
+            return Ok(Some(item));
+        }
+        Ok(core.volatile_live.pop_front())
+    }
     fn pending_live(
         &self,
     ) -> std::result::Result<Vec<grammers_session::updates::UpdatesLike>, IngressRefused> {
@@ -179,6 +282,35 @@ impl DurableIngressHook for DurableIngress {
         replayed.extend(core.volatile_replay.drain(..));
         Ok(replayed)
     }
+    fn replay_since(
+        &self,
+        seen: &std::collections::BTreeSet<u64>,
+    ) -> std::result::Result<ReplaySince, IngressRefused> {
+        let mut core = self.core.lock().map_err(|_| refuse("replay_since:lock"))?;
+        core.ready().map_err(|_| refuse("replay_since:ready"))?;
+        let mut held = Vec::with_capacity(core.ledger.batches.len() + core.volatile_replay.len());
+        let mut unseen = Vec::new();
+        for batch in &core.ledger.batches {
+            held.push(batch.id);
+            if !seen.contains(&batch.id) {
+                let mut output = batch.updates().map_err(|_| refuse("replay_since:decode"))?;
+                let mut index = 0;
+                output.0.retain(|_| {
+                    let retain = !batch.applied.contains(&index);
+                    index += 1;
+                    retain
+                });
+                unseen.push((batch.id, output));
+            }
+        }
+        for (id, output) in core.volatile_replay.drain(..) {
+            held.push(id);
+            if !seen.contains(&id) {
+                unseen.push((id, output));
+            }
+        }
+        Ok((held, unseen))
+    }
     fn commit(
         &self,
         before: &[u8],
@@ -196,6 +328,25 @@ impl DurableIngressHook for DurableIngress {
             core.failed = true;
         }
         result.map_err(|ref error| refuse_with("commit:capture", "commit", error))
+    }
+    fn try_pass_through(
+        &self,
+        _dc_id: i32,
+        body: &[u8],
+    ) -> Option<std::result::Result<(), IngressRefused>> {
+        match requests::inspect(body) {
+            Ok(Request::Other) => {
+                let core = match self.core.lock() {
+                    Ok(core) => core,
+                    Err(_) => return Some(Err(refuse("pass_through:lock"))),
+                };
+                match core.ready() {
+                    Ok(()) => Some(Ok(())),
+                    Err(_) => Some(Err(refuse("pass_through:ready"))),
+                }
+            }
+            _ => None,
+        }
     }
     fn guard_request(&self, dc_id: i32, body: &[u8]) -> std::result::Result<u64, IngressRefused> {
         let mut core = self.core.lock().map_err(|_| refuse("guard_request:lock"))?;
@@ -269,6 +420,9 @@ impl DurableIngressHook for DurableIngress {
         request: &[u8],
         response: &[u8],
     ) -> std::result::Result<(), IngressRefused> {
+        if permit == 0 {
+            return Err(refuse("guard_result:zero_permit"));
+        }
         let mut core = self.core.lock().map_err(|_| refuse("guard_result:lock"))?;
         core.ready().map_err(|_| refuse("guard_result:ready"))?;
         if core.issued.remove(&permit) != Some((dc_id, sha2::Sha256::digest(request).into())) {
@@ -276,13 +430,19 @@ impl DurableIngressHook for DurableIngress {
         }
         let request_kind =
             requests::inspect(request).map_err(|_| refuse("guard_result:inspect"))?;
-        let before = core
-            .ledger
-            .checkpoint()
-            .map_err(|_| refuse("guard_result:checkpoint"))?
-            .to_vec();
-        let mut machine = MessageBoxes::from_durable_checkpoint(&before)
-            .map_err(|_| refuse("guard_result:decode_before"))?;
+        let (before, mut machine) = match request_kind {
+            Request::State | Request::Difference(_) | Request::Channel(_) => {
+                let before = core
+                    .ledger
+                    .checkpoint()
+                    .map_err(|_| refuse("guard_result:checkpoint"))?
+                    .to_vec();
+                let machine = MessageBoxes::from_durable_checkpoint(&before)
+                    .map_err(|_| refuse("guard_result:decode_before"))?;
+                (before, machine)
+            }
+            _ => return Ok(()),
+        };
         let req_label = match &request_kind {
             Request::Difference(_) => "difference",
             Request::Channel(_) => "channel",

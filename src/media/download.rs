@@ -17,11 +17,24 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicI32, AtomicUsize, Ordering},
     },
 };
 use tokio::{sync::mpsc, task::JoinSet};
 use zeroize::Zeroizing;
+
+async fn acquire_download_permit() -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    match super::config::current_limiters() {
+        Some(limiters) => {
+            let _wait = limiters.enter_wait();
+            match super::config::current_download_part_semaphore() {
+                Some(sem) => Ok(Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?)),
+                None => Ok(None),
+            }
+        }
+        None => Ok(None),
+    }
+}
 
 pub(crate) async fn fetch_chunk_with_retry<D: Downloadable>(
     client: &Client,
@@ -31,23 +44,112 @@ pub(crate) async fn fetch_chunk_with_retry<D: Downloadable>(
     guard: &TransferGuard,
     config: super::TransferConfig,
 ) -> Result<Vec<u8>> {
-    let skip = i32::try_from(chunk_index).map_err(|_| Error::Capacity)?;
-    let _global_permit = match super::config::current_limiters() {
-        Some(limiters) => {
-            let _wait = limiters.enter_wait();
-            match super::config::current_download_part_semaphore() {
-                Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
-                None => None,
-            }
-        }
-        None => None,
+    let active_dc = AtomicI32::new(target.dc_id().unwrap_or(0));
+    fetch_chunk_with_dc(
+        client,
+        target,
+        chunk_index,
+        expected_len,
+        guard,
+        config,
+        &active_dc,
+    )
+    .await
+}
+
+async fn try_get_file_in_dc(
+    client: &Client,
+    dc_id: i32,
+    location: tl::enums::InputFileLocation,
+    offset: i64,
+    active_dc: &AtomicI32,
+) -> std::result::Result<Option<Vec<u8>>, grammers_mtsender::InvocationError> {
+    let req = tl::functions::upload::GetFile {
+        precise: false,
+        cdn_supported: false,
+        location,
+        offset,
+        limit: PART_SIZE as i32,
     };
+    let mut authed = false;
+    loop {
+        match client.invoke_in_dc(dc_id, &req).await {
+            Ok(tl::enums::upload::File::File(file)) => return Ok(Some(file.bytes)),
+            Ok(tl::enums::upload::File::CdnRedirect(_)) => return Ok(None),
+            Err(grammers_mtsender::InvocationError::Rpc(err))
+                if !authed && err.name == "AUTH_KEY_UNREGISTERED" =>
+            {
+                authed = true;
+                client.copy_auth_to_dc(dc_id).await?;
+            }
+            Err(grammers_mtsender::InvocationError::Rpc(err)) if err.code == 303 => {
+                if let Some(target_dc) = err
+                    .value
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|v| *v > 0)
+                {
+                    active_dc.store(target_dc, Ordering::Release);
+                }
+                return Ok(None);
+            }
+            Err(other) => return Err(other),
+        }
+    }
+}
+
+async fn fetch_chunk_with_dc<D: Downloadable>(
+    client: &Client,
+    target: &D,
+    chunk_index: usize,
+    expected_len: usize,
+    guard: &TransferGuard,
+    config: super::TransferConfig,
+    active_dc: &AtomicI32,
+) -> Result<Vec<u8>> {
+    let skip = i32::try_from(chunk_index).map_err(|_| Error::Capacity)?;
+    let offset = i64::from(skip)
+        .checked_mul(PART_SIZE as i64)
+        .ok_or(Error::Capacity)?;
+    let raw_location = target.to_raw_input_location();
     let bytes = invoke_part_with_retry(
         guard,
         config,
-        || {
+        || async {
+            // Acquire the global slot per attempt so FLOOD_WAIT/retry sleeps never starve siblings.
+            let _global_permit = acquire_download_permit()
+                .await
+                .map_err(|_| grammers_mtsender::InvocationError::Dropped("paused"))?;
+            let hint_dc = active_dc.load(Ordering::Acquire);
+            if let Some(location) = raw_location.as_ref() {
+                if hint_dc > 0
+                    && let Some(bytes) =
+                        try_get_file_in_dc(client, hint_dc, location.clone(), offset, active_dc)
+                            .await?
+                {
+                    return Ok(Some(bytes));
+                }
+                let fallback_dc = active_dc.load(Ordering::Acquire);
+                if fallback_dc > 0
+                    && fallback_dc != hint_dc
+                    && let Some(bytes) =
+                        try_get_file_in_dc(client, fallback_dc, location.clone(), offset, active_dc)
+                            .await?
+                {
+                    return Ok(Some(bytes));
+                }
+            }
+            let refreshed_dc = active_dc.load(Ordering::Acquire);
             let mut download = client.iter_download(target).skip_chunks(skip);
-            async move { download.next().await }
+            if refreshed_dc > 0 {
+                download = download.with_dc_id(refreshed_dc);
+            }
+            let result = download.next().await;
+            if let Some(dc) = download.dc_id()
+                && dc > 0
+            {
+                active_dc.store(dc, Ordering::Release);
+            }
+            result
         },
         |_| true,
     )
@@ -81,11 +183,12 @@ pub(crate) async fn download_file_guarded(
     let total_chunks = expected.div_ceil(PART_SIZE);
     let absolute = std::path::absolute(path).map_err(|_| Error::Storage)?;
 
+    let active_dc = Arc::new(AtomicI32::new(reference.dc_id));
     // Fetch chunk 0 sequentially first so binding/auth failures abort before fan-out.
     let first_chunk = if total_chunks > 0 {
         let len = chunk_expected_len(expected, 0);
         Some(Zeroizing::new(
-            fetch_chunk_with_retry(client, reference, 0, len, &guard, config).await?,
+            fetch_chunk_with_dc(client, reference, 0, len, &guard, config, &active_dc).await?,
         ))
     } else {
         None
@@ -95,7 +198,7 @@ pub(crate) async fn download_file_guarded(
     let init_path = absolute.clone();
     let init_key = parts.key.clone();
     let fingerprint = reference.key_fingerprint;
-    let mut saver = super::blocking::spawn(move |cancelled| {
+    let saver = super::blocking::spawn(move |cancelled| {
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::ManagerStopping);
         }
@@ -113,10 +216,47 @@ pub(crate) async fn download_file_guarded(
     if total_chunks > 1 {
         let window = config.download_workers;
         let workers = (total_chunks - 1).min(window);
+        // Decouple reorder buffering from fetch concurrency so out-of-order chunks do not stall workers.
+        let reorder_cap = (window * 2).min(total_chunks - 1).min(32);
         let next_index = Arc::new(AtomicUsize::new(1));
-        let window_sem = Arc::new(tokio::sync::Semaphore::new(window));
+        let window_sem = Arc::new(tokio::sync::Semaphore::new(reorder_cap));
         let (tx, mut rx) =
-            mpsc::channel::<(usize, Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)>(window);
+            mpsc::channel::<(usize, Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)>(
+                reorder_cap,
+            );
+        enum WriterMsg {
+            Chunk(Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit),
+            Finish,
+        }
+        let (writer_tx, mut writer_rx) = mpsc::channel::<WriterMsg>(reorder_cap);
+
+        // One dedicated blocking worker decrypts, writes in order, and finishes the file.
+        let writer_guard = Arc::clone(&guard);
+        let writer_handle = super::blocking::spawn(move |cancelled| {
+            let mut saver = saver;
+            while let Some(msg) = writer_rx.blocking_recv() {
+                match msg {
+                    WriterMsg::Chunk(mut ordered, _permit) => {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(Error::ManagerStopping);
+                        }
+                        writer_guard()?;
+                        saver.write_encrypted_chunk(&mut ordered)?;
+                    }
+                    WriterMsg::Finish => {
+                        return saver.finish(|| {
+                            if cancelled.load(Ordering::Acquire) {
+                                Err(Error::ManagerStopping)
+                            } else {
+                                writer_guard()
+                            }
+                        });
+                    }
+                }
+            }
+            Err(Error::ManagerStopping)
+        })?;
+
         let mut set = JoinSet::new();
         for _ in 0..workers {
             let client = client.clone();
@@ -126,6 +266,7 @@ pub(crate) async fn download_file_guarded(
             let window_sem = Arc::clone(&window_sem);
             let tx = tx.clone();
             let scope = transfer_scope.clone();
+            let active_dc = Arc::clone(&active_dc);
             set.spawn(scope_captured(scope, async move {
                 loop {
                     let Ok(permit) = window_sem.clone().acquire_owned().await else {
@@ -137,10 +278,11 @@ pub(crate) async fn download_file_guarded(
                     }
                     let len = chunk_expected_len(expected, idx);
                     let chunk = Zeroizing::new(
-                        fetch_chunk_with_retry(&client, &reference, idx, len, &guard, config)
-                            .await?,
+                        fetch_chunk_with_dc(
+                            &client, &reference, idx, len, &guard, config, &active_dc,
+                        )
+                        .await?,
                     );
-                    // Hold permit until this chunk is written in order so pending RAM stays capped.
                     if tx.send((idx, chunk, permit)).await.is_err() {
                         return Ok(());
                     }
@@ -176,84 +318,83 @@ pub(crate) async fn download_file_guarded(
                 break;
             };
             pending.insert(idx, (chunk, permit));
-            // Drain every already-received contiguous chunk so one blocking turn
-            // decrypts and writes the whole batch instead of bouncing per 512 KiB.
-            let mut batch: Vec<(Zeroizing<Vec<u8>>, tokio::sync::OwnedSemaphorePermit)> =
-                Vec::new();
-            while let Some(item) = pending.remove(&next_needed) {
-                batch.push(item);
+            while let Ok((extra_idx, extra_chunk, extra_permit)) = rx.try_recv() {
+                pending.insert(extra_idx, (extra_chunk, extra_permit));
+            }
+            while let Some((chunk, permit)) = pending.remove(&next_needed) {
+                if writer_tx
+                    .send(WriterMsg::Chunk(chunk, permit))
+                    .await
+                    .is_err()
+                {
+                    window_sem.close();
+                    drop(pending);
+                    drop(rx);
+                    drop(writer_tx);
+                    set.abort_all();
+                    while set.join_next().await.is_some() {}
+                    let err = match writer_handle.await {
+                        Ok(Err(error)) => error,
+                        _ => Error::Storage,
+                    };
+                    return Err(err);
+                }
                 next_needed += 1;
             }
-            if !batch.is_empty() {
-                let write_guard = Arc::clone(&guard);
-                let write_res = super::blocking::spawn(move |cancelled| {
-                    for (ordered, _) in batch.iter_mut() {
-                        if cancelled.load(Ordering::Acquire) {
-                            return Err(Error::ManagerStopping);
-                        }
-                        write_guard()?;
-                        saver.write_encrypted_chunk(ordered)?;
-                    }
-                    Ok((saver, batch))
-                });
-                let (updated, _permits) = match write_res {
-                    Ok(handle) => match handle.await {
-                        Ok(Ok(pair)) => pair,
-                        Ok(Err(error)) => {
-                            window_sem.close();
-                            drop(pending);
-                            drop(rx);
-                            set.abort_all();
-                            while set.join_next().await.is_some() {}
-                            return Err(error);
-                        }
-                        Err(_) => {
-                            window_sem.close();
-                            drop(pending);
-                            drop(rx);
-                            set.abort_all();
-                            while set.join_next().await.is_some() {}
-                            return Err(Error::Storage);
-                        }
-                    },
-                    Err(error) => {
-                        window_sem.close();
-                        drop(pending);
-                        drop(rx);
-                        set.abort_all();
-                        while set.join_next().await.is_some() {}
-                        return Err(error);
-                    }
-                };
-                saver = updated;
+            if worker_error.is_some() {
+                break;
             }
         }
         if let Some(error) = worker_error {
             window_sem.close();
             drop(pending);
             drop(rx);
+            drop(writer_tx);
             set.abort_all();
             while set.join_next().await.is_some() {}
+            let _ = writer_handle.await;
             return Err(error);
         }
         while let Some(joined) = set.join_next().await {
             match joined {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
+                    window_sem.close();
+                    drop(pending);
+                    drop(rx);
+                    drop(writer_tx);
                     set.abort_all();
                     while set.join_next().await.is_some() {}
+                    let _ = writer_handle.await;
                     return Err(error);
                 }
                 Err(_) => {
+                    window_sem.close();
+                    drop(pending);
+                    drop(rx);
+                    drop(writer_tx);
                     set.abort_all();
                     while set.join_next().await.is_some() {}
+                    let _ = writer_handle.await;
                     return Err(Error::Transport);
                 }
             }
         }
         if next_needed != total_chunks {
+            drop(writer_tx);
+            let _ = writer_handle.await;
             return Err(Error::Media);
         }
+        if writer_tx.send(WriterMsg::Finish).await.is_err() {
+            drop(writer_tx);
+            let err = match writer_handle.await {
+                Ok(Err(error)) => error,
+                _ => Error::Storage,
+            };
+            return Err(err);
+        }
+        drop(writer_tx);
+        return writer_handle.await.map_err(|_| Error::Storage)?;
     }
 
     super::blocking::spawn(move |cancelled| {
@@ -465,212 +606,5 @@ pub(crate) async fn download_external_document_guarded(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        files::FileKey,
-        media::{TransferConfig, config::scope_transfer},
-        types,
-    };
-    use grammers_session::storages::MemorySession;
-    use std::sync::atomic::AtomicU64;
-
-    fn dropped_client() -> Client {
-        let grammers_mtsender::SenderPool { handle, .. } =
-            grammers_mtsender::SenderPool::new(Arc::new(MemorySession::default()), 123);
-        Client::new(handle)
-    }
-
-    fn no_retry_config() -> TransferConfig {
-        TransferConfig {
-            part_retries: 0,
-            max_flood_wait_seconds: 0,
-            ..Default::default()
-        }
-    }
-
-    fn make_reference(size: i64, fingerprint: Option<i32>) -> Result<(FileKey, MediaReference)> {
-        let key = FileKey::generate()?;
-        let media = types::DecryptedMessageMediaDocument {
-            thumb: Vec::new(),
-            thumb_w: 0,
-            thumb_h: 0,
-            mime_type: "application/octet-stream".into(),
-            size,
-            key: key.key().to_vec(),
-            iv: key.iv().to_vec(),
-            attributes: Vec::new(),
-            caption: String::new(),
-        }
-        .into();
-        let reference = MediaReference::new(
-            7,
-            &tl::types::EncryptedFile {
-                id: 1,
-                access_hash: 2,
-                size,
-                dc_id: 2,
-                key_fingerprint: fingerprint.unwrap_or_else(|| key.fingerprint()),
-            },
-            &media,
-        )?;
-        Ok((key, reference))
-    }
-
-    #[test]
-    fn chunk_expected_len_handles_boundaries() {
-        assert_eq!(chunk_expected_len(0, 0), 0);
-        assert_eq!(chunk_expected_len(64, 0), 64);
-        assert_eq!(chunk_expected_len(PART_SIZE, 0), PART_SIZE);
-        assert_eq!(chunk_expected_len(PART_SIZE * 2 + 17, 0), PART_SIZE);
-        assert_eq!(chunk_expected_len(PART_SIZE * 2 + 17, 1), PART_SIZE);
-        assert_eq!(chunk_expected_len(PART_SIZE * 2 + 17, 2), 17);
-        assert_eq!(chunk_expected_len(PART_SIZE, usize::MAX), 0);
-    }
-
-    #[test]
-    fn external_document_downloadable_exposes_metadata() {
-        let target = ExternalDocumentDownloadable {
-            id: 42,
-            access_hash: 99,
-            dc_id: 4,
-            size: 128,
-        };
-        assert_eq!(target.size(), Some(128));
-        assert_eq!(target.dc_id(), Some(4));
-        assert!(matches!(
-            target.to_raw_input_location(),
-            Some(tl::enums::InputFileLocation::InputDocumentFileLocation(loc))
-                if loc.id == 42 && loc.access_hash == 99 && loc.thumb_size.is_empty()
-        ));
-    }
-
-    #[tokio::test]
-    async fn download_file_guarded_checks_guard_and_dropped_transport() -> Result<()> {
-        let client = dropped_client();
-        let (_key, reference) = make_reference(64, None)?;
-        let dir = tempfile::tempdir().map_err(|_| Error::Storage)?;
-        let target = dir.path().join("out.bin");
-
-        let denied: TransferGuard = Arc::new(|| Err(Error::Authorization));
-        assert_eq!(
-            download_file_guarded(&client, &reference, &target, denied)
-                .await
-                .unwrap_err(),
-            Error::Authorization
-        );
-
-        let bad_fp = make_reference(64, Some(12345));
-        assert!(matches!(bad_fp, Err(Error::Fingerprint | Error::Media)));
-
-        let ok_guard: TransferGuard = Arc::new(|| Ok(()));
-        let err = scope_transfer(
-            no_retry_config(),
-            Arc::new(AtomicU64::new(0)),
-            download_file_guarded(&client, &reference, &target, ok_guard),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err, Error::Transport);
-        assert!(!target.exists());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn download_bytes_guarded_checks_guard_capacity_and_transport() -> Result<()> {
-        let client = dropped_client();
-        let (_key, reference) = make_reference(64, None)?;
-
-        let denied: TransferGuard = Arc::new(|| Err(Error::Authorization));
-        assert_eq!(
-            download_bytes_guarded(&client, &reference, 1024, denied)
-                .await
-                .unwrap_err(),
-            Error::Authorization
-        );
-
-        let ok_guard: TransferGuard = Arc::new(|| Ok(()));
-        assert_eq!(
-            download_bytes_guarded(&client, &reference, 32, Arc::clone(&ok_guard))
-                .await
-                .unwrap_err(),
-            Error::Capacity
-        );
-
-        let err = scope_transfer(
-            no_retry_config(),
-            Arc::new(AtomicU64::new(0)),
-            download_bytes_guarded(&client, &reference, 1024, ok_guard),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err, Error::Transport);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn download_external_document_guarded_validates_inputs() -> Result<()> {
-        let client = dropped_client();
-        let valid_doc = types::DecryptedMessageMediaExternalDocument {
-            id: 10,
-            access_hash: 20,
-            date: 1,
-            mime_type: "image/webp".into(),
-            size: 64,
-            thumb: types::PhotoSizeEmpty { r#type: "s".into() }.into(),
-            dc_id: 2,
-            attributes: Vec::new(),
-        };
-        let denied: TransferGuard = Arc::new(|| Err(Error::Authorization));
-        assert_eq!(
-            download_external_document_guarded(&client, &valid_doc, 1024, denied)
-                .await
-                .unwrap_err(),
-            Error::Authorization
-        );
-
-        let ok_guard: TransferGuard = Arc::new(|| Ok(()));
-        assert_eq!(
-            download_external_document_guarded(&client, &valid_doc, 0, Arc::clone(&ok_guard))
-                .await
-                .unwrap_err(),
-            Error::MediaField { field: "max_bytes" }
-        );
-        assert_eq!(
-            download_external_document_guarded(&client, &valid_doc, 16, Arc::clone(&ok_guard))
-                .await
-                .unwrap_err(),
-            Error::Capacity
-        );
-
-        let bad_doc = types::DecryptedMessageMediaExternalDocument {
-            id: 0,
-            ..valid_doc.clone()
-        };
-        assert_eq!(
-            download_external_document_guarded(&client, &bad_doc, 1024, Arc::clone(&ok_guard))
-                .await
-                .unwrap_err(),
-            Error::Media
-        );
-
-        let empty_doc = types::DecryptedMessageMediaExternalDocument {
-            size: 0,
-            ..valid_doc.clone()
-        };
-        let bytes =
-            download_external_document_guarded(&client, &empty_doc, 1024, Arc::clone(&ok_guard))
-                .await?;
-        assert!(bytes.is_empty());
-
-        let err = scope_transfer(
-            no_retry_config(),
-            Arc::new(AtomicU64::new(0)),
-            download_external_document_guarded(&client, &valid_doc, 1024, ok_guard),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err, Error::Transport);
-        Ok(())
-    }
-}
+#[path = "download_tests.rs"]
+mod tests;

@@ -526,32 +526,32 @@ async fn upload_part_guarded(
 ) -> Result<(), SecretChatError> {
     let start = part * PART_SIZE;
     let end = (start + PART_SIZE).min(data.len());
-    let chunk = data[start..end].to_vec();
+    let bytes = data[start..end].to_vec();
+    enum UploadReq {
+        Big(upload::SaveBigFilePart),
+        Small(upload::SaveFilePart),
+    }
+    let req = if is_big {
+        UploadReq::Big(upload::SaveBigFilePart {
+            file_id,
+            file_part: part as i32,
+            file_total_parts,
+            bytes,
+        })
+    } else {
+        UploadReq::Small(upload::SaveFilePart {
+            file_id,
+            file_part: part as i32,
+            bytes,
+        })
+    };
     let ok = crate::media::invoke_part_with_retry(
         guard,
         config,
-        || {
-            let bytes = chunk.clone();
-            let client = client.clone();
-            async move {
-                if is_big {
-                    client
-                        .invoke(&upload::SaveBigFilePart {
-                            file_id,
-                            file_part: part as i32,
-                            file_total_parts,
-                            bytes,
-                        })
-                        .await
-                } else {
-                    client
-                        .invoke(&upload::SaveFilePart {
-                            file_id,
-                            file_part: part as i32,
-                            bytes,
-                        })
-                        .await
-                }
+        || async {
+            match &req {
+                UploadReq::Big(r) => client.invoke(r).await,
+                UploadReq::Small(r) => client.invoke(r).await,
             }
         },
         |accepted| *accepted,

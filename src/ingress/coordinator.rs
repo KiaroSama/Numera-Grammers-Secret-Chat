@@ -34,6 +34,10 @@ fn log_ledger_shape(
     ledger: &Ledger,
     ledger_bytes: usize,
 ) {
+    let emit_warn = rate.allow_ledger_shape(super::rate_limit::monotonic_secs_now(), ledger_bytes);
+    if !emit_warn && !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
     let checkpoint_bytes = ledger.checkpoint.as_ref().map_or(0, |c| c.as_bytes().len());
     let (entries, gap_updates, getting_diff) = ledger
         .checkpoint
@@ -42,7 +46,7 @@ fn log_ledger_shape(
             grammers_session::updates::MessageBoxes::from_durable_checkpoint(c.as_bytes()).ok()
         })
         .map_or((0, 0, 0), |m| m.durable_shape());
-    if rate.allow_ledger_shape(super::rate_limit::monotonic_secs_now(), ledger_bytes) {
+    if emit_warn {
         tracing::warn!(
             event,
             batches = ledger.batches.len(),
@@ -227,6 +231,13 @@ impl Core {
         output: &UpdateAndPeers,
     ) -> Result<Option<u64>> {
         self.ready()?;
+        if kind == IngressReceiptKind::Machine
+            && self
+                .ledger
+                .is_machine_unchanged(before, after, envelope, output, &self.limits)?
+        {
+            return Ok(None);
+        }
         let mut ledger = self.ledger.clone();
         let outcome = ledger.capture(
             (before, after),
@@ -496,6 +507,29 @@ impl DurableIngress {
             .ok_or(Error::InvalidState)?;
         let output = row.updates()?;
         let update = &output.0.get(index).ok_or(Error::InvalidState)?.0;
+        Self::message_ready_locked(&mut core, batch, index, update, creating)
+    }
+    /// Check a pre-decoded encrypted message row without re-decoding the whole batch.
+    pub(crate) fn message_ready_with_update(
+        &self,
+        batch: u64,
+        index: usize,
+        update: &tl::enums::Update,
+        creating: bool,
+    ) -> Result<bool> {
+        let mut core = self.core.lock().map_err(|_| Error::Storage)?;
+        if core.stopped || core.released || core.failed {
+            return Err(Error::IngressUnavailable);
+        }
+        Self::message_ready_locked(&mut core, batch, index, update, creating)
+    }
+    fn message_ready_locked(
+        core: &mut Core,
+        batch: u64,
+        index: usize,
+        update: &tl::enums::Update,
+        creating: bool,
+    ) -> Result<bool> {
         let tl::enums::Update::NewEncryptedMessage(message) = update else {
             return Err(Error::IngressUnavailable);
         };

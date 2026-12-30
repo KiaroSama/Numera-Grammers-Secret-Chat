@@ -204,40 +204,45 @@ async fn send_one_part(
     file_part: i32,
     bytes: Vec<u8>,
 ) -> Result<()> {
-    let _global_permit = match super::config::current_limiters() {
-        Some(limiters) => {
-            let _wait = limiters.enter_wait();
-            match super::config::current_upload_part_semaphore() {
-                Some(sem) => Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?),
-                None => None,
-            }
-        }
-        None => None,
+    enum UploadReq {
+        Big(tl::functions::upload::SaveBigFilePart),
+        Small(tl::functions::upload::SaveFilePart),
+    }
+    let req = if big {
+        UploadReq::Big(tl::functions::upload::SaveBigFilePart {
+            file_id,
+            file_part,
+            file_total_parts,
+            bytes,
+        })
+    } else {
+        UploadReq::Small(tl::functions::upload::SaveFilePart {
+            file_id,
+            file_part,
+            bytes,
+        })
     };
     let ok = invoke_part_with_retry(
         guard,
         config,
-        || {
-            let bytes = bytes.clone();
-            async move {
-                if big {
-                    client
-                        .invoke(&tl::functions::upload::SaveBigFilePart {
-                            file_id,
-                            file_part,
-                            file_total_parts,
-                            bytes,
-                        })
-                        .await
-                } else {
-                    client
-                        .invoke(&tl::functions::upload::SaveFilePart {
-                            file_id,
-                            file_part,
-                            bytes,
-                        })
-                        .await
-                }
+        || async {
+            // Acquire the global slot per attempt so FLOOD_WAIT/retry sleeps never starve siblings.
+            let _global_permit =
+                match super::config::current_limiters() {
+                    Some(limiters) => {
+                        let _wait = limiters.enter_wait();
+                        match super::config::current_upload_part_semaphore() {
+                            Some(sem) => Some(sem.acquire_owned().await.map_err(|_| {
+                                grammers_mtsender::InvocationError::Dropped("paused")
+                            })?),
+                            None => None,
+                        }
+                    }
+                    None => None,
+                };
+            match &req {
+                UploadReq::Big(r) => client.invoke(r).await,
+                UploadReq::Small(r) => client.invoke(r).await,
             }
         },
         |accepted| *accepted,

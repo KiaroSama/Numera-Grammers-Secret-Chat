@@ -74,6 +74,50 @@ pub fn prepare_relative_path(folder: &Path, suggested: &str) -> String {
         attempt += 1;
     }
 }
+
+/// Session-scoped $O(1)$-amortized filename collision allocator matching [`prepare_relative_path`].
+#[derive(Default)]
+pub struct PathAllocator {
+    next_attempt: std::collections::HashMap<(PathBuf, String), u64>,
+}
+
+impl PathAllocator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn prepare(&mut self, folder: &Path, suggested: &str) -> String {
+        let key = (folder.to_path_buf(), suggested.to_owned());
+        if let Some(attempt) = self.next_attempt.get_mut(&key) {
+            let (base, extension) = suggested.find('.').map_or((suggested, ""), |position| {
+                (&suggested[..position], &suggested[position..])
+            });
+            loop {
+                let result = format!("{base} ({attempt}){extension}");
+                *attempt = attempt.saturating_add(1);
+                if !folder.join(&result).exists() {
+                    return result;
+                }
+            }
+        }
+        if !folder.join(suggested).exists() {
+            self.next_attempt.insert(key, 1);
+            return suggested.into();
+        }
+        let (base, extension) = suggested.find('.').map_or((suggested, ""), |position| {
+            (&suggested[..position], &suggested[position..])
+        });
+        let mut attempt = 1u64;
+        loop {
+            let result = format!("{base} ({attempt}){extension}");
+            attempt = attempt.saturating_add(1);
+            if !folder.join(&result).exists() {
+                self.next_attempt.insert(key, attempt);
+                return result;
+            }
+        }
+    }
+}
 pub fn safe_relative_path(value: &str) -> bool {
     !value.is_empty()
         && !value.contains(['\\', ':', '\0'])

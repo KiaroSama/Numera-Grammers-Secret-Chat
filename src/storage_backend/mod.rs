@@ -36,6 +36,7 @@ fn keys_equal(left: &[u8], right: &[u8]) -> bool {
 pub struct PersistedOutboxEntry {
     pub random_id: i64,
     pub out_seq_no: i32,
+    #[serde(with = "bytes_b64_compat")]
     pub payload: Vec<u8>,
     pub attempts: u32,
 }
@@ -69,6 +70,7 @@ pub(crate) struct SavedAcceptedMessage {
     pub out_seq_no: i64,
     pub message_type: String,
     pub text: Option<String>,
+    #[serde(with = "bytes_b64_compat")]
     pub raw_inner_bytes: Vec<u8>,
     pub random_id: i64,
     #[zeroize(skip)]
@@ -632,5 +634,72 @@ mod optional_key {
         Option::<String>::deserialize(d)?
             .map(decode_key)
             .transpose()
+    }
+}
+
+pub(crate) mod bytes_b64_compat {
+    use base64::Engine as _;
+    use serde::{Deserializer, Serializer, de};
+    use zeroize::Zeroizing;
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(bytes));
+        serializer.serialize_str(&encoded)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a base64 string or byte array")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                base64::engine::general_purpose::STANDARD
+                    .decode(v)
+                    .map_err(|_| E::custom("invalid base64 byte payload"))
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+pub(crate) mod deque_bytes_b64_compat {
+    use std::collections::VecDeque;
+
+    use base64::Engine as _;
+    use serde::{Deserializer, Serializer, de, ser::SerializeSeq};
+    use zeroize::Zeroizing;
+
+    pub fn serialize<S: Serializer>(
+        items: &VecDeque<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(items.len()))?;
+        for item in items {
+            let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(item));
+            seq.serialize_element(encoded.as_str())?;
+        }
+        seq.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<VecDeque<Vec<u8>>, D::Error> {
+        struct Entry(Vec<u8>);
+        impl<'de> de::Deserialize<'de> for Entry {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                super::bytes_b64_compat::deserialize(d).map(Self)
+            }
+        }
+        let entries = <Vec<Entry> as de::Deserialize>::deserialize(deserializer)?;
+        Ok(entries.into_iter().map(|e| e.0).collect())
     }
 }

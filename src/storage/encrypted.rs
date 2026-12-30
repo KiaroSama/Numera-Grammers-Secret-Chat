@@ -8,6 +8,7 @@ use std::{
     fs::{self, File},
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use zeroize::Zeroizing;
 
@@ -25,6 +26,7 @@ pub struct EncryptedFileStorage {
     owner_pid: u32,
     key: Zeroizing<[u8; 32]>,
     poisoned: bool,
+    cached: Mutex<Option<Option<State>>>,
 }
 
 impl EncryptedFileStorage {
@@ -45,6 +47,7 @@ impl EncryptedFileStorage {
             owner_pid: std::process::id(),
             key,
             poisoned: false,
+            cached: Mutex::new(None),
         })
     }
 
@@ -56,6 +59,9 @@ impl EncryptedFileStorage {
     fn release_lock(&mut self) -> Result<()> {
         if self.owner_pid != std::process::id() {
             return Err(Error::Storage);
+        }
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = None;
         }
         if let Some(lock) = &self.lock {
             lock.unlock().map_err(|_| Error::Storage)?;
@@ -95,6 +101,9 @@ impl Storage for EncryptedFileStorage {
         }
         if self.lock.is_none() {
             self.lock = Some(storage_file::lock_store(&self.path).map_err(|_| Error::Storage)?);
+            if let Ok(mut cached) = self.cached.lock() {
+                *cached = None;
+            }
         }
         let state = self.load();
         if state.is_err() {
@@ -105,26 +114,44 @@ impl Storage for EncryptedFileStorage {
 
     fn load(&self) -> Result<Option<State>> {
         self.ensure_owner()?;
+        if let Ok(cached) = self.cached.lock()
+            && let Some(state) = cached.as_ref()
+        {
+            return Ok(state.clone());
+        }
         let Some(raw) = storage_file::read_private_store_with_limit(&self.path, FILE_LIMIT)
             .map_err(|_| Error::Storage)?
         else {
+            if let Ok(mut cached) = self.cached.lock() {
+                *cached = Some(None);
+            }
             return Ok(None);
         };
         let plaintext = unseal(&raw, &self.key, MAGIC, b"")?;
         let state = decode_state(&plaintext)?;
         state.validate_restored()?;
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = Some(Some(state.clone()));
+        }
         Ok(Some(state))
     }
 
     fn commit(&mut self, state: &State) -> Result<()> {
         self.ensure_owner()?;
         let ciphertext = self.encode(state)?;
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = None;
+        }
         storage_file::atomic_replace_with_limit(&self.path, &ciphertext, FILE_LIMIT).map_err(
             |failure| {
                 self.poisoned = failure.replaced;
                 Error::Storage
             },
-        )
+        )?;
+        if let Ok(mut cached) = self.cached.lock() {
+            *cached = Some(Some(state.clone()));
+        }
+        Ok(())
     }
 }
 

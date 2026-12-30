@@ -149,6 +149,8 @@ pub struct IngressBatch {
     #[serde(deserialize_with = "crate::storage::strict::deserialize_unique_set")]
     pub applied: BTreeSet<usize>,
     pub created_ms: u64,
+    #[serde(skip)]
+    validated_output_len: Option<usize>,
 }
 impl IngressBatch {
     pub fn updates(&self) -> Result<UpdateAndPeers> {
@@ -161,6 +163,8 @@ struct InputReceipt {
     id: u64,
     envelope: SecretRecord,
     created_ms: u64,
+    #[serde(skip)]
+    validated: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,12 +218,14 @@ impl Ledger {
         {
             return Ok(());
         }
+        durable::decode_live(&envelope).map_err(|_| Error::InvalidState)?;
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or(Error::Capacity)?;
         self.inputs.push(InputReceipt {
             id,
             envelope: SecretRecord::new(envelope),
             created_ms: now()?,
+            validated: true,
         });
         self.check_budget(limits)
     }
@@ -231,13 +237,52 @@ impl Ledger {
             })
             .collect()
     }
+    pub fn peek_first_live(&self) -> Result<Option<grammers_session::updates::UpdatesLike>> {
+        self.inputs
+            .first()
+            .map(|row| {
+                durable::decode_live(row.envelope.as_bytes()).map_err(|_| Error::InvalidState)
+            })
+            .transpose()
+    }
+    pub(super) fn is_machine_unchanged(
+        &self,
+        before: &[u8],
+        after: &[u8],
+        envelope: &[u8],
+        output: &UpdateAndPeers,
+        limits: &IngressLimits,
+    ) -> Result<bool> {
+        if before != after {
+            return Ok(false);
+        }
+        if !envelope.is_empty() || !output.0.is_empty() {
+            return Err(reject("machine_invariant", Error::InvalidState));
+        }
+        if before
+            != self
+                .checkpoint()
+                .map_err(|e| reject("missing_checkpoint", e))?
+        {
+            return Err(reject("checkpoint_mismatch", Error::Paused));
+        }
+        self.check_size(limits)
+            .map_err(|e| reject("retained_size", e))?;
+        let next = MessageBoxes::from_durable_checkpoint(after)
+            .map_err(|_| reject("decode_next", Error::InvalidState))?;
+        let frontier = self.frontier().map_err(|e| reject("frontier", e))?;
+        if next.session_state().qts != frontier {
+            return Err(reject("machine_invariant", Error::InvalidState));
+        }
+        Ok(true)
+    }
     pub fn load(state: &State, limits: &IngressLimits) -> Result<Self> {
-        let ledger = match state.private_records.get(RECORD) {
+        let mut ledger: Self = match state.private_records.get(RECORD) {
             Some(row) => serde_json::from_slice(row.as_bytes()).map_err(|_| Error::InvalidState)?,
             None if state.chats.is_empty() && state.private_records.is_empty() => Self::default(),
             None => return Err(Error::InvalidState),
         };
-        ledger.validate(limits)?;
+        ledger.validate_and_cache(limits)?;
         Ok(ledger)
     }
     pub fn checkpoint(&self) -> Result<&[u8]> {
@@ -256,8 +301,22 @@ impl Ledger {
         }
         Ok(qts)
     }
-    pub fn validate(&self, limits: &IngressLimits) -> Result<()> {
-        self.encode_validated(limits).map(|_| ())
+    fn validate_and_cache(&mut self, limits: &IngressLimits) -> Result<()> {
+        let _ = self.encode_validated(limits)?;
+        for input in &mut self.inputs {
+            input.validated = true;
+        }
+        for batch in &mut self.batches {
+            if batch.validated_output_len.is_none() {
+                let count = batch
+                    .updates()
+                    .map_err(|e| reject("validate_batch_output", e))?
+                    .0
+                    .len();
+                batch.validated_output_len = Some(count);
+            }
+        }
+        Ok(())
     }
     pub fn encode_validated(&self, limits: &IngressLimits) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         limits.validate()?;
@@ -292,8 +351,10 @@ impl Ledger {
             {
                 return Err(reject("validate_input", Error::InvalidState));
             }
-            durable::decode_live(input.envelope.as_bytes())
-                .map_err(|_| reject("validate_input_decode", Error::InvalidState))?;
+            if !input.validated {
+                durable::decode_live(input.envelope.as_bytes())
+                    .map_err(|_| reject("validate_input_decode", Error::InvalidState))?;
+            }
         }
         for batch in &self.batches {
             if batch.id == 0
@@ -312,15 +373,19 @@ impl Ledger {
             if batch.envelope.as_bytes().len() > limits.batch_bytes {
                 return Err(reject("validate_batch_bytes", Error::InvalidState));
             }
-            MessageBoxes::from_durable_checkpoint(batch.before.as_bytes())
-                .map_err(|_| reject("validate_batch_before", Error::InvalidState))?;
-            MessageBoxes::from_durable_checkpoint(batch.after.as_bytes())
-                .map_err(|_| reject("validate_batch_after", Error::InvalidState))?;
-            let count = batch
-                .updates()
-                .map_err(|e| reject("validate_batch_output", e))?
-                .0
-                .len();
+            let count = if let Some(cached_count) = batch.validated_output_len {
+                cached_count
+            } else {
+                MessageBoxes::from_durable_checkpoint(batch.before.as_bytes())
+                    .map_err(|_| reject("validate_batch_before", Error::InvalidState))?;
+                MessageBoxes::from_durable_checkpoint(batch.after.as_bytes())
+                    .map_err(|_| reject("validate_batch_after", Error::InvalidState))?;
+                batch
+                    .updates()
+                    .map_err(|e| reject("validate_batch_output", e))?
+                    .0
+                    .len()
+            };
             if batch.cursor > count
                 || batch.applied.iter().any(|index| *index >= count)
                 || (0..batch.cursor).any(|i| !batch.applied.contains(&i))
@@ -556,6 +621,7 @@ impl Ledger {
             applied: BTreeSet::new(),
             created_ms: original_age
                 .map_or_else(|| input.map_or_else(now, |row| Ok(row.created_ms)), Ok)?,
+            validated_output_len: Some(output.0.len()),
         });
         self.receipt_frontier = Some(next.session_state().qts);
         self.checkpoint = Some(SecretRecord::new(after.to_vec()));

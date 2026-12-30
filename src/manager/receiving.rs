@@ -186,25 +186,36 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             }
             let (ordinary, services) = self
                 .protocol(|p| Ok((p.pending_deliveries(id)?, p.pending_service_deliveries(id)?)))?;
-            let seen = self
-                .inner
-                .delivered
-                .lock()
-                .map_err(|_| Error::Storage)?
-                .clone();
-            let pending_acknowledgements = self
-                .inner
-                .pending_acknowledgements
-                .lock()
-                .map_err(|_| Error::Storage)?
-                .clone();
-            let normal = ordinary
-                .into_iter()
-                .filter(|seq| {
-                    !seen.contains(&(id, *seq))
-                        || pending_acknowledgements.contains(&(id, *seq, false))
-                })
-                .min();
+            let normal = {
+                let seen = self.inner.delivered.lock().map_err(|_| Error::Storage)?;
+                let mut unseen_min: Option<i32> = None;
+                let mut seen_candidates = Vec::new();
+                for seq in ordinary {
+                    if !seen.contains(&(id, seq)) {
+                        unseen_min = Some(unseen_min.map_or(seq, |m| m.min(seq)));
+                    } else {
+                        seen_candidates.push(seq);
+                    }
+                }
+                drop(seen);
+                if seen_candidates.is_empty() {
+                    unseen_min
+                } else {
+                    let pending_acks = self
+                        .inner
+                        .pending_acknowledgements
+                        .lock()
+                        .map_err(|_| Error::Storage)?;
+                    let ack_min = seen_candidates
+                        .into_iter()
+                        .filter(|seq| pending_acks.contains(&(id, *seq, false)))
+                        .min();
+                    match (unseen_min, ack_min) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    }
+                }
+            };
             let service = services.iter().map(|(seq, _)| *seq).min();
             let selected = match (normal, service) {
                 (None, None) => return Ok(()),
@@ -219,7 +230,13 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 }
             };
             let seq = selected.0;
-            if pending_acknowledgements.contains(&(id, seq, selected.1)) {
+            let is_pending_ack = self
+                .inner
+                .pending_acknowledgements
+                .lock()
+                .map_err(|_| Error::Storage)?
+                .contains(&(id, seq, selected.1));
+            if is_pending_ack {
                 self.protocol(|p| {
                     if selected.1 {
                         p.acknowledge_service_delivery(id, seq)

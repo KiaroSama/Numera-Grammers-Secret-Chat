@@ -297,7 +297,22 @@ impl<S: Storage> Protocol<S> {
         if !self.running {
             return Err(Error::NotRunning);
         }
-        if !self.state.chats.contains_key(&effect.chat_id) {
+        let Some(chat) = self.state.chats.get(&effect.chat_id) else {
+            return Ok(());
+        };
+        let needs_update = chat
+            .outbox
+            .get(&effect.outgoing.seq_no)
+            .is_some_and(|item| {
+                chat.access_hash == effect.access_hash
+                    && item.random_id == effect.outgoing.random_id
+                    && item.frame == effect.outgoing.frame
+                    && item.service == effect.outgoing.service
+                    && item.file == effect.outgoing.file
+                    && item.obligation_generation == effect.outgoing.obligation_generation
+                    && (item.pending || (returned_file.is_some() && item.file != returned_file))
+            });
+        if !needs_update {
             return Ok(());
         }
         self.transaction_for_chat(effect.chat_id, |chat| {

@@ -152,23 +152,35 @@ fn wall_ms() -> Result<i64> {
         .ok_or(CustodyCodecError)
 }
 fn save_deadline(deadline: Instant, now: Instant, wall: i64) -> Result<i64> {
-    let millis = i64::try_from(deadline.saturating_duration_since(now).as_millis())
-        .map_err(|_| CustodyCodecError)?;
+    let millis = if deadline >= now {
+        i64::try_from(deadline.saturating_duration_since(now).as_millis())
+            .map_err(|_| CustodyCodecError)?
+    } else {
+        let elapsed = i64::try_from(now.saturating_duration_since(deadline).as_millis())
+            .map_err(|_| CustodyCodecError)?;
+        elapsed.checked_neg().ok_or(CustodyCodecError)?
+    };
     if millis > MAX_DEADLINE_MILLIS {
         return Err(CustodyCodecError);
     }
     wall.checked_add(millis).ok_or(CustodyCodecError)
 }
 fn load_deadline(deadline: i64, now: Instant, wall: i64) -> Result<Instant> {
-    let millis = deadline.saturating_sub(wall).max(0);
+    let millis = deadline.saturating_sub(wall);
     if millis > MAX_DEADLINE_MILLIS {
         return Err(CustodyCodecError);
     }
     // Channel timeouts are signed 32-bit seconds, and may exceed the default
-    // polling interval. Preserve every deadline the writer can represent; an
-    // unrepresentable Instant is rejected instead of panicking.
-    now.checked_add(Duration::from_millis(millis as u64))
-        .ok_or(CustodyCodecError)
+    // polling interval. Preserve every deadline the writer can represent
+    // (including already-expired ones so no-op check_deadlines round-trips
+    // byte-identically); reject unrepresentable future Instants.
+    if millis >= 0 {
+        now.checked_add(Duration::from_millis(millis as u64))
+            .ok_or(CustodyCodecError)
+    } else {
+        let past = u64::try_from(millis.saturating_abs()).unwrap_or(u64::MAX);
+        Ok(now.checked_sub(Duration::from_millis(past)).unwrap_or(now))
+    }
 }
 impl MessageBoxes {
     /// Return whether the secondary (`qts`) entry currently holds an unresolved possible gap.

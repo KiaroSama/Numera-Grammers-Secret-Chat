@@ -150,7 +150,7 @@ impl Client {
         self.0.handle.invoke_in_dc(dc_id, request).await
     }
 
-    pub(crate) async fn copy_auth_to_dc(&self, target_dc_id: i32) -> Result<(), InvocationError> {
+    pub async fn copy_auth_to_dc(&self, target_dc_id: i32) -> Result<(), InvocationError> {
         let mut auth_copied_to_dcs = self.0.auth_copied_to_dcs.lock().await;
         let home_dc_id = self.0.session.home_dc_id()?;
         if target_dc_id == home_dc_id {

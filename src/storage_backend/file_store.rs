@@ -16,6 +16,7 @@ pub struct FileStorage {
     key: Zeroizing<[u8; 32]>,
     protected: bool,
     uncertain: Mutex<bool>,
+    cached: Mutex<Option<([u8; 32], PersistedStoreSnapshot)>>,
 }
 
 impl FileStorage {
@@ -53,6 +54,7 @@ impl FileStorage {
             key,
             protected,
             uncertain: Mutex::new(false),
+            cached: Mutex::new(None),
         };
         store.access(|_| Ok(((), false)), true)?;
         Ok(store)
@@ -100,20 +102,49 @@ impl FileStorage {
         }
         .map_err(|_| corrupt("failed to read secret-chat store"))?;
         let was_missing = raw.is_none();
+        let raw_hash: Option<[u8; 32]> = raw.as_ref().map(|bytes| {
+            use sha2::Digest;
+            sha2::Sha256::digest(bytes).into()
+        });
         let mut state = match raw {
-            Some(raw) => self.decode(&raw)?,
+            Some(raw) => {
+                let hash = raw_hash.unwrap_or([0; 32]);
+                let hit = self.cached.lock().ok().and_then(|c| {
+                    c.as_ref()
+                        .filter(|(h, _)| *h == hash)
+                        .map(|(_, s)| s.clone())
+                });
+                match hit {
+                    Some(s) => s,
+                    None => self.decode(&raw)?,
+                }
+            }
             None if initialize => PersistedStoreSnapshot::empty(self.account_binding.clone()),
             None => return Err(corrupt("secret-chat store disappeared; reopen the store")),
         };
         let (result, changed) = action(&mut state)?;
         if was_missing || changed {
             let envelope = self.encode(&state)?;
+            let new_hash: [u8; 32] = {
+                use sha2::Digest;
+                sha2::Sha256::digest(&envelope).into()
+            };
+            if let Ok(mut c) = self.cached.lock() {
+                *c = None;
+            }
             if let Err(failure) = storage_file::atomic_replace(&self.path, &envelope) {
                 *uncertain = failure.replaced;
                 return Err(corrupt(
                     "failed to commit secret-chat store; reopen after an uncertain replacement",
                 ));
             }
+            if let Ok(mut c) = self.cached.lock() {
+                *c = Some((new_hash, state));
+            }
+        } else if let Some(hash) = raw_hash
+            && let Ok(mut c) = self.cached.lock()
+        {
+            *c = Some((hash, state));
         }
         Ok(result)
     }

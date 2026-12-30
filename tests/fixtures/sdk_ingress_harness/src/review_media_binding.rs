@@ -240,7 +240,7 @@ async fn core_download(changed: bool) {
 
 async fn export_length(actual: usize, declared: u64, failure_at: Option<usize>) {
     let fixture = Fixture::new(vec![0x41; actual], None, failure_at);
-    let export = GrammersExportClient::new(fixture.client.clone());
+    let export = GrammersExportClient::new(fixture.client.clone()).with_chunk_size(128 * 1024);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("download.bin");
     std::fs::write(&path, ORIGINAL).unwrap();
@@ -270,7 +270,7 @@ async fn export_length(actual: usize, declared: u64, failure_at: Option<usize>) 
 async fn cancelled_export() {
     let size = 128 * 1024 + 17;
     let fixture = Fixture::new(vec![0x41; size], Some(2), None);
-    let export = GrammersExportClient::new(fixture.client.clone());
+    let export = GrammersExportClient::new(fixture.client.clone()).with_chunk_size(128 * 1024);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("download.bin");
     std::fs::write(&path, ORIGINAL).unwrap();

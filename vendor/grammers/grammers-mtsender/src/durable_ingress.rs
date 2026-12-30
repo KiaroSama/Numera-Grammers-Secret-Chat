@@ -2,6 +2,7 @@
 //! A pre-ack boundary shared by every clone of the original sender-pool handle.
 use grammers_session::updates::UpdateAndPeers;
 use std::sync::{Arc, Mutex};
+pub type ReplaySince = (Vec<u64>, Vec<(u64, UpdateAndPeers)>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IngressReceiptKind {
     Live,
@@ -38,10 +39,40 @@ pub trait DurableIngressHook: Send + Sync {
         dc_id: i32,
         input: &grammers_session::updates::UpdatesLike,
     ) -> Result<(), IngressRefused>;
+    /// Stage multiple live updates from a single socket step in one durable commit.
+    fn stage_live_batch(
+        &self,
+        dc_id: i32,
+        inputs: &[grammers_session::updates::UpdatesLike],
+    ) -> Result<(), IngressRefused> {
+        for input in inputs {
+            self.stage_live(dc_id, input)?;
+        }
+        Ok(())
+    }
     fn pending_live(&self) -> Result<Vec<grammers_session::updates::UpdatesLike>, IngressRefused>;
+    /// Peek only the oldest staged live update in O(1) without decoding the whole queue.
+    fn peek_first_live(
+        &self,
+    ) -> Result<Option<grammers_session::updates::UpdatesLike>, IngressRefused> {
+        Ok(self.pending_live()?.into_iter().next())
+    }
     fn receipt_notification(&self) -> Arc<tokio::sync::Notify>;
     fn restore(&self) -> Result<Vec<u8>, IngressRefused>;
     fn replay(&self) -> Result<Vec<(u64, UpdateAndPeers)>, IngressRefused>;
+    /// Return `(held_ids, unseen_outputs)` decoding only batches whose ID is not in `seen`.
+    fn replay_since(
+        &self,
+        seen: &std::collections::BTreeSet<u64>,
+    ) -> Result<ReplaySince, IngressRefused> {
+        let all = self.replay()?;
+        let held = all.iter().map(|(id, _)| *id).collect();
+        let unseen = all
+            .into_iter()
+            .filter(|(id, _)| !seen.contains(id))
+            .collect();
+        Ok((held, unseen))
+    }
     fn commit(
         &self,
         before: &[u8],
@@ -51,6 +82,13 @@ pub trait DurableIngressHook: Send + Sync {
         output: &UpdateAndPeers,
     ) -> Result<Option<u64>, IngressRefused>;
     fn guard_request(&self, dc_id: i32, body: &[u8]) -> Result<u64, IngressRefused>;
+    /// Optional fast path for validated unguarded RPCs (for example bulk file
+    /// transfers). Return `Some(Ok(()))` to bypass worker serialization and
+    /// `guard_result`, `Some(Err(_))` to fail closed immediately, or `None` to
+    /// use the full `guard_request`/`guard_result` path.
+    fn try_pass_through(&self, _dc_id: i32, _body: &[u8]) -> Option<Result<(), IngressRefused>> {
+        None
+    }
     /// Capture caller-issued difference responses too, before any caller sees
     /// them. Automatic receiver calls use this same boundary.
     fn guard_result(
@@ -145,6 +183,13 @@ impl DurableWorker {
                 thread: Some(thread),
             }),
         })
+    }
+    pub(crate) fn try_pass_through(
+        &self,
+        dc_id: i32,
+        body: &[u8],
+    ) -> Option<Result<(), IngressRefused>> {
+        self.hook.try_pass_through(dc_id, body)
     }
     pub(crate) async fn run<T: Send + 'static>(
         &self,

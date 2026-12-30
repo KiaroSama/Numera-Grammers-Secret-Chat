@@ -13,10 +13,24 @@ use serde_json::Value;
 #[derive(Clone)]
 pub struct GrammersExportClient {
     client: Client,
+    chunk_size: i32,
 }
 impl GrammersExportClient {
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            chunk_size: DEFAULT_EXPORT_CHUNK_SIZE,
+        }
+    }
+
+    /// Override the `upload.getFile` chunk size (clamped to valid 4 KiB..=512 KiB powers/multiples).
+    pub fn with_chunk_size(mut self, chunk_size: i32) -> Self {
+        if (4 * 1024..=DEFAULT_EXPORT_CHUNK_SIZE).contains(&chunk_size)
+            && chunk_size % (4 * 1024) == 0
+        {
+            self.chunk_size = chunk_size;
+        }
+        self
     }
     pub fn client(&self) -> &Client {
         &self.client
@@ -143,28 +157,28 @@ impl ExportClient for GrammersExportClient {
         })
     }
 }
+const DEFAULT_EXPORT_CHUNK_SIZE: i32 = 512 * 1024;
+const EXPORT_CONCURRENCY: usize = 4;
+
 impl GrammersExportClient {
-    async fn download_chunks(
-        &self,
-        location: &FileLocation,
-        size: u64,
-        target: &mut LazyFile,
-    ) -> FetchResult<()> {
-        let raw: tl::enums::InputFileLocation = decode(&location.data)?;
-        let mut offset = 0i64;
-        let mut dc_id = location.dc_id;
+    async fn fetch_chunk(
+        client: &Client,
+        raw: &tl::enums::InputFileLocation,
+        offset: i64,
+        chunk_size: i32,
+        dc_id: &mut i32,
+    ) -> FetchResult<Vec<u8>> {
         let mut migrations = 0;
         loop {
-            let result = self
-                .client
+            let result = client
                 .invoke_in_dc(
-                    dc_id,
+                    *dc_id,
                     &tl::functions::upload::GetFile {
                         precise: true,
                         cdn_supported: false,
                         location: raw.clone(),
                         offset,
-                        limit: 128 * 1024,
+                        limit: chunk_size,
                     },
                 )
                 .await;
@@ -173,7 +187,7 @@ impl GrammersExportClient {
                 Err(InvocationError::Rpc(rpc))
                     if rpc.name == "FILE_MIGRATE" && rpc.value.is_some() && migrations < 3 =>
                 {
-                    dc_id = i32::try_from(rpc.value.ok_or(ExportError::InvalidRecord)?)
+                    *dc_id = i32::try_from(rpc.value.ok_or(ExportError::InvalidRecord)?)
                         .map_err(|_| ExportError::InvalidRecord)?;
                     migrations += 1;
                     continue;
@@ -183,21 +197,133 @@ impl GrammersExportClient {
             let tl::enums::upload::File::File(file) = result else {
                 return Err(ExportError::Unsupported.into());
             };
-            let received =
-                u64::try_from(file.bytes.len()).map_err(|_| ExportError::InvalidRecord)?;
+            return Ok(file.bytes);
+        }
+    }
+
+    async fn download_chunks(
+        &self,
+        location: &FileLocation,
+        size: u64,
+        target: &mut LazyFile,
+    ) -> FetchResult<()> {
+        let raw: tl::enums::InputFileLocation = decode(&location.data)?;
+        let chunk_size_i32 = self.chunk_size;
+        let chunk_size = chunk_size_i32 as u64;
+        if size > super::settings::MAX_FILE_SIZE {
+            return Err(ExportError::InvalidRecord.into());
+        }
+        let mut dc_id = location.dc_id;
+        // Fetch chunk 0 first so FILE_MIGRATE and reference errors resolve before fan-out.
+        let first = Self::fetch_chunk(&self.client, &raw, 0, chunk_size_i32, &mut dc_id).await?;
+        let first_len = u64::try_from(first.len()).map_err(|_| ExportError::InvalidRecord)?;
+        if first_len > chunk_size
+            || (size != 0 && first_len > size)
+            || (size != 0 && first_len < chunk_size && first_len != size)
+        {
+            return Err(ExportError::InvalidRecord.into());
+        }
+        target.write(&first)?;
+        if first_len < chunk_size || (size != 0 && first_len == size) {
+            return Ok(());
+        }
+
+        // Parallel bounded fetch when total size is known; sequential fallback when size == 0.
+        if size > chunk_size {
+            use std::{
+                collections::BTreeMap,
+                sync::atomic::{AtomicI32, AtomicU64, Ordering},
+            };
+            let total_chunks = size.div_ceil(chunk_size);
+            let workers = usize::try_from(total_chunks - 1)
+                .unwrap_or(EXPORT_CONCURRENCY)
+                .min(EXPORT_CONCURRENCY);
+            let next_chunk = std::sync::Arc::new(AtomicU64::new(1));
+            let active_dc = std::sync::Arc::new(AtomicI32::new(dc_id));
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<(u64, Vec<u8>)>(EXPORT_CONCURRENCY * 2);
+            let mut set = tokio::task::JoinSet::new();
+            for _ in 0..workers {
+                let client = self.client.clone();
+                let raw = raw.clone();
+                let next_chunk = std::sync::Arc::clone(&next_chunk);
+                let active_dc = std::sync::Arc::clone(&active_dc);
+                let tx = tx.clone();
+                set.spawn(async move {
+                    loop {
+                        let idx = next_chunk.fetch_add(1, Ordering::AcqRel);
+                        if idx >= total_chunks {
+                            return Ok::<(), FetchError>(());
+                        }
+                        let offset = i64::try_from(
+                            idx.checked_mul(chunk_size)
+                                .ok_or(ExportError::InvalidRecord)?,
+                        )
+                        .map_err(|_| ExportError::InvalidRecord)?;
+                        let mut local_dc = active_dc.load(Ordering::Acquire);
+                        let bytes =
+                            Self::fetch_chunk(&client, &raw, offset, chunk_size_i32, &mut local_dc)
+                                .await?;
+                        active_dc.store(local_dc, Ordering::Release);
+                        if tx.send((idx, bytes)).await.is_err() {
+                            return Ok(());
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            let mut expected_idx = 1u64;
+            let mut written = first_len;
+            let mut pending: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+            while expected_idx < total_chunks {
+                let Some((idx, bytes)) = rx.recv().await else {
+                    break;
+                };
+                pending.insert(idx, bytes);
+                while let Some(chunk) = pending.remove(&expected_idx) {
+                    let received =
+                        u64::try_from(chunk.len()).map_err(|_| ExportError::InvalidRecord)?;
+                    let next = written
+                        .checked_add(received)
+                        .ok_or(ExportError::InvalidRecord)?;
+                    if received > chunk_size
+                        || next > size
+                        || (received < chunk_size && next != size)
+                    {
+                        set.abort_all();
+                        return Err(ExportError::InvalidRecord.into());
+                    }
+                    target.write(&chunk)?;
+                    written = next;
+                    expected_idx += 1;
+                }
+            }
+            while let Some(joined) = set.join_next().await {
+                match joined {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => return Err(err),
+                    Err(_) => return Err(ExportError::InvalidRecord.into()),
+                }
+            }
+            if expected_idx != total_chunks || written != size {
+                return Err(ExportError::InvalidRecord.into());
+            }
+            return Ok(());
+        }
+
+        let mut offset = i64::try_from(first_len).map_err(|_| ExportError::InvalidRecord)?;
+        loop {
+            let bytes =
+                Self::fetch_chunk(&self.client, &raw, offset, chunk_size_i32, &mut dc_id).await?;
+            let received = u64::try_from(bytes.len()).map_err(|_| ExportError::InvalidRecord)?;
             let next = (offset as u64)
                 .checked_add(received)
                 .ok_or(ExportError::InvalidRecord)?;
-            if received > 128 * 1024
-                || next > super::settings::MAX_FILE_SIZE
-                || size != 0 && next > size
-                || size != 0 && received < 128 * 1024 && next != size
-            {
+            if received > chunk_size || next > super::settings::MAX_FILE_SIZE {
                 return Err(ExportError::InvalidRecord.into());
             }
             offset = i64::try_from(next).map_err(|_| ExportError::InvalidRecord)?;
-            target.write(&file.bytes)?;
-            if received < 128 * 1024 || size != 0 && next == size {
+            target.write(&bytes)?;
+            if received < chunk_size {
                 break;
             }
         }

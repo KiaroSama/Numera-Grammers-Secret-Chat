@@ -70,6 +70,19 @@ impl DownloadIter {
         self
     }
 
+    /// Sets the target datacenter hint for subsequent chunk requests.
+    pub fn with_dc_id(mut self, dc_id: i32) -> Self {
+        if dc_id > 0 {
+            self.dc_id = Some(dc_id);
+        }
+        self
+    }
+
+    /// Returns the datacenter ID learned from a previous chunk response, if any.
+    pub fn dc_id(&self) -> Option<i32> {
+        self.dc_id
+    }
+
     /// Skips `n` chunks to start downloading a different offset from the file. If you want to
     /// skip less data, modify the `chunk_size` before calling this method, and then reset it to
     /// any value you want.

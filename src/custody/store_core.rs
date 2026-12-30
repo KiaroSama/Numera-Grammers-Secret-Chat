@@ -56,6 +56,7 @@ pub struct CustodyRecord {
     limits: StoreCustodyLimits,
     paused: bool,
     pause_reason: Option<String>,
+    #[serde(with = "crate::storage_backend::deque_bytes_b64_compat")]
     retained_payloads: VecDeque<Vec<u8>>,
     retained_bytes: usize,
 }
@@ -92,6 +93,7 @@ struct StoredCustodyRecord {
     limits: StoreCustodyLimits,
     paused: bool,
     pause_reason: Option<String>,
+    #[serde(with = "crate::storage_backend::deque_bytes_b64_compat")]
     retained_payloads: VecDeque<Vec<u8>>,
     retained_bytes: usize,
 }

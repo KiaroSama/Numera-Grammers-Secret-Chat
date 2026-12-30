@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -93,17 +93,43 @@ pub(super) fn copy_media(
     } else {
         &default
     };
+    let wants_thumb = html
+        && media.kind == SecretMediaKind::Photo
+        && media.mime_type.eq_ignore_ascii_case("image/jpeg")
+        && media.width.is_some_and(|w| w > 0)
+        && media.height.is_some_and(|h| h > 0);
+    let mut teed_photo: Option<Vec<u8>> = if wants_thumb { Some(Vec::new()) } else { None };
     let mut reader = input.take(limit);
     let path = write_media_atomic(&dir, name, |staged| {
-        let bytes = io::copy(&mut reader, staged)?;
-        if bytes != metadata.len() || reader.get_mut().read(&mut [0])? != 0 {
+        let mut total = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            staged.write_all(&buf[..n])?;
+            total = total.saturating_add(n as u64);
+            if let Some(captured) = teed_photo.as_mut() {
+                if total <= THUMB_SOURCE_LIMIT {
+                    captured.extend_from_slice(&buf[..n]);
+                } else {
+                    teed_photo = None;
+                }
+            }
+        }
+        if total != metadata.len() || reader.get_mut().read(&mut [0])? != 0 {
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
         Ok(())
     })
     .map_err(|_| parameter("could not copy saved media atomically"))?;
-    let thumb = if html {
-        attach_thumbnail(&path, media, folder, id, budget)?
+    let thumb = if wants_thumb {
+        if let Some(source) = teed_photo {
+            attach_thumbnail_bytes(&path, &source, media, folder, id, budget)?
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -121,8 +147,9 @@ fn relative_file(folder: &str, path: &Path) -> Result<String, SecretChatError> {
     Ok(format!("{folder}/{name}"))
 }
 
-fn attach_thumbnail(
+fn attach_thumbnail_bytes(
     path: &Path,
+    source: &[u8],
     media: &SavedMediaRecord,
     folder: &str,
     id: i64,
@@ -131,25 +158,14 @@ fn attach_thumbnail(
     let (Some(width), Some(height)) = (media.width, media.height) else {
         return Ok(None);
     };
-    if media.kind != SecretMediaKind::Photo
-        || !media.mime_type.eq_ignore_ascii_case("image/jpeg")
-        || width == 0
-        || height == 0
-    {
-        return Ok(None);
-    }
-    let mut source = Vec::new();
-    open_regular_read(path)
-        .and_then(|file| file.take(THUMB_SOURCE_LIMIT + 1).read_to_end(&mut source))
-        .map_err(|_| parameter("could not read archive thumbnail source"))?;
-    if source.len() as u64 > THUMB_SOURCE_LIMIT {
+    if source.len() as u64 > THUMB_SOURCE_LIMIT || width == 0 || height == 0 {
         return Ok(None);
     }
     let longest = u64::from(width.max(height)).max(320);
     let target = |size: u32| ((u64::from(size) * 320 / longest).max(1)) as u32;
     let (width, height) = (target(width), target(height));
     let Ok(bytes) =
-        desktop_thumb_with_budget(&source, (width, height), None, budget.unwrap_or_default())
+        desktop_thumb_with_budget(source, (width, height), None, budget.unwrap_or_default())
     else {
         return Ok(None);
     };

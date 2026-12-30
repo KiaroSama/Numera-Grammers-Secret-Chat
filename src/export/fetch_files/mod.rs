@@ -8,7 +8,7 @@ pub use work::{FileSlot, FileWork, message_file_work};
 use super::{
     error::ExportError,
     fetch_client::*,
-    files::{apply_file_policy, prepare_relative_path},
+    files::{PathAllocator, apply_file_policy},
     format::DateContext,
     model::*,
     model_document::{parse_document, refresh_file_reference},
@@ -51,6 +51,7 @@ pub struct MessageFiles<'a, C: ExportClient> {
     pub messages: usize,
     pub emoji_chunk: usize,
     pub warnings: Vec<&'static str>,
+    pub path_allocator: PathAllocator,
 }
 impl<'a, C: ExportClient> MessageFiles<'a, C> {
     pub fn new(client: &'a C, settings: Settings, self_id: i64) -> Self {
@@ -67,6 +68,7 @@ impl<'a, C: ExportClient> MessageFiles<'a, C> {
             messages: 0,
             emoji_chunk: 100,
             warnings: vec![],
+            path_allocator: PathAllocator::new(),
         }
     }
     pub async fn main(&self, request: Value) -> FetchResult<Value> {
@@ -280,7 +282,9 @@ impl<'a, C: ExportClient> MessageFiles<'a, C> {
             file.relative_path = cached.into();
             return Ok(());
         }
-        let relative = prepare_relative_path(&self.settings.path, &file.suggested_path);
+        let relative = self
+            .path_allocator
+            .prepare(&self.settings.path, &file.suggested_path);
         if !file.content.is_empty() {
             let mut target = LazyFile::staged_with_limit(
                 self.settings.path.join(&relative),

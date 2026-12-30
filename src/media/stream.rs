@@ -19,7 +19,6 @@ struct CipherReader<R> {
     left: u64,
     padding: Option<Zeroizing<Vec<u8>>>,
     plain: Zeroizing<Vec<u8>>,
-    scratch: Zeroizing<Vec<u8>>,
     ready: Zeroizing<Vec<u8>>,
     offset: usize,
     pub size: u64,
@@ -45,60 +44,67 @@ impl<R: Read> CipherReader<R> {
             left: size,
             padding: Some(padding),
             plain: Zeroizing::new(Vec::new()),
-            scratch: Zeroizing::new(Vec::new()),
             ready: Zeroizing::new(Vec::new()),
             offset: 0,
             size: encrypted,
         })
     }
     fn refill(&mut self) -> io::Result<()> {
+        const PART_BYTES: usize = 512 * 1024;
         if self.offset < self.ready.len() {
             return Ok(());
         }
-        self.ready.clear();
+        self.ready.zeroize();
         self.offset = 0;
-        while self.ready.is_empty() && (self.left > 0 || self.padding.is_some()) {
-            let count = self.left.min(512 * 1024) as usize;
-            if self.scratch.len() < count {
-                self.scratch.resize(count, 0);
-            }
-            let read = if count > 0 {
-                loop {
-                    match self.source.read(&mut self.scratch[..count]) {
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        other => break other?,
+        if self.left == 0 && self.padding.is_none() {
+            return Ok(());
+        }
+        if !self.plain.is_empty() {
+            self.ready.extend_from_slice(&self.plain);
+            self.plain.zeroize();
+        }
+        // Coalesce small reads directly into `ready` up to 512 KiB (no scratch memcpy).
+        while self.ready.len() < PART_BYTES && self.left > 0 {
+            let want = self.left.min((PART_BYTES - self.ready.len()) as u64) as usize;
+            let start = self.ready.len();
+            self.ready.resize(start + want, 0);
+            let read = loop {
+                match self.source.read(&mut self.ready[start..start + want]) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        self.ready[start..].zeroize();
+                        self.ready.truncate(start);
+                        return Err(e);
                     }
+                    Ok(n) => break n,
                 }
-            } else {
-                0
             };
-            if self.left > 0 && read == 0 {
+            if read < want {
+                self.ready[start + read..].zeroize();
+                self.ready.truncate(start + read);
+            }
+            if read == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "The media source ended before its declared size",
                 ));
             }
             self.left -= read as u64;
-            if !self.plain.is_empty() {
-                self.ready.extend_from_slice(&self.plain);
-                self.plain.zeroize();
-            }
-            self.ready.extend_from_slice(&self.scratch[..read]);
-            if self.left == 0
-                && let Some(mut padding) = self.padding.take()
-            {
-                self.ready.extend_from_slice(&padding);
-                padding.zeroize();
-            }
-            let whole = self.ready.len() / 16 * 16;
-            if whole < self.ready.len() {
-                self.plain.extend_from_slice(&self.ready[whole..]);
-                self.ready[whole..].zeroize();
-                self.ready.truncate(whole);
-            }
-            if whole > 0 {
-                self.cipher.encrypt_in_place(&mut self.ready);
-            }
+        }
+        if self.left == 0
+            && let Some(mut padding) = self.padding.take()
+        {
+            self.ready.extend_from_slice(&padding);
+            padding.zeroize();
+        }
+        let whole = self.ready.len() / 16 * 16;
+        if whole < self.ready.len() {
+            self.plain.extend_from_slice(&self.ready[whole..]);
+            self.ready[whole..].zeroize();
+            self.ready.truncate(whole);
+        }
+        if whole > 0 {
+            self.cipher.encrypt_in_place(&mut self.ready);
         }
         Ok(())
     }

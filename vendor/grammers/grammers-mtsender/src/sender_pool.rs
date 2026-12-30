@@ -197,25 +197,29 @@ impl SenderPoolHandle {
             boundary.worker()
         };
         let guarded = match worker {
-            Some(worker) => {
-                let request = body.clone();
-                let owner = worker.clone();
-                Some(
-                    worker
-                        .run(move |hook| {
-                            let permit = hook.guard_request(dc_id, &request)?;
-                            Ok((
-                                crate::durable_ingress::InvocationPermit {
-                                    worker: owner,
-                                    permit,
-                                    armed: true,
-                                },
-                                request,
-                            ))
-                        })
-                        .await?,
-                )
-            }
+            Some(worker) => match worker.try_pass_through(dc_id, &body) {
+                Some(Ok(())) => None,
+                Some(Err(refused)) => return Err(refused.into()),
+                None => {
+                    let request = body.clone();
+                    let owner = worker.clone();
+                    Some(
+                        worker
+                            .run(move |hook| {
+                                let permit = hook.guard_request(dc_id, &request)?;
+                                Ok((
+                                    crate::durable_ingress::InvocationPermit {
+                                        worker: owner,
+                                        permit,
+                                        armed: true,
+                                    },
+                                    request,
+                                ))
+                            })
+                            .await?,
+                    )
+                }
+            },
             None => None,
         };
 
@@ -727,11 +731,17 @@ async fn run_sender(
                     if updates_closed {
                         continue;
                     }
-                    for new_updates in all_new_updates {
-                        if let Some(hook)=&durable {
-                            hook.run(move |hook| hook.stage_live(dc_id,&new_updates)).await.map_err(|_|std::io::Error::other("durable input could not be committed"))?;
-                            continue;
+                    if let Some(hook) = &durable {
+                        if !all_new_updates.is_empty() {
+                            hook.run(move |hook| hook.stage_live_batch(dc_id, &all_new_updates))
+                                .await
+                                .map_err(|_| {
+                                    std::io::Error::other("durable input could not be committed")
+                                })?;
                         }
+                        continue;
+                    }
+                    for new_updates in all_new_updates {
                         if let Err(e) = updates.try_send(new_updates) {
                             match e {
                                 mpsc::error::TrySendError::Full(_) => {

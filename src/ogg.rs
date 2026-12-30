@@ -226,23 +226,180 @@ fn scan_tail_granule(tail: &[u8], expected_serial: [u8; 4]) -> Option<u64> {
     best
 }
 
-/// Bounded streaming wrapper over `sniff_voice_metadata` that always rewinds
-/// `reader` back to its starting position before returning. For streams larger
-/// than `8 MiB`, it also inspects the trailing `64 KiB` to find the final granule.
+/// Bounded streaming wrapper over `sniff_voice_metadata` that reads 64 KiB
+/// chunks incrementally, stops once `MAX_WAVEFORM_PACKETS` packets are collected,
+/// and always rewinds `reader` back to its starting position before returning.
+/// For streams larger than `8 MiB`, it also inspects the trailing `64 KiB` to
+/// find the final granule.
 pub fn sniff_voice_metadata_reader(
     reader: &mut (impl std::io::Read + std::io::Seek + ?Sized),
     size: u64,
 ) -> Option<(i32, Vec<u8>)> {
     use std::io::{Read, SeekFrom};
+    const STREAM_CHUNK_BYTES: usize = 64 * 1024;
     let start = reader.stream_position().ok()?;
-    let to_read = usize::try_from(size)
+    let limit = usize::try_from(size)
         .unwrap_or(MAX_VOICE_SNIFF_BYTES)
         .min(MAX_VOICE_SNIFF_BYTES);
-    let mut buffer = zeroize::Zeroizing::new(Vec::with_capacity(to_read.min(64 * 1024)));
-    let _ = Read::take(&mut *reader, to_read as u64).read_to_end(&mut buffer);
-    let mut result = scan_voice_prefix(&buffer);
-    if size > MAX_VOICE_SNIFF_BYTES as u64
-        && let Some((ref mut duration, _, serial, skip)) = result
+    let mut read_total = 0usize;
+    let mut buf = zeroize::Zeroizing::new(Vec::<u8>::new());
+    let mut chunk = zeroize::Zeroizing::new(vec![0u8; STREAM_CHUNK_BYTES]);
+    let mut position = 0usize;
+    let mut serial: Option<[u8; 4]> = None;
+    let mut pre_skip: Option<u16> = None;
+    let mut last_granule: u64 = 0;
+    let mut packet_index = 0usize;
+    let mut current_len = 0usize;
+    let mut packet_sizes = Vec::new();
+    let mut finished_packets = false;
+    let mut stream_invalid = false;
+    let mut eof = false;
+
+    'outer: while !finished_packets && !stream_invalid {
+        while position < buf.len() {
+            let Some(header_end) = position.checked_add(27) else {
+                break 'outer;
+            };
+            if buf.len() < header_end {
+                break;
+            }
+            let header = &buf[position..header_end];
+            if &header[..4] != b"OggS" || header[4] != 0 {
+                break 'outer;
+            }
+            let flags = header[5];
+            let count = usize::from(header[26]);
+            let Some(lacing_end) = header_end.checked_add(count) else {
+                break 'outer;
+            };
+            if buf.len() < lacing_end {
+                break;
+            }
+            let body_len = buf[header_end..lacing_end]
+                .iter()
+                .map(|n| usize::from(*n))
+                .sum::<usize>();
+            let Some(body_end) = lacing_end.checked_add(body_len) else {
+                break 'outer;
+            };
+            if buf.len() < body_end {
+                break;
+            }
+            let Ok(page_serial): std::result::Result<[u8; 4], _> = header[14..18].try_into() else {
+                stream_invalid = true;
+                break 'outer;
+            };
+            let granule_bytes: [u8; 8] = match header[6..14].try_into() {
+                Ok(b) => b,
+                Err(_) => {
+                    stream_invalid = true;
+                    break 'outer;
+                }
+            };
+            let mut skip_page = false;
+            match serial {
+                None => {
+                    if flags & 2 == 0 {
+                        stream_invalid = true;
+                        break 'outer;
+                    }
+                    serial = Some(page_serial);
+                }
+                Some(expected) if expected != page_serial => skip_page = true,
+                Some(_) => {}
+            }
+            if !skip_page {
+                let granule = u64::from_le_bytes(granule_bytes);
+                if granule != u64::MAX && granule > last_granule {
+                    last_granule = granule;
+                }
+                let mut offset = 0usize;
+                for i in 0..count {
+                    let seg = buf[header_end + i];
+                    let seg_len = usize::from(seg);
+                    let Some(seg_end) = offset.checked_add(seg_len) else {
+                        stream_invalid = true;
+                        break 'outer;
+                    };
+                    let seg_abs_start = lacing_end + offset;
+                    let seg_abs_end = lacing_end + seg_end;
+                    if seg_abs_end > body_end {
+                        stream_invalid = true;
+                        break 'outer;
+                    }
+                    let seg_bytes = &buf[seg_abs_start..seg_abs_end];
+                    offset = seg_end;
+                    if packet_index == 0
+                        && pre_skip.is_none()
+                        && current_len == 0
+                        && seg_bytes.len() >= 12
+                    {
+                        if !seg_bytes.starts_with(b"OpusHead") {
+                            stream_invalid = true;
+                            break 'outer;
+                        }
+                        pre_skip = Some(u16::from_le_bytes([seg_bytes[10], seg_bytes[11]]));
+                    }
+                    current_len = current_len.saturating_add(seg_len);
+                    if seg < 255 {
+                        if packet_index == 0 && pre_skip.is_none() {
+                            stream_invalid = true;
+                            break 'outer;
+                        }
+                        if packet_index >= 2 && packet_sizes.len() < MAX_WAVEFORM_PACKETS {
+                            packet_sizes.push(current_len);
+                        }
+                        packet_index += 1;
+                        current_len = 0;
+                    }
+                }
+                if packet_sizes.len() >= MAX_WAVEFORM_PACKETS {
+                    finished_packets = true;
+                }
+            }
+            position = body_end;
+            if finished_packets {
+                break 'outer;
+            }
+        }
+        if position > 0 {
+            buf.drain(..position);
+            position = 0;
+        }
+        if eof || read_total >= limit {
+            break;
+        }
+        let want = (limit - read_total).min(STREAM_CHUNK_BYTES);
+        match reader.read(&mut chunk[..want]) {
+            Ok(0) => eof = true,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                read_total += n;
+            }
+            Err(_) => break,
+        }
+    }
+
+    let mut result = if !stream_invalid
+        && let Some(skip_u16) = pre_skip
+        && let Some(serial_bytes) = serial
+    {
+        let skip = u64::from(skip_u16);
+        let samples = last_granule.saturating_sub(skip);
+        if samples > 0 {
+            let duration = i32::try_from(samples.saturating_add(24_000) / 48_000)
+                .unwrap_or(i32::MAX)
+                .max(1);
+            Some((duration, pack_waveform(&packet_sizes), serial_bytes, skip))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if (finished_packets || size > MAX_VOICE_SNIFF_BYTES as u64)
+        && let Some((ref mut duration, _, serial_bytes, skip)) = result
     {
         let tail_len = size.min(TAIL_GRANULE_SCAN_BYTES);
         let tail_offset = start.saturating_add(size.saturating_sub(tail_len));
@@ -251,7 +408,7 @@ pub fn sniff_voice_metadata_reader(
             if Read::take(&mut *reader, tail_len)
                 .read_to_end(&mut tail)
                 .is_ok()
-                && let Some(tail_granule) = scan_tail_granule(&tail, serial)
+                && let Some(tail_granule) = scan_tail_granule(&tail, serial_bytes)
             {
                 let samples = tail_granule.saturating_sub(skip);
                 if samples > 0 {

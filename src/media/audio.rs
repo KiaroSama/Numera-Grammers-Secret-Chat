@@ -60,6 +60,30 @@ impl AudioMetadata {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct AudioSniffWant {
+    pub duration: bool,
+    pub title: bool,
+    pub performer: bool,
+    pub cover: bool,
+}
+
+impl AudioSniffWant {
+    const ALL: Self = Self {
+        duration: true,
+        title: true,
+        performer: true,
+        cover: true,
+    };
+
+    fn satisfied(self, out: &AudioMetadata) -> bool {
+        (!self.duration || out.duration.is_some())
+            && (!self.title || out.title.is_some())
+            && (!self.performer || out.performer.is_some())
+            && (!self.cover || out.cover_art.is_some())
+    }
+}
+
 /// Extract audio metadata and embedded cover art from an in-memory buffer.
 pub fn sniff_audio_metadata(bytes: &[u8]) -> Option<AudioMetadata> {
     let mut cursor = Cursor::new(bytes);
@@ -71,6 +95,14 @@ pub fn sniff_audio_metadata_reader<R: Read + Seek + ?Sized>(
     reader: &mut R,
     file_size: u64,
 ) -> Option<AudioMetadata> {
+    sniff_audio_metadata_with_want(reader, file_size, AudioSniffWant::ALL)
+}
+
+fn sniff_audio_metadata_with_want<R: Read + Seek + ?Sized>(
+    reader: &mut R,
+    file_size: u64,
+    want: AudioSniffWant,
+) -> Option<AudioMetadata> {
     if file_size == 0 {
         return None;
     }
@@ -81,11 +113,13 @@ pub fn sniff_audio_metadata_reader<R: Read + Seek + ?Sized>(
     let mut audio_start = 0u64;
 
     if head_len >= 4 && &head[..4] == b"fLaC" {
-        parse_flac(reader, start, file_size, &mut out);
+        parse_flac(reader, start, file_size, want, &mut out);
     } else if head_len >= 8 && &head[4..8] == b"ftyp" {
-        let _ = reader.seek(SeekFrom::Start(start));
-        if let Some(mp4) = super::mp4::sniff_mp4_metadata_reader(reader, file_size) {
-            out.duration = mp4.duration;
+        if want.duration {
+            let _ = reader.seek(SeekFrom::Start(start));
+            if let Some(mp4) = super::mp4::sniff_mp4_metadata_reader(reader, file_size) {
+                out.duration = mp4.duration;
+            }
         }
     } else {
         if head_len == 10 && &head[..3] == b"ID3" {
@@ -102,15 +136,19 @@ pub fn sniff_audio_metadata_reader<R: Read + Seek + ?Sized>(
                 audio_start = (10u64)
                     .saturating_add(u64::from(tag_size))
                     .saturating_add(footer);
-                if (tag_size as usize) <= MAX_TAG_BYTES && audio_start <= file_size {
+                if (want.title || want.performer || want.cover || want.duration)
+                    && (tag_size as usize) <= MAX_TAG_BYTES
+                    && audio_start <= file_size
+                {
                     let mut tag = Zeroizing::new(vec![0u8; tag_size as usize]);
                     if reader.read_exact(&mut tag).is_ok() {
-                        parse_id3v2(major, flags, &tag, &mut out);
+                        parse_id3v2(major, flags, &tag, want, &mut out);
                     }
                 }
             }
         }
-        if out.duration.is_none()
+        if want.duration
+            && out.duration.is_none()
             && audio_start < file_size
             && let Some(d) = sniff_mp3_duration(reader, start, audio_start, file_size)
         {
@@ -134,11 +172,20 @@ pub(crate) fn apply_audio_metadata<R: Read + Seek + ?Sized>(
     let need_duration = metadata.duration.is_none_or(|d| d == 0);
     let need_title = metadata.title.is_none();
     let need_performer = metadata.performer.is_none();
+    #[cfg(feature = "desktop-export")]
     let need_thumb = metadata.thumbnail.is_none();
+    #[cfg(not(feature = "desktop-export"))]
+    let need_thumb = false;
     if !need_duration && !need_title && !need_performer && !need_thumb {
         return;
     }
-    let sniffed = sniff_audio_metadata_reader(reader, file_size);
+    let want = AudioSniffWant {
+        duration: need_duration,
+        title: need_title,
+        performer: need_performer,
+        cover: need_thumb,
+    };
+    let sniffed = sniff_audio_metadata_with_want(reader, file_size, want);
     let Some(mut info) = sniffed else {
         return;
     };
@@ -245,7 +292,13 @@ fn decode_utf16_be(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn parse_id3v2(major: u8, flags: u8, raw_tag: &[u8], out: &mut AudioMetadata) {
+fn parse_id3v2(
+    major: u8,
+    flags: u8,
+    raw_tag: &[u8],
+    want: AudioSniffWant,
+    out: &mut AudioMetadata,
+) {
     let whole_unsync = flags & 0x80 != 0;
     let decoded;
     let tag = if whole_unsync && major < 4 {
@@ -279,8 +332,11 @@ fn parse_id3v2(major: u8, flags: u8, raw_tag: &[u8], out: &mut AudioMetadata) {
     }
 
     let mut fallback_cover: Option<Vec<u8>> = None;
-    let mut front_cover = false;
+    let mut front_cover = !want.cover;
     while pos < tag.len() {
+        if want.satisfied(out) {
+            break;
+        }
         let (frame_id, payload, next_pos, frame_flags_unsync, extra_skip) = if major == 2 {
             if pos + 6 > tag.len() || tag[pos] == 0 {
                 break;

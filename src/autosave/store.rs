@@ -341,6 +341,9 @@ impl AutoSave {
             guard.generation = guard.generation.checked_add(1).ok_or(Error::Capacity)?;
             guard.changed.notify_waiters();
             let path = folder.join(id.to_string());
+            if let Some(store) = &self.encrypted {
+                store.invalidate_dir(&path);
+            }
             match fs::remove_dir_all(path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

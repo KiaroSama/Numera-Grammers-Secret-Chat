@@ -17,7 +17,7 @@ pub struct DhConfig {
     prime: BigUint,
     monty: BoxedMontyParams,
 }
-type GoodParameters = std::sync::Mutex<Vec<(u32, Vec<u8>)>>;
+type GoodParameters = std::sync::Mutex<Vec<(u32, Vec<u8>, BoxedMontyParams)>>;
 impl DhConfig {
     pub fn new(g: u32, bytes: &[u8]) -> Result<Self> {
         if bytes.len() != 256 {
@@ -49,21 +49,26 @@ impl DhConfig {
             .lock()
             .map_err(|_| Error::DhParameters)?
             .iter()
-            .any(|(known_g, known)| *known_g == g && *known == bytes);
-        if !cached {
+            .find(|(known_g, known, _)| *known_g == g && *known == bytes)
+            .map(|(_, _, monty)| monty.clone());
+        let monty = if let Some(monty) = cached {
+            monty
+        } else {
             if !grammers_crypto::check_dh_prime(prime, g as i32).map_err(|_| Error::Randomness)? {
                 return Err(Error::DhFailure(DhFailure::UnsafePrime));
             }
+            let monty = BoxedMontyParams::new(modulus);
             let mut good = cache.lock().map_err(|_| Error::DhParameters)?;
             if good.len() >= 8 {
                 good.remove(0);
             }
-            good.push((g, bytes));
-        }
+            good.push((g, bytes, monty.clone()));
+            monty
+        };
         Ok(Self {
             g,
             prime: prime.clone(),
-            monty: BoxedMontyParams::new(modulus),
+            monty,
         })
     }
     pub fn prime_bytes(&self) -> Vec<u8> {
