@@ -139,17 +139,7 @@ pub fn retire_if_settled(chat: &mut Chat) {
         .map_or(chat.gaps.is_empty() && chat.gap_end.is_none(), |cutover| {
             chat.in_seq_no >= cutover
         });
-    let previous_in_outbox = chat.previous_key.as_ref().is_some_and(|prev| {
-        let fp = prev.fingerprint().to_le_bytes();
-        chat.outbox
-            .values()
-            .any(|row| row.frame.get(..8).is_some_and(|h| bool::from(h.ct_eq(&fp))))
-    });
-    if chat.previous_key.is_some()
-        && chat.new_key_confirmed
-        && preceding_gaps_filled
-        && !previous_in_outbox
-    {
+    if chat.previous_key.is_some() && chat.new_key_confirmed && preceding_gaps_filled {
         chat.previous_key = None;
         chat.incoming_key_cutover = None;
         chat.accepted_exchange = None;

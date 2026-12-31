@@ -13,7 +13,7 @@ use numera_grammers_secret_chat::storage::{EncryptedFileStorage, State, Storage}
 const SCALES: [u32; 4] = [1, 16, 64, 128];
 const STORE_KEY: [u8; 32] = [0x32; 32];
 const CHAT_KEY: [u8; 256] = [0x42; 256];
-const OWNER: &str = "checkpoint-benchmark";
+const OWNER: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const CHAT_ID: i32 = 7;
 const RUNTIME_CEILING: Duration = Duration::from_secs(120);
 

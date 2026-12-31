@@ -91,6 +91,10 @@ name = "coverage_v110"
 required-features = ["desktop-export"]
 
 [[test]]
+name = "deep_debug_v120_regressions"
+required-features = ["desktop-export"]
+
+[[test]]
 name = "export_audit"
 required-features = ["desktop-export"]
 
