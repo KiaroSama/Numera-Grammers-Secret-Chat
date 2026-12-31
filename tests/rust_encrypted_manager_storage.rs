@@ -52,7 +52,7 @@ async fn encrypted_file_storage_roundtrips_secret_chat_manager_without_plaintext
     let sink = Arc::clone(&texts);
     b.on("MessageReceived", "texts", move |event| {
         if let Event::MessageReceived(message) = event {
-            sink.lock().unwrap().push(message.text);
+            sink.lock().unwrap().push(message.text.clone());
         }
         Ok(())
     })

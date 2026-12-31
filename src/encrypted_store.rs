@@ -13,7 +13,7 @@ pub(crate) const OVERHEAD: usize = 16 + NONCE_LEN + TAG_LEN;
 
 pub(crate) fn key_material(key: [u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
     let key = Zeroizing::new(key);
-    if key.iter().all(|&byte| byte == 0) {
+    if crate::storage_file::is_zero_key(&key) {
         return Err(Error::Authorization);
     }
     Ok(key)

@@ -274,9 +274,15 @@ impl SqliteSession {
                     .map_err(|e| {
                         SqliteSessionError::Sql(libsql::Error::ConnectionFailed(e.to_string()))
                     })?;
-                let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| {
+                        SqliteSessionError::Sql(libsql::Error::ConnectionFailed(e.to_string()))
+                    })?;
             } else {
-                let _ = std::fs::set_permissions(path_ref, std::fs::Permissions::from_mode(0o600));
+                std::fs::set_permissions(path_ref, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| {
+                        SqliteSessionError::Sql(libsql::Error::ConnectionFailed(e.to_string()))
+                    })?;
             }
         }
         let conn = libsql::Builder::new_local(path_ref)
@@ -288,13 +294,17 @@ impl SqliteSession {
         #[cfg(unix)]
         if path_ref != Path::new(":memory:") {
             use std::os::unix::fs::PermissionsExt;
-            for suffix in ["-wal", "-shm"] {
-                let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path_ref.display()));
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let mut sidecar_name = path_ref.as_os_str().to_os_string();
+                sidecar_name.push(suffix);
+                let sidecar = std::path::PathBuf::from(sidecar_name);
                 if std::fs::symlink_metadata(&sidecar)
                     .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
                 {
-                    let _ =
-                        std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o600));
+                    std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o600))
+                        .map_err(|e| {
+                            SqliteSessionError::Sql(libsql::Error::ConnectionFailed(e.to_string()))
+                        })?;
                 }
             }
         }

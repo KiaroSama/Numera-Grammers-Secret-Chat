@@ -369,11 +369,15 @@ pub(super) fn validate_coords(lat: f64, long: f64) -> Result<()> {
 }
 
 pub(super) fn strip_keys(media: &mut Value) {
+    use zeroize::Zeroize;
     if media.get("_").and_then(Value::as_str) == Some("decryptedMessageMediaEmpty") {
         *media = Value::Null;
     } else if let Some(object) = media.as_object_mut() {
-        object.remove("key");
-        object.remove("iv");
+        for field in ["key", "iv"] {
+            if let Some(Value::String(mut text)) = object.remove(field) {
+                text.zeroize();
+            }
+        }
     }
 }
 

@@ -1,12 +1,8 @@
 # Durable ingress and strong-ingress mode
 
-The primary strong-ingress entry point is `manager::StrongSecretChatManager` in
+The strong-ingress entry point is `manager::StrongSecretChatManager` in
 [manager/strong.rs](../src/manager/strong.rs), backed by
 `EncryptedIngressStorage` and `DurableIngress` in [ingress/mod.rs](../src/ingress/mod.rs).
-The compatibility wrapper `runtime_modes::StrongSecretChatManager` in
-[runtime_modes/mod.rs](../src/runtime_modes/mod.rs) couples
-`PersistentSecretChatManager` with `DurableIngressController` and
-`EncryptedIngressStore` in [ingress/mod.rs](../src/ingress/mod.rs).
 
 ## Capture, processing, and consumer settlement
 
@@ -30,7 +26,7 @@ The compatibility wrapper `runtime_modes::StrongSecretChatManager` in
 
 An application crash after its side effect but before ACK can cause redelivery.
 Use idempotent effects or an application transaction keyed by delivery identity.
-Plain `PersistentSecretChatManager::handle_incoming` instead settles its receipt
+Plain `SecretChatManager::handle_incoming` instead settles its receipt
 before a successful return; retry the exact original ciphertext after an
 interrupted call. Neither API creates an exactly-once transaction with external
 application effects.

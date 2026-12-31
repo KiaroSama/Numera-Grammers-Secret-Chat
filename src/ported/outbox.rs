@@ -1,5 +1,5 @@
 //! Legacy compatibility adapter preserved for parity tests.
-//! the source throws or raises: the caller gets an error there too. After changing a
+//! Errors mirror the legacy contract whenever an invalid input is passed.
 
 /// Port of `retained` (`rust/adapters/outbox_adapter.py:8`).
 use std::collections::BTreeSet;

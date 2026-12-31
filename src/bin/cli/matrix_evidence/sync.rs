@@ -42,14 +42,21 @@ pub fn parse_cargo_list(text: &str) -> Result<BTreeSet<String>, String> {
             let label = current_label
                 .as_deref()
                 .ok_or_else(|| format!("test entry without Running header: {trimmed}"))?;
-            let id = format!("{label}::{name}");
-            ids.insert(id);
+            let clean_name = name.strip_suffix(" - should panic").unwrap_or(name);
+            let id = format!("{label}::{clean_name}");
+            if !ids.insert(id.clone()) {
+                return Err(format!("duplicate test identity in cargo --list: {id}"));
+            }
         }
     }
     if ids.is_empty() {
         return Err("no test identities found in cargo --list output".into());
     }
     Ok(ids)
+}
+
+fn normalize_id(id: &str) -> String {
+    id.strip_suffix(" - should panic").unwrap_or(id).to_owned()
 }
 
 /// Compare a parsed `cargo test -- --list` inventory against a manifest JSON file.
@@ -61,15 +68,21 @@ pub fn check_manifest_sync(
     let discovered = parse_cargo_list(list_text)?;
     let manifest: super::CurrentManifest =
         serde_json::from_str(manifest_json).map_err(|_| "Invalid current Rust matrix manifest")?;
-    let mut expected: BTreeSet<String> = manifest.expected.into_iter().collect();
-    if let Some(family) = os_family {
-        if let Some(cases) = manifest.platform_excluded.get(family) {
-            expected.retain(|id| !cases.contains(id));
+    let mut expected: BTreeSet<String> = BTreeSet::new();
+    for raw in manifest.expected {
+        let id = normalize_id(&raw);
+        if !expected.insert(id.clone()) {
+            return Err(format!("duplicate test identity in manifest: {id}"));
         }
-    } else {
-        // When checking cross-platform without specifying an OS, ignore platform_excluded
-        // entries only if caller checks exact list on Linux (where all unix tests exist).
-        // No-op here: caller compares full `expected` set.
+    }
+    if let Some(family) = os_family {
+        for (key, cases) in &manifest.platform_excluded {
+            if key == family || super::leg_os_family(key) == Some(family) {
+                for raw in cases {
+                    expected.remove(&normalize_id(raw));
+                }
+            }
+        }
     }
 
     let missing: Vec<&String> = expected.difference(&discovered).collect();

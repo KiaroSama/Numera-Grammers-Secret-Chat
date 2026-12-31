@@ -45,96 +45,117 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
         if options.ttl.is_some_and(|t| t < 0) {
             return Err(Error::MediaField { field: "ttl" });
         }
-        self.with_file_timeout_operation(Some(id), runtime::WorkKind::File, 0, async {
-            self.sendable(id)?;
-            let known_source = match &source {
-                FileSource::Bytes { data, name } => {
-                    if name.is_empty() {
-                        return Err(Error::Media);
+        Box::pin(
+            self.with_file_timeout_operation(Some(id), runtime::WorkKind::File, 0, async {
+                self.sendable(id)?;
+                let known_source = match &source {
+                    FileSource::Bytes { data, name } => {
+                        if name.is_empty() {
+                            return Err(Error::Media);
+                        }
+                        data.len().saturating_mul(4)
                     }
-                    data.len().saturating_mul(4)
-                }
-                _ => 0,
-            };
-            let known_options = options_payload_charge(&options);
-            let precharged = known_source.saturating_add(known_options);
-            let _opening_payload = self.reserve_payload(Some(id), precharged)?;
-            let protected = self.protocol(|p| Ok(p.mode()))? == StoreMode::Protected;
-            let order = self.outbound(id)?;
-            let _order = order.lock().await;
-            self.ensure_binding().await?;
-            let witness = self.witness(id)?;
-            let prepared = self.prepare_media_source(id, source, options).await?;
-            let mut source = prepared.source;
-            let options = prepared.options;
-            let mime = prepared.mime;
-            let kind = prepared.kind;
-            let metadata = prepared.metadata;
-            let disk_stream = self.inner.work.policy.is_none() || !protected;
-            let source_charge = if disk_stream && is_path_source {
-                source.size.min(8 * 1024 * 1024)
-            } else {
-                source.size.saturating_mul(4)
-            };
-            let amount = usize::try_from(source_charge)
-                .unwrap_or(usize::MAX)
-                .saturating_add(known_options);
-            let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
-            let _headroom = self.reserve_headroom(
-                id,
-                4,
-                self.inner.work.policy.map_or(0, |policy| {
-                    policy.frame_bytes.saturating_mul(8).saturating_add(16384)
-                }),
-            )?;
-            self.check_witness(id, witness)?;
-            self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
-            let key = FileKey::generate()?;
-            let uploaded = self.inner.transport.upload(&mut source, &key).await?;
-            self.check_witness(id, witness)?;
-            self.retry_pending_locked(id).await?;
-            self.rekey_if_due(id, witness.0).await?;
-            let chat = self.sendable(id)?;
-            let layer = crate::framing::outgoing_layer(chat.capability_layer);
-            let entities =
-                prepare::convert_caption_entities(options.entities, &options.caption, kind, layer)?;
-            let media = document_media(crate::media::DocumentMediaInput {
-                kind,
-                name: &source.name,
-                mime: &mime,
-                size: source.size,
-                layer,
-                key: &key,
-                caption: &options.caption,
-                metadata: &metadata,
-            })?;
-            let random_id = crate::crypto::random_id()?;
-            let message = types::DecryptedMessage {
-                no_webpage: options.no_webpage,
-                silent: options.silent,
-                random_id,
-                ttl: options.ttl.unwrap_or(chat.ttl),
-                message: options.caption,
-                media: Some(media),
-                entities,
-                via_bot_name: None,
-                reply_to_random_id: options.reply_to,
-                grouped_id: options.grouped_id,
-            };
-            let effect = self
-                .protocol(|p| p.prepare_message(id, message.into(), Some(uploaded.to_bytes())))?;
-            runtime::note_pending(
-                Arc::as_ptr(&self.inner) as usize,
-                effect.chat_id,
-                effect.outgoing.random_id,
-            );
-            self.save_sent_file(id, random_id, &effect.outgoing.body, source)
-                .await;
-            self.transmit(effect, witness.0).await?;
-            drop(_order);
-            Ok(random_id)
-        })
+                    _ => 0,
+                };
+                let known_options = options_payload_charge(&options);
+                let precharged = known_source.saturating_add(known_options);
+                let _opening_payload = self.reserve_payload(Some(id), precharged)?;
+                let protected = self.protocol(|p| Ok(p.mode()))? == StoreMode::Protected;
+                let order = self.outbound(id)?;
+                let _order = order.lock().await;
+                self.ensure_binding().await?;
+                let witness = self.witness(id)?;
+                let prepared = self.prepare_media_source(id, source, options).await?;
+                let mut source = prepared.source;
+                let options = prepared.options;
+                let mime = prepared.mime;
+                let kind = prepared.kind;
+                let metadata = prepared.metadata;
+                let disk_stream = self.inner.work.policy.is_none() || !protected;
+                let source_charge = if disk_stream && is_path_source {
+                    source.size.min(8 * 1024 * 1024)
+                } else {
+                    source.size.saturating_mul(4)
+                };
+                let amount = usize::try_from(source_charge)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(known_options);
+                let _payload = self.reserve_payload(Some(id), amount.saturating_sub(precharged))?;
+                let _headroom = self.reserve_headroom(
+                    id,
+                    4,
+                    self.inner.work.policy.map_or(0, |policy| {
+                        policy.frame_bytes.saturating_mul(8).saturating_add(16384)
+                    }),
+                )?;
+                self.check_witness(id, witness)?;
+                self.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
+                let key = FileKey::generate()?;
+                let uploaded = self.inner.transport.upload(&mut source, &key).await?;
+                let random_id = Box::pin(self.commit_and_transmit_media(
+                    id, witness, source, options, mime, kind, metadata, key, uploaded,
+                ))
+                .await?;
+                drop(_order);
+                Ok(random_id)
+            }),
+        )
         .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn commit_and_transmit_media(
+        &self,
+        id: i32,
+        witness: (u64, u64),
+        source: SourceReader,
+        options: SendFileOptions,
+        mime: String,
+        kind: MediaKind,
+        metadata: Metadata,
+        key: FileKey,
+        uploaded: grammers_tl_types::enums::InputEncryptedFile,
+    ) -> Result<i64> {
+        self.check_witness(id, witness)?;
+        self.retry_pending_locked(id).await?;
+        self.rekey_if_due(id, witness.0).await?;
+        let chat = self.sendable(id)?;
+        let layer = crate::framing::outgoing_layer(chat.capability_layer);
+        let entities =
+            prepare::convert_caption_entities(options.entities, &options.caption, kind, layer)?;
+        let media = document_media(crate::media::DocumentMediaInput {
+            kind,
+            name: &source.name,
+            mime: &mime,
+            size: source.size,
+            layer,
+            key: &key,
+            caption: &options.caption,
+            metadata: &metadata,
+        })?;
+        let random_id = crate::crypto::random_id()?;
+        let message = types::DecryptedMessage {
+            no_webpage: options.no_webpage,
+            silent: options.silent,
+            random_id,
+            ttl: options.ttl.unwrap_or(chat.ttl),
+            message: options.caption,
+            media: Some(media),
+            entities,
+            via_bot_name: None,
+            reply_to_random_id: options.reply_to,
+            grouped_id: options.grouped_id,
+        };
+        let effect =
+            self.protocol(|p| p.prepare_message(id, message.into(), Some(uploaded.to_bytes())))?;
+        runtime::note_pending(
+            Arc::as_ptr(&self.inner) as usize,
+            effect.chat_id,
+            effect.outgoing.random_id,
+        );
+        self.save_sent_file(id, random_id, &effect.outgoing.body, source)
+            .await;
+        self.transmit(effect, witness.0).await?;
+        Ok(random_id)
     }
     /// Reuse a validated server file and its original one-time key without upload.
     pub async fn forward_file(

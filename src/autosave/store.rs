@@ -209,12 +209,10 @@ impl AutoSave {
         let root = self.folder.as_ref().ok_or(Error::Storage)?;
         self.check_root(root)?;
         let directory = root.join(id.to_string());
-        if self.encrypted.is_some() {
-            match fs::symlink_metadata(&directory) {
-                Ok(meta) if meta.file_type().is_dir() => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                _ => return Err(Error::Storage),
-            }
+        match fs::symlink_metadata(&directory) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Storage),
         }
         fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
         restrict_directory(&directory)?;
@@ -222,6 +220,11 @@ impl AutoSave {
     }
     pub fn files_dir(&self, id: i32) -> Result<PathBuf> {
         let directory = self.chat_dir(id)?.join("files");
+        match fs::symlink_metadata(&directory) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Storage),
+        }
         fs::create_dir_all(&directory).map_err(|_| Error::Storage)?;
         restrict_directory(&directory)?;
         Ok(directory)
@@ -435,7 +438,7 @@ impl AutoSave {
         }
         crate::temporary::cleanup(&directory, ".saved-pending-");
         let mut temporary = crate::temporary::create(&directory, ".saved-pending-")?;
-        let bytes = serde_json::to_vec(owed).map_err(|_| Error::Storage)?;
+        let bytes = Zeroizing::new(serde_json::to_vec(owed).map_err(|_| Error::Storage)?);
         if bytes.len() > MAX_STORE_BYTES {
             return Err(Error::Capacity);
         }

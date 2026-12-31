@@ -78,7 +78,8 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     let mime = options
                         .mime_type
                         .clone()
-                        .unwrap_or_else(|| guess_mime(&source.name));
+                        .unwrap_or_else(|| guess_mime(&source.name))
+                        .to_ascii_lowercase();
                     let need_ogg = options.kind.is_none() && crate::media::is_ogg_voice_mime(&mime);
                     let maybe_photo = matches!(options.kind, Some(MediaKind::Photo))
                         || (options.kind.is_none()
@@ -158,6 +159,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         let _ = source.rewind();
                     }
                     if metadata.thumbnail.is_none()
+                        && metadata.thumbnail_size.is_none()
                         && matches!(
                             kind,
                             MediaKind::Video | MediaKind::VideoNote | MediaKind::Animation

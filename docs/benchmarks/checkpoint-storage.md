@@ -17,7 +17,7 @@ and sequence are fixed; MTProto padding, store nonces, and checkpoint tokens
 still use production randomness. Ciphertext and some JSON byte counts can differ
 between runs.
 
-`PersistentSecretChatManager` first saves the accepted batch, chat counters, and
+`SecretChatManager` with `EncryptedFileStorage` first saves the accepted batch, chat counters, and
 keys together. That commit leaves a receipt for recovery if the call is
 interrupted. A second checkpoint removes the receipt before a successful
 return. The timing harness wraps `FileStorage::save_checkpoint`, measuring its

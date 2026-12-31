@@ -44,10 +44,11 @@ fn skip_tl_bytes(args: &[u8], pos: &mut usize) -> Result<()> {
         let b1 = *args.get(*pos + 1).ok_or(Error::IngressUnavailable)?;
         let b2 = *args.get(*pos + 2).ok_or(Error::IngressUnavailable)?;
         let b3 = *args.get(*pos + 3).ok_or(Error::IngressUnavailable)?;
-        (
-            usize::from(b1) | (usize::from(b2) << 8) | (usize::from(b3) << 16),
-            4usize,
-        )
+        let len = usize::from(b1) | (usize::from(b2) << 8) | (usize::from(b3) << 16);
+        if len < 254 {
+            return Err(Error::IngressUnavailable);
+        }
+        (len, 4usize)
     } else {
         return Err(Error::IngressUnavailable);
     };
@@ -123,11 +124,17 @@ fn skip_init_connection(args: &[u8]) -> Result<&[u8]> {
     args.get(pos..).ok_or(Error::IngressUnavailable)
 }
 pub(super) fn inspect(body: &[u8]) -> Result<Request> {
+    inspect_depth(body, 8)
+}
+
+fn inspect_depth(body: &[u8], remaining: usize) -> Result<Request> {
     if body.len() > 4 * 1024 * 1024 {
         return Err(Error::Capacity);
     }
     let mut slice: &[u8] = body;
-    for _ in 0..8 {
+    let mut left = remaining;
+    while left > 0 {
+        left -= 1;
         let id = u32::from_le_bytes(
             slice
                 .get(..4)
@@ -180,7 +187,11 @@ pub(super) fn inspect(body: &[u8]) -> Result<Request> {
                 }
             }
             id if id == tl::functions::InvokeWithMessagesRange::<TailPos>::CONSTRUCTOR_ID => {
-                // MessageRange: min_id(4) + max_id(4) + date(4)
+                // MessageRange: constructor_id(4) + min_id(4) + max_id(4)
+                let ctor = args.get(..4).ok_or(Error::IngressUnavailable)?;
+                if ctor != tl::types::MessageRange::CONSTRUCTOR_ID.to_le_bytes() {
+                    return Err(Error::IngressUnavailable);
+                }
                 args.get(12..).ok_or(Error::IngressUnavailable)?
             }
             id if id == tl::functions::InvokeWithBusinessConnection::<TailPos>::CONSTRUCTOR_ID => {
@@ -242,7 +253,7 @@ pub(super) fn inspect(body: &[u8]) -> Result<Request> {
             }
         };
         if let Some(owned_buf) = owned {
-            return inspect(&owned_buf);
+            return inspect_depth(&owned_buf, left);
         }
         slice = next;
     }

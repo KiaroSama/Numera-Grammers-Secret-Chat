@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 async fn acquire_download_permit() -> Result<Option<tokio::sync::OwnedSemaphorePermit>> {
     match super::config::current_limiters() {
         Some(limiters) => {
-            let _wait = limiters.enter_wait();
+            let _wait = limiters.enter_download_wait();
             match super::config::current_download_part_semaphore() {
                 Some(sem) => Ok(Some(sem.acquire_owned().await.map_err(|_| Error::Paused)?)),
                 None => Ok(None),
@@ -155,6 +155,7 @@ async fn fetch_chunk_with_dc<D: Downloadable>(
     )
     .await?
     .ok_or(Error::Media)?;
+    super::config::note_download_progress();
     if bytes.len() != expected_len {
         return Err(Error::Media);
     }

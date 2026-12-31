@@ -55,8 +55,8 @@ impl TransferConfig {
 pub(crate) struct TransferLimiters {
     upload: Arc<Semaphore>,
     download: Arc<Semaphore>,
-    activity: Arc<AtomicU64>,
-    waiting_on_limiter: Arc<AtomicU64>,
+    upload_activity: Arc<AtomicU64>,
+    download_activity: Arc<AtomicU64>,
 }
 
 /// Snapshot of the enclosing transfer's task-local config, progress counter,
@@ -64,50 +64,93 @@ pub(crate) struct TransferLimiters {
 #[derive(Clone)]
 pub(crate) struct TransferScope {
     config: TransferConfig,
-    progress: Arc<AtomicU64>,
+    progress: Option<Arc<AtomicU64>>,
     limiters: Option<TransferLimiters>,
     observer: Option<super::progress::ProgressObserver>,
     tracker: Option<Arc<super::blocking::IoTracker>>,
     holds: Vec<Arc<dyn Send + Sync>>,
+    waiters: Option<Arc<(AtomicU64, AtomicU64)>>,
 }
 
 impl TransferLimiters {
     pub(crate) fn new(config: TransferConfig) -> Self {
-        Self::with_activity(config, Arc::new(AtomicU64::new(0)))
+        Self::with_activity(
+            config,
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicU64::new(0)),
+        )
     }
 
-    pub(crate) fn with_activity(config: TransferConfig, activity: Arc<AtomicU64>) -> Self {
+    pub(crate) fn with_activity(
+        config: TransferConfig,
+        upload_activity: Arc<AtomicU64>,
+        download_activity: Arc<AtomicU64>,
+    ) -> Self {
         let cfg = config.sanitized();
         Self {
             upload: Arc::new(Semaphore::new(cfg.upload_workers)),
             download: Arc::new(Semaphore::new(cfg.download_workers)),
-            activity,
-            waiting_on_limiter: Arc::new(AtomicU64::new(0)),
+            upload_activity,
+            download_activity,
         }
     }
 
-    pub(crate) fn activity_arc(&self) -> Arc<AtomicU64> {
-        Arc::clone(&self.activity)
+    pub(crate) fn activity_arcs(&self) -> (Arc<AtomicU64>, Arc<AtomicU64>) {
+        (
+            Arc::clone(&self.upload_activity),
+            Arc::clone(&self.download_activity),
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn activity_count(&self) -> u64 {
-        self.activity.load(Ordering::Acquire)
+        self.upload_activity
+            .load(Ordering::Acquire)
+            .wrapping_add(self.download_activity.load(Ordering::Acquire))
     }
 
-    pub(crate) fn waiters(&self) -> u64 {
-        self.waiting_on_limiter.load(Ordering::Acquire)
+    pub(crate) fn upload_activity_count(&self) -> u64 {
+        self.upload_activity.load(Ordering::Acquire)
     }
 
-    pub(crate) fn enter_wait(&self) -> LimiterWaitGuard {
-        self.waiting_on_limiter.fetch_add(1, Ordering::AcqRel);
-        LimiterWaitGuard(Arc::clone(&self.waiting_on_limiter))
+    pub(crate) fn download_activity_count(&self) -> u64 {
+        self.download_activity.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn enter_upload_wait(&self) -> LimiterWaitGuard {
+        let counter = ACTIVE_WAITERS
+            .try_with(Arc::clone)
+            .unwrap_or_else(|_| Arc::new((AtomicU64::new(0), AtomicU64::new(0))));
+        counter.0.fetch_add(1, Ordering::AcqRel);
+        LimiterWaitGuard {
+            counter,
+            is_download: false,
+        }
+    }
+
+    pub(crate) fn enter_download_wait(&self) -> LimiterWaitGuard {
+        let counter = ACTIVE_WAITERS
+            .try_with(Arc::clone)
+            .unwrap_or_else(|_| Arc::new((AtomicU64::new(0), AtomicU64::new(0))));
+        counter.1.fetch_add(1, Ordering::AcqRel);
+        LimiterWaitGuard {
+            counter,
+            is_download: true,
+        }
     }
 }
 
-pub(crate) struct LimiterWaitGuard(Arc<AtomicU64>);
+pub(crate) struct LimiterWaitGuard {
+    counter: Arc<(AtomicU64, AtomicU64)>,
+    is_download: bool,
+}
 impl Drop for LimiterWaitGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        if self.is_download {
+            self.counter.1.fetch_sub(1, Ordering::AcqRel);
+        } else {
+            self.counter.0.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -121,6 +164,7 @@ tokio::task_local! {
     static ACTIVE_CONFIG: TransferConfig;
     static ACTIVE_PROGRESS: Arc<AtomicU64>;
     static ACTIVE_LIMITERS: TransferLimiters;
+    static ACTIVE_WAITERS: Arc<(AtomicU64, AtomicU64)>;
 }
 
 pub(crate) fn current_transfer_config() -> TransferConfig {
@@ -147,12 +191,22 @@ pub(crate) fn current_limiters() -> Option<TransferLimiters> {
 }
 
 pub(crate) fn capture_transfer_scope() -> Option<TransferScope> {
-    let progress = ACTIVE_PROGRESS.try_with(Arc::clone).ok()?;
+    let progress = ACTIVE_PROGRESS.try_with(Arc::clone).ok();
     let config = current_transfer_config();
     let limiters = ACTIVE_LIMITERS.try_with(Clone::clone).ok();
-    let tracker = super::blocking::capture_tracker();
     let observer = super::progress::capture_progress_observer();
+    let tracker = super::blocking::capture_tracker();
     let holds = super::blocking::capture_holds();
+    let waiters = ACTIVE_WAITERS.try_with(Arc::clone).ok();
+    if progress.is_none()
+        && limiters.is_none()
+        && observer.is_none()
+        && tracker.is_none()
+        && holds.is_empty()
+        && waiters.is_none()
+    {
+        return None;
+    }
     Some(TransferScope {
         config,
         progress,
@@ -160,6 +214,7 @@ pub(crate) fn capture_transfer_scope() -> Option<TransferScope> {
         observer,
         tracker,
         holds,
+        waiters,
     })
 }
 
@@ -169,23 +224,46 @@ pub(crate) async fn scope_captured<F: Future>(
 ) -> F::Output {
     match scope {
         Some(scope) => {
+            let inner = async {
+                match scope.progress {
+                    Some(progress) => {
+                        scope_transfer_with_limiters(scope.config, progress, scope.limiters, future)
+                            .await
+                    }
+                    None => match scope.limiters {
+                        Some(limiters) => {
+                            ACTIVE_CONFIG
+                                .scope(
+                                    scope.config.sanitized(),
+                                    ACTIVE_LIMITERS.scope(limiters, future),
+                                )
+                                .await
+                        }
+                        None => future.await,
+                    },
+                }
+            };
+            let with_waiters = async {
+                match scope.waiters {
+                    Some(waiters) => ACTIVE_WAITERS.scope(waiters, inner).await,
+                    None => inner.await,
+                }
+            };
             super::progress::scope_observer(
                 scope.observer,
-                super::blocking::scope_tracker_and_holds(
-                    scope.tracker,
-                    scope.holds,
-                    scope_transfer_with_limiters(
-                        scope.config,
-                        scope.progress,
-                        scope.limiters,
-                        future,
-                    ),
-                ),
+                super::blocking::scope_tracker_and_holds(scope.tracker, scope.holds, with_waiters),
             )
             .await
         }
         None => future.await,
     }
+}
+
+pub(crate) async fn scope_waiters<F: Future>(
+    waiters: Arc<(AtomicU64, AtomicU64)>,
+    future: F,
+) -> F::Output {
+    ACTIVE_WAITERS.scope(waiters, future).await
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -230,7 +308,28 @@ pub fn note_transfer_progress() {
         counter.fetch_add(1, Ordering::AcqRel);
     });
     let _ = ACTIVE_LIMITERS.try_with(|limiters| {
-        limiters.activity.fetch_add(1, Ordering::AcqRel);
+        limiters.upload_activity.fetch_add(1, Ordering::AcqRel);
+        limiters.download_activity.fetch_add(1, Ordering::AcqRel);
+    });
+}
+
+pub(crate) fn note_local_progress() {
+    let _ = ACTIVE_PROGRESS.try_with(|counter| {
+        counter.fetch_add(1, Ordering::AcqRel);
+    });
+}
+
+pub(crate) fn note_upload_progress() {
+    note_local_progress();
+    let _ = ACTIVE_LIMITERS.try_with(|limiters| {
+        limiters.upload_activity.fetch_add(1, Ordering::AcqRel);
+    });
+}
+
+pub(crate) fn note_download_progress() {
+    note_local_progress();
+    let _ = ACTIVE_LIMITERS.try_with(|limiters| {
+        limiters.download_activity.fetch_add(1, Ordering::AcqRel);
     });
 }
 
@@ -382,12 +481,16 @@ mod tests {
         .await;
         assert_eq!(p1.load(Ordering::Acquire), 2);
         assert_eq!(p2.load(Ordering::Acquire), 0);
-        assert_eq!(limiters.activity_count(), 2);
+        assert_eq!(limiters.upload_activity_count(), 2);
+        assert_eq!(limiters.download_activity_count(), 2);
+        assert_eq!(limiters.activity_count(), 4);
         scope_transfer_with_limiters(cfg, Arc::clone(&p2), Some(limiters.clone()), async {
             note_transfer_progress();
         })
         .await;
         assert_eq!(p2.load(Ordering::Acquire), 1);
-        assert_eq!(limiters.activity_count(), 3);
+        assert_eq!(limiters.upload_activity_count(), 3);
+        assert_eq!(limiters.download_activity_count(), 3);
+        assert_eq!(limiters.activity_count(), 6);
     }
 }

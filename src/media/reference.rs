@@ -326,6 +326,34 @@ pub fn forwarded_media(
                 }
                 .into());
             }
+            M::Video(m) => {
+                return Ok(types::DecryptedMessageMediaVideoLegacy524a415d {
+                    thumb: m.thumb,
+                    thumb_w: m.thumb_w,
+                    thumb_h: m.thumb_h,
+                    duration: m.duration,
+                    mime_type: m.mime_type,
+                    w: m.w,
+                    h: m.h,
+                    size: m.size,
+                    key: m.key,
+                    iv: m.iv,
+                }
+                .into());
+            }
+            _ => {}
+        }
+    }
+    if layer >= 45 && !caption.is_empty() {
+        match media {
+            M::DocumentLegacyb095434b(_) => return Err(Error::MediaCaption { kind: "document" }),
+            M::PhotoLegacy32798a8c(_) => return Err(Error::MediaCaption { kind: "photo" }),
+            M::VideoLegacy524a415d(_) | M::VideoLegacy4cee6ef3(_) => {
+                return Err(Error::MediaCaption { kind: "video" });
+            }
+            M::Audio(_) | M::AudioLegacy6080758f(_) => {
+                return Err(Error::MediaCaption { kind: "audio" });
+            }
             _ => {}
         }
     }

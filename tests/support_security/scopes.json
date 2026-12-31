@@ -146,9 +146,6 @@
           "item:save_controls",
           "item:validate_controls"
         ]
-      },
-      {
-        "path": "src/custody/store_core.rs"
       }
     ]
   },
@@ -341,9 +338,6 @@
       },
       {
         "path": "src/manager/core/text.rs"
-      },
-      {
-        "path": "src/protocol/retained_text.rs"
       }
     ]
   },
@@ -418,9 +412,6 @@
       },
       {
         "path": "src/ingress/contract_tests.rs"
-      },
-      {
-        "path": "src/ingress/controller.rs"
       },
       {
         "path": "src/ingress/test_fixture.rs"
@@ -534,9 +525,6 @@
         "path": "src/storage/lifecycle_tests.rs"
       },
       {
-        "path": "src/storage_backend/file_store.rs"
-      },
-      {
         "path": "src/storage_file.rs"
       }
     ]
@@ -575,9 +563,6 @@
         "path": "src/orchestration/autosave.rs"
       },
       {
-        "path": "src/orchestration/custody.rs"
-      },
-      {
         "path": "src/orchestration/export.rs"
       },
       {
@@ -585,15 +570,6 @@
       },
       {
         "path": "src/ported/async_seam_proof.rs"
-      },
-      {
-        "path": "src/runtime_modes/mod.rs"
-      },
-      {
-        "path": "src/runtime_modes/modes.rs"
-      },
-      {
-        "path": "src/runtime_modes/tests.rs"
       }
     ]
   },
@@ -801,9 +777,6 @@
       },
       {
         "path": "src/storage/strict.rs"
-      },
-      {
-        "path": "src/storage_backend/mod.rs"
       }
     ]
   },

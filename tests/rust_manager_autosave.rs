@@ -255,7 +255,7 @@ async fn archive_failure_never_breaks_delivery_or_send() {
     let sink = Arc::clone(&got);
     a.on("MessageReceived", "delivery", move |event| {
         if let Event::MessageReceived(m) = event {
-            sink.lock().unwrap().push(m.text);
+            sink.lock().unwrap().push(m.text.clone());
         }
         Ok(())
     })

@@ -275,7 +275,7 @@ pub fn dh_public_value(g: &[u8], secret: &[u8], p: &[u8]) -> Result<String, Secr
                 reason: sanitize_error_reason(&err),
             }
         })?;
-        return Ok(num_bigint::BigUint::from_bytes_be(&public).to_string());
+        return Ok(num_bigint::BigUint::from_bytes_be(public.as_slice()).to_string());
     }
     crate::ported::handshake::public_value(
         to_signed_be_positive(g),
@@ -297,12 +297,12 @@ pub fn dh_shared_key(
     validate_dh_secret(secret, chat_id)?;
     if p.len() == SHARED_KEY_LEN {
         check_peer_value(peer_value, p, chat_id)?;
-        return crate::dh::fixed_power(peer_value, secret, p).map_err(|err| {
-            SecretChatError::ParameterRejected {
+        return crate::dh::fixed_power(peer_value, secret, p)
+            .map(|key| *key)
+            .map_err(|err| SecretChatError::ParameterRejected {
                 chat_id,
                 reason: sanitize_error_reason(&err),
-            }
-        });
+            });
     }
     let val = crate::ported::handshake::shared_key(
         to_signed_be_positive(peer_value),

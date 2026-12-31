@@ -14,6 +14,57 @@ pub struct MessageReceived {
     pub grouped_id: Option<i64>,
     pub media_reference: Option<MediaReference>,
 }
+impl Drop for MessageReceived {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.text.zeroize();
+        if let Some(media) = self.media.as_mut() {
+            match media {
+                enums::DecryptedMessageMedia::Photo(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::PhotoLegacy32798a8c(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::Video(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::VideoLegacy4cee6ef3(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::VideoLegacy524a415d(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::Document(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::DocumentLegacy7afe8ae2(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::DocumentLegacyb095434b(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::Audio(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                enums::DecryptedMessageMedia::AudioLegacy6080758f(m) => {
+                    m.key.zeroize();
+                    m.iv.zeroize();
+                }
+                _ => {}
+            }
+        }
+    }
+}
 impl std::fmt::Debug for MessageReceived {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MessageReceived")

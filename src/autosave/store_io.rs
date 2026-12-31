@@ -25,32 +25,7 @@ pub fn safe_file_name(value: &str) -> String {
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return "file.bin".into();
     }
-    let stem = trimmed.split('.').next().unwrap_or(trimmed);
-    let reserved = matches!(
-        stem.to_ascii_uppercase().as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    );
+    let reserved = crate::media::is_windows_reserved_name(trimmed);
     let safe = if reserved {
         format!("_{trimmed}")
     } else {
@@ -73,7 +48,12 @@ pub fn safe_file_name(value: &str) -> String {
     if cut == 0 {
         "file.bin".into()
     } else {
-        format!("{}{ext}", &safe[..cut])
+        let stem_cut = safe[..cut].trim_end_matches([' ', '.']);
+        if stem_cut.is_empty() && ext.is_empty() {
+            "file.bin".into()
+        } else {
+            format!("{stem_cut}{ext}")
+        }
     }
 }
 pub(super) fn restrict_directory(path: &Path) -> Result<()> {
@@ -208,27 +188,64 @@ impl ArchiveWorker {
         self.current(&chat)?;
         let directory = self.archive.chat_dir(self.id)?;
         let files = directory.join("files");
+        match fs::symlink_metadata(&files) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Storage),
+        }
         fs::create_dir_all(&files).map_err(|_| Error::Storage)?;
         restrict_directory(&files)?;
         let safe = safe_file_name(name);
-        let mut path = None;
+        let mut published = None;
         for attempt in 0..10_000usize {
             let candidate = if attempt == 0 {
                 files.join(format!("{random_id}-{safe}"))
             } else {
                 files.join(format!("{random_id}-{attempt}-{safe}"))
             };
-            if !candidate.exists() && fs::symlink_metadata(&candidate).is_err() {
-                path = Some(candidate);
-                break;
+            match fs::hard_link(staged, &candidate) {
+                Ok(()) => {
+                    let _ = fs::remove_file(staged);
+                    published = Some(candidate);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+                    let mut opts = crate::storage_file::no_follow_options();
+                    opts.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        opts.mode(0o600);
+                    }
+                    let mut out = match opts.open(&candidate) {
+                        Ok(file) => file,
+                        Err(open_err) if open_err.kind() == std::io::ErrorKind::AlreadyExists => {
+                            continue;
+                        }
+                        Err(_) => return Err(Error::Storage),
+                    };
+                    let copy_res = (|| -> std::io::Result<()> {
+                        let mut src = crate::storage_file::open_regular_read(staged)?;
+                        std::io::copy(&mut src, &mut out)?;
+                        out.sync_all()?;
+                        Ok(())
+                    })();
+                    if copy_res.is_err() {
+                        drop(out);
+                        let _ = fs::remove_file(&candidate);
+                        return Err(Error::Storage);
+                    }
+                    let _ = fs::remove_file(staged);
+                    published = Some(candidate);
+                    break;
+                }
+                Err(_) => return Err(Error::Storage),
             }
         }
-        let path = path.ok_or(Error::Capacity)?;
-        if fs::hard_link(staged, &path).is_ok() {
-            let _ = fs::remove_file(staged);
-        } else {
-            fs::rename(staged, &path).map_err(|_| Error::Storage)?;
-        }
+        let path = published.ok_or(Error::Capacity)?;
+        crate::storage_file::sync_parent(&path).map_err(|_| Error::Storage)?;
+        crate::storage_file::sync_parent(&path).map_err(|_| Error::Storage)?;
         self.archive.append_unlocked(&directory,&json!({"v":1,"type":"file","id":random_id,"path":path.to_str().ok_or(Error::Storage)?}))?;
         self.archive.settle_unlocked(self.id, random_id)?;
         Ok(path)

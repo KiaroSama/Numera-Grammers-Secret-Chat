@@ -352,7 +352,7 @@ async fn huge_forward_to_old_peer_is_refused_before_reservation() {
         Options::default(),
     )
     .unwrap();
-    let original = source.media_reference.unwrap();
+    let original = source.media_reference.clone().unwrap();
     let mut media = original.decoded().unwrap();
     if let enums::DecryptedMessageMedia::Document(d) = &mut media {
         d.size = (1i64 << 31) + 1;

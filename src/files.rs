@@ -46,7 +46,12 @@ impl FileKey {
         ])
     }
     pub fn verify(&self, claimed: i32) -> Result<()> {
-        if self.fingerprint() != claimed {
+        use subtle::ConstantTimeEq;
+        if !bool::from(
+            self.fingerprint()
+                .to_le_bytes()
+                .ct_eq(&claimed.to_le_bytes()),
+        ) {
             return Err(Error::Fingerprint);
         }
         Ok(())
@@ -350,7 +355,7 @@ mod primitive_tests {
     #[allow(clippy::unwrap_used)]
     fn encrypt_decrypt_and_stream_roundtrip() {
         use std::io::Cursor;
-        let key = FileKey::new(&[0x42; 32], &[0x24; 32]).unwrap();
+        let key = FileKey::generate().unwrap();
         let data = vec![0x5Au8; 8 * 1024 * 1024 + 7];
         let mut encrypted = Vec::with_capacity(data.len() + 16);
         encrypt_file(
@@ -393,7 +398,7 @@ mod primitive_tests {
     #[test]
     #[allow(clippy::unwrap_used)]
     fn bench_decrypt_in_memory_16mib() {
-        let key = FileKey::new(&[0x42; 32], &[0x24; 32]).unwrap();
+        let key = FileKey::generate().unwrap();
         let size = 1024 * 1024;
         let data = vec![0x5Au8; size];
         let mut encrypted = Vec::with_capacity(size + 16);
@@ -405,9 +410,10 @@ mod primitive_tests {
         )
         .unwrap();
         let mut total_checksum = 0u8;
-        let mut buffer = Zeroizing::new(encrypted);
         for _ in 0..2 {
+            let mut buffer = Zeroizing::new(encrypted.clone());
             decrypt_in_place(&mut buffer, size as u64, &key).unwrap();
+            assert_eq!(&buffer[..size], data.as_slice());
             total_checksum ^= buffer[0] ^ buffer[size - 1];
         }
         let _ = total_checksum;

@@ -109,7 +109,7 @@ jobs:
           set -euo pipefail
           canonical_temp=$(cd "$RUNNER_TEMP" && pwd -P)
           printf 'TMPDIR=%s\n' "$canonical_temp" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (2026-12-10)
         if: matrix.os != 'windows-11-arm'
         with:
           toolchain: ${{ matrix.toolchain }}
@@ -368,11 +368,12 @@ jobs:
             compiler = $compiler
             commit = $env:GITHUB_SHA
           } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $stage 'build-info.json')
-          Get-ChildItem $stage -File -Recurse | Where-Object Name -ne 'SHA256SUMS' | Sort-Object FullName | ForEach-Object {
+          $shaLines = Get-ChildItem $stage -File -Recurse | Where-Object Name -ne 'SHA256SUMS' | Sort-Object FullName | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             $relative = [IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')
             "$hash  $relative"
-          } | Set-Content -Encoding utf8 (Join-Path $stage 'SHA256SUMS')
+          }
+          [System.IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS'), ($shaLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
           $archive = Join-Path $dist "native-$env:NATIVE_TARGET.zip"
           $stagedLogs = Get-ChildItem -LiteralPath $stage -Force -Recurse -ErrorAction Stop | Where-Object {
             ($_.PSIsContainer -and $_.Name -eq 'logs') -or (-not $_.PSIsContainer -and $_.Extension -eq '.log')
@@ -380,7 +381,7 @@ jobs:
           if ($stagedLogs) { throw 'Native package staging contains logs' }
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -Force
           $archiveHash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$archiveHash  $([System.IO.Path]::GetFileName($archive))" | Set-Content -Encoding utf8 (Join-Path $dist 'SHA256SUMS')
+          [System.IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS'), "$archiveHash  $([System.IO.Path]::GetFileName($archive))`n", [System.Text.UTF8Encoding]::new($false))
           $verify = Join-Path $env:RUNNER_TEMP 'native-verify'
           Expand-Archive -LiteralPath $archive -DestinationPath $verify
           foreach ($line in Get-Content (Join-Path $verify 'SHA256SUMS')) {
@@ -401,7 +402,7 @@ jobs:
           } finally { Pop-Location }
       - name: Upload native release package
         if: matrix.profile == 'release'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}
           path: ${{ runner.temp }}/native-dist/*
@@ -409,7 +410,7 @@ jobs:
           retention-days: 14
       - name: Upload test execution log
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.toolchain }}-${{ matrix.profile }}
           path: rust-tests.txt
@@ -433,7 +434,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (2026-12-10)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -459,7 +460,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (2026-12-10)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -469,6 +470,7 @@ jobs:
         shell: bash
         run: bash .github/scripts/fetch-locked-dependencies.sh
       - run: cargo check --locked --no-default-features --lib
+      - run: cargo check --locked --no-default-features --tests
       - name: Run headless library and core integration tests
         shell: bash
         run: |
@@ -508,7 +510,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master (2026-11-15)
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (2026-12-10)
         with:
           toolchain: ${{ needs.toolchain.outputs.channel }}
           components: rustfmt,clippy,llvm-tools-preview
@@ -568,12 +570,14 @@ jobs:
           badge_color=$(if (( covered * 100 > count * 85 )); then printf 'brightgreen'; else printf 'red'; fi)
           jq -n --arg msg "${pct}%" --arg color "$badge_color" '{schemaVersion: 1, label: "coverage", message: $msg, color: $color}' > coverage-badge/coverage-badge.json
           log INFO "Generated live coverage badge: ${pct}% (${badge_color})"
+          printf 'generated=true\n' >> "$GITHUB_OUTPUT"
           cargo run --locked --all-features --bin Numera-Grammers-Secret-Chat -- matrix-evidence --coverage "$RUNNER_TEMP/coverage-raw.json"
           if (( covered * 100 <= count * 85 )); then
             log ERROR "Owned library line coverage (${pct}%) must exceed 85%"
             exit 1
           fi
       - name: Upload live coverage badge artifact for GitHub Pages
+        if: always() && hashFiles('coverage-badge/coverage-badge.json') != ''
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: coverage-badge
@@ -636,8 +640,8 @@ jobs:
 
   publish_coverage_badge:
     name: Publish live coverage badge
-    needs: [coverage, ci]
-    if: github.ref == 'refs/heads/main'
+    needs: [coverage]
+    if: always() && github.ref == 'refs/heads/main' && needs.coverage.result != 'cancelled' && needs.coverage.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -700,7 +704,10 @@ jobs:
             -passin env:NUMERA_SIGNING_PASSWORD -out "$work/key.pem"
           unset NUMERA_SIGNING_PASSWORD
           chmod 600 "$work/publisher.pfx" "$work/key.pem"
-          jq -er .public_key_pem docs/signing/publisher.json > "$work/public.pem"
+          jq -ej .public_key_pem docs/signing/publisher.json > "$work/public.pem"
+          expected_pub_sha=$(jq -er .public_key_sha256 docs/signing/publisher.json)
+          actual_pub_sha=$(openssl pkey -pubin -in "$work/public.pem" -outform DER | sha256sum | awk '{print $1}')
+          test "$actual_pub_sha" = "$expected_pub_sha"
           archive="native-$NATIVE_TARGET.tar.gz"
           (cd unsigned && sha256sum --strict --check SHA256SUMS)
           mkdir -p signed
@@ -765,8 +772,16 @@ jobs:
                 Where-Object { Test-Path -LiteralPath $_ } |
                 Select-Object -First 1
               if (-not $signtool) { throw "Windows SDK signtool.exe ($arch) not found" }
-              & $signtool sign /fd SHA256 /s My /sha1 $imported.Thumbprint /tr http://timestamp.digicert.com /td SHA256 $binary *> $null
-              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $env:NATIVE_TARGET" }
+              $signedOk = $false
+              for ($attempt = 1; $attempt -le 3; $attempt++) {
+                & $signtool sign /fd SHA256 /s My /sha1 $imported.Thumbprint /tr http://timestamp.digicert.com /td SHA256 $binary *> $null
+                if ($LASTEXITCODE -eq 0) {
+                  $signedOk = $true
+                  break
+                }
+                if ($attempt -lt 3) { Start-Sleep -Seconds ($attempt * 5) }
+              }
+              if (-not $signedOk) { throw "Authenticode signing failed for $env:NATIVE_TARGET after 3 attempts" }
               $sigInfo = Get-AuthenticodeSignature -LiteralPath $binary
               if (($sigInfo.Status -notin @('Valid', 'UnknownError')) -or
                   ($sigInfo.SignerCertificate.Thumbprint -ne $imported.Thumbprint) -or
@@ -787,11 +802,12 @@ jobs:
                   throw 'Authenticode did not reject one-byte exe tamper'
                 }
               } finally { Remove-Item -LiteralPath $tamperedExe -Force -ErrorAction SilentlyContinue }
-              Get-ChildItem $pkg -File -Recurse | Where-Object Name -ne 'SHA256SUMS' | Sort-Object FullName | ForEach-Object {
+              $shaLines = Get-ChildItem $pkg -File -Recurse | Where-Object Name -ne 'SHA256SUMS' | Sort-Object FullName | ForEach-Object {
                 $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
                 $rel = [IO.Path]::GetRelativePath($pkg, $_.FullName).Replace('\', '/')
                 "$h  $rel"
-              } | Set-Content -Encoding utf8 (Join-Path $pkg 'SHA256SUMS')
+              }
+              [System.IO.File]::WriteAllText((Join-Path $pkg 'SHA256SUMS'), ($shaLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
               New-Item -ItemType Directory -Force -Path signed | Out-Null
               $dest = Join-Path signed $archive
               Compress-Archive -Path (Join-Path $pkg '*') -DestinationPath $dest -Force
@@ -872,6 +888,14 @@ jobs:
             printf '%s\n' 'Signing refuses runner debug mode' >&2
             exit 1
           fi
+          if [[ -z "${NUMERA_SIGNING_PFX_BASE64:-}" ]]; then
+            printf '%s\n' 'Missing signing PFX' >&2
+            exit 1
+          fi
+          if [[ -z "${NUMERA_SIGNING_PASSWORD:-}" ]]; then
+            printf '%s\n' 'Missing signing password' >&2
+            exit 1
+          fi
           umask 077
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
@@ -880,8 +904,11 @@ jobs:
             -passin env:NUMERA_SIGNING_PASSWORD -out "$work/key.pem"
           unset NUMERA_SIGNING_PFX_BASE64 NUMERA_SIGNING_PASSWORD
           mkdir release
-          jq -er .certificate_pem docs/signing/publisher.json > release/publisher-cert.pem
-          jq -er .public_key_pem docs/signing/publisher.json > release/publisher-key.pem
+          jq -ej .certificate_pem docs/signing/publisher.json > release/publisher-cert.pem
+          jq -ej .public_key_pem docs/signing/publisher.json > release/publisher-key.pem
+          expected_pub_sha=$(jq -er .public_key_sha256 docs/signing/publisher.json)
+          actual_pub_sha=$(openssl pkey -pubin -in release/publisher-key.pem -outform DER | sha256sum | awk '{print $1}')
+          test "$actual_pub_sha" = "$expected_pub_sha"
           cmp <(openssl x509 -in release/publisher-cert.pem -noout -pubkey) <(openssl pkey -pubin -in release/publisher-key.pem)
           for target in {x86_64,aarch64}-unknown-linux-gnu {x86_64,aarch64}-pc-windows-msvc; do
             if [[ "$target" == *-windows-msvc ]]; then ext=zip; else ext=tar.gz; fi
@@ -909,4 +936,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" release/* --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber --repo "$GITHUB_REPOSITORY"

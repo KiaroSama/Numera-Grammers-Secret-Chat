@@ -27,10 +27,11 @@ impl OutputFile {
     pub fn empty(&self) -> bool {
         self.offset == 0
     }
-    pub fn close(&mut self) {
+    pub fn close(&mut self) -> Result<()> {
         if let Some(mut writer) = self.file.take() {
-            let _ = writer.flush();
+            writer.flush().map_err(|_| ExportError::Filesystem)?;
         }
+        Ok(())
     }
     fn reopen(&mut self) -> Result<()> {
         if self.file.is_some() {
@@ -96,7 +97,7 @@ impl OutputFile {
             Ok(())
         })();
         if result.is_err() {
-            self.close();
+            let _ = self.close();
         }
         result
     }

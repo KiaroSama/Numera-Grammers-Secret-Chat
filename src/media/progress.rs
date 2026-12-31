@@ -80,8 +80,7 @@ pub(crate) struct ProgressTracker {
     direction: TransferDirection,
     bytes_total: u64,
     parts_total: usize,
-    bytes_done: Arc<AtomicU64>,
-    parts_done: Arc<std::sync::atomic::AtomicUsize>,
+    counts: Arc<std::sync::Mutex<(u64, usize)>>,
 }
 
 impl ProgressTracker {
@@ -91,8 +90,7 @@ impl ProgressTracker {
             direction,
             bytes_total,
             parts_total,
-            bytes_done: Arc::new(AtomicU64::new(0)),
-            parts_done: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            counts: Arc::new(std::sync::Mutex::new((0, 0))),
         }
     }
 
@@ -102,22 +100,23 @@ impl ProgressTracker {
             direction: self.direction,
             bytes_total: self.bytes_total,
             parts_total: self.parts_total,
-            bytes_done: Arc::clone(&self.bytes_done),
-            parts_done: Arc::clone(&self.parts_done),
+            counts: Arc::clone(&self.counts),
         }
     }
 
     pub(crate) fn record(&self, delta_bytes: usize) {
-        let bytes_done = self
-            .bytes_done
-            .fetch_add(delta_bytes as u64, Ordering::AcqRel)
-            .saturating_add(delta_bytes as u64)
-            .min(self.bytes_total);
-        let parts_done = self
-            .parts_done
-            .fetch_add(1, Ordering::AcqRel)
-            .saturating_add(1)
-            .min(self.parts_total);
+        let (bytes_done, parts_done) = {
+            let mut guard = self
+                .counts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.0 = guard
+                .0
+                .saturating_add(delta_bytes as u64)
+                .min(self.bytes_total);
+            guard.1 = guard.1.saturating_add(1).min(self.parts_total);
+            *guard
+        };
         emit_transfer_progress(TransferProgress {
             transfer_id: self.transfer_id,
             direction: self.direction,

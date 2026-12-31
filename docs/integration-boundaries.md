@@ -1,8 +1,25 @@
 # Integration and upgrade boundaries
 
+## Upgrading to v1.2.0
+
+`v1.2.0` completes ADR `0011` Phase 2 (Option B) by removing the legacy v0.6 compatibility stack (`runtime_modes::*`, `storage_backend::*`, `custody::store_core`, `ingress::controller`, `orchestration::custody`, `protocol::retained_text`, and legacy v0.6 `binding_migration` functions). Migrate any remaining references using the table below:
+
+| Removed legacy API | Canonical replacement |
+| --- | --- |
+| `runtime_modes::PersistentSecretChatManager` | `manager::SecretChatManager` + `storage::EncryptedFileStorage` |
+| `runtime_modes::BoundedSecretChatManager` | `manager::SecretChatManager` + `custody::CustodyStorage` |
+| `runtime_modes::TransientSecretChatManager` | `manager::SecretChatManager` + `custody::TransientStorage` |
+| `runtime_modes::StrongSecretChatManager` | `manager::StrongSecretChatManager` + `ingress::DurableIngress` |
+| `storage_backend::SecretChatStore` | `storage::Storage` |
+| `storage_backend::MemoryStorage` | `storage::MemoryStorage` |
+| `storage_backend::FileStorage` | `storage::EncryptedFileStorage` |
+| `storage_backend::ProtectedFileStorage` | `custody::ProtectedFileStorage` |
+
+See [ADR 0011](adr/0011-single-canonical-manager-stack.md) and [ADR 0012](adr/0012-distribution-and-crates-io-strategy.md).
+
 ## Upgrading to v1.1.0
 
-`v1.1.0` adds backward-compatible capabilities across media, events, batch transfers, ingress durability, and pure-Rust audio sniffing, and begins soft deprecation of the legacy `runtime_modes::*` / `storage_backend::*` compatibility stack (scheduled for removal in `v2.0.0`):
+`v1.1.0` added backward-compatible capabilities across media, events, batch transfers, ingress durability, and pure-Rust audio sniffing, and began soft deprecation of the legacy stack removed in `v1.2.0`:
 
 - **Per-message media and inline send options:** `SendFileOptions` gains `ttl`, `entities`, `silent`, and `no_webpage`; `SendMessageOptions` gains `no_webpage` (all `Default`-initialized so callers using `..Default::default()` stay source-compatible). New `forward_file_with_options`, `send_external_document_with_options`, `send_geo_point_with_options`, `send_venue_with_options` (with `Venue`), and `send_contact_with_options` exist on both `SecretChatManager` and `StrongSecretChatManager`; existing positional methods keep delegating to defaults.
 - **Server-level read and typing events:** `Transport` gains default `read_encrypted_history` and `set_encrypted_typing` methods (overridden by `GrammersTransport`). `Event` gains `MessagesRead` and `PeerTyping` (match exhaustively or add a wildcard arm). `SecretChatManager` and `StrongSecretChatManager` gain `read_history_up_to` and `set_encrypted_typing`.
@@ -13,7 +30,7 @@
 
 ### Legacy stack migration table (`runtime_modes` / `storage_backend` -> canonical stack)
 
-| Legacy API (deprecated in `v1.1.0`, removed in `v2.0.0`) | Canonical replacement |
+| Legacy API (deprecated in `v1.1.0`, removed in `v1.2.0`) | Canonical replacement |
 | --- | --- |
 | `runtime_modes::PersistentSecretChatManager` | `manager::SecretChatManager` + `storage::EncryptedFileStorage` |
 | `runtime_modes::BoundedSecretChatManager` | `manager::SecretChatManager` + `custody::CustodyStorage` |
@@ -178,8 +195,7 @@ later rewrite.
 
 `orchestration::BoundedCustodySettlement` tracks caller-owned pending
 deliveries in memory with ledger-wide ceilings, non-consuming polling, explicit
-acknowledgement, and missed-ingress pause handling. It does not drain the
-durable raw frame queue inside `BoundedSecretChatManager`.
+acknowledgement, and missed-ingress pause handling.
 
 ## Archive publication
 

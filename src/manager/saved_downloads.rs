@@ -1,6 +1,7 @@
 //! One admission queue and shared join owners for accepted archive downloads.
 use super::*;
 use crate::{autosave::ArchiveWorker, media::MediaReference};
+const MAX_QUEUED_SAVED_DOWNLOADS: usize = 256;
 type Key = (PathBuf, i32, i64);
 struct Queued {
     key: Key,
@@ -66,6 +67,9 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             || state.queued.iter().any(|job| job.key == key)
         {
             return Ok(());
+        }
+        if state.queued.len() >= MAX_QUEUED_SAVED_DOWNLOADS {
+            return Err(Error::Capacity);
         }
         state.queued.push_back(Queued {
             key,

@@ -79,14 +79,14 @@ pub fn derive_keys(
     b.update(&shared_key.0[x + 40..x + 76]);
     b.update(msg_key);
     let b = Zeroizing::new(<[u8; 32]>::from(b.finalize()));
-    let mut key = [0u8; 32];
-    key[0..8].copy_from_slice(&a[0..8]);
-    key[8..24].copy_from_slice(&b[8..24]);
-    key[24..32].copy_from_slice(&a[24..32]);
-    let mut iv = [0u8; 32];
-    iv[0..8].copy_from_slice(&b[0..8]);
-    iv[8..24].copy_from_slice(&a[8..24]);
-    iv[24..32].copy_from_slice(&b[24..32]);
+    let key = std::array::from_fn(|i| match i {
+        0..8 | 24..32 => a[i],
+        _ => b[i],
+    });
+    let iv = std::array::from_fn(|i| match i {
+        8..24 => a[i],
+        _ => b[i],
+    });
     (key, iv)
 }
 pub fn pad_payload(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>> {

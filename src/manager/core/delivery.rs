@@ -3,13 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use tokio::sync::MutexGuard;
 use zeroize::Zeroizing;
 
 use super::{
-    ChatCheckpoint, ChatEntry, CoreSecretChatManager, EventRetention, ManagedChat, OutboundMessage,
-    ReceivedBatch, SecretEvent, SecretTransport,
+    ChatEntry, CoreSecretChatManager, ManagedChat, OutboundMessage, SecretEvent, SecretTransport,
 };
 use crate::errors::SecretChatError;
 use crate::protocol::{AcceptedMessage, ChatState, PreparedServiceMessage, SecretChat};
@@ -39,17 +37,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         chat_id: i64,
         frame: &[u8],
     ) -> Result<Vec<AcceptedMessage>, SecretChatError> {
-        self.receive_frames_checkpointed(chat_id, frame, None, None)
-            .await
-    }
-
-    pub(crate) async fn receive_frames_checkpointed(
-        &self,
-        chat_id: i64,
-        frame: &[u8],
-        ingress_order: Option<i64>,
-        checkpoint: Option<&dyn ChatCheckpoint>,
-    ) -> Result<Vec<AcceptedMessage>, SecretChatError> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let mut state = entry.state.lock().await;
@@ -58,7 +45,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         let accepted = match candidate.receive_encrypted_frames(frame) {
             Ok(accepted) => accepted,
             Err(error) => {
-                self.commit_fatal_state(chat_id, &mut state, &candidate, checkpoint)?;
+                self.commit_fatal_state(chat_id, &mut state, &candidate)?;
                 return Err(error);
             }
         };
@@ -83,7 +70,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                     .first_key_value()
                     .map_or(-1, |(seq, _)| seq * 2 + parity);
                 candidate.close();
-                self.commit_fatal_state(chat_id, &mut state, &candidate, checkpoint)?;
+                self.commit_fatal_state(chat_id, &mut state, &candidate)?;
                 return Err(SecretChatError::ResendUnsatisfiable {
                     chat_id,
                     requested: (start, end),
@@ -98,7 +85,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                 match candidate.handle_rekey_action(action) {
                     Ok(replies) => services.extend(replies),
                     Err(error) => {
-                        self.commit_fatal_state(chat_id, &mut state, &candidate, checkpoint)?;
+                        self.commit_fatal_state(chat_id, &mut state, &candidate)?;
                         return Err(error);
                     }
                 }
@@ -113,13 +100,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                 &json!({"id":0x511110b0_u32,"fields":{"start_seq_no":start,"end_seq_no":end}}),
             )?);
         }
-        self.stage_due_rekey(
-            chat_id,
-            &mut state,
-            &mut candidate,
-            &mut services,
-            checkpoint,
-        )?;
+        self.stage_due_rekey(chat_id, &mut state, &mut candidate, &mut services)?;
         let acknowledged = candidate.peer_in_seq_no();
         let remove: BTreeSet<_> = state
             .outbox
@@ -155,38 +136,28 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         next.outbox.retain(|seq, _| !remove.contains(seq));
         self.retain_services(&mut next, services);
         next.chat = candidate;
-        let received = (!accepted.is_empty() || ingress_order.is_some()).then(|| ReceivedBatch {
-            frame_digest: Sha256::digest(frame).into(),
-            ingress_order,
-            messages: &accepted,
-        });
-        self.commit_candidate(&mut state, next, checkpoint, received)?;
-        if checkpoint.is_none() {
-            for event in events {
-                self.emit(event);
-            }
-            // RAM callers drain events. Durable callers use their bounded receipt journal.
-            // Neither publication path may have a cancellation point after committing state.
-            for message in &accepted {
-                self.emit(if message.action.is_some() {
-                    SecretEvent::ServiceActionReceived {
-                        chat_id,
-                        message: message.clone(),
-                    }
-                } else {
-                    SecretEvent::MessageReceived {
-                        chat_id,
-                        message: message.clone(),
-                    }
-                });
-            }
+        *state = next;
+        for event in events {
+            self.emit(event);
+        }
+        for message in &accepted {
+            self.emit(if message.action.is_some() {
+                SecretEvent::ServiceActionReceived {
+                    chat_id,
+                    message: message.clone(),
+                }
+            } else {
+                SecretEvent::MessageReceived {
+                    chat_id,
+                    message: message.clone(),
+                }
+            });
         }
         drop(state);
         // A transport may deliver an update inline during send. Never wait on its own send lock.
         // The lock holder will see newly queued responses on its next transmit iteration.
         if let Ok(order) = entry.outbound.try_lock() {
-            self.transmit_pending(chat_id, &entry, Some(order), checkpoint)
-                .await?;
+            self.transmit_pending(chat_id, &entry, Some(order)).await?;
         }
         Ok(accepted)
     }
@@ -197,17 +168,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         delete_history: bool,
         reason: &str,
     ) -> Result<(), SecretChatError> {
-        self.close_chat_checkpointed(chat_id, delete_history, reason, None)
-            .await
-    }
-
-    pub(crate) async fn close_chat_checkpointed(
-        &self,
-        chat_id: i64,
-        delete_history: bool,
-        reason: &str,
-        checkpoint: Option<&dyn ChatCheckpoint>,
-    ) -> Result<(), SecretChatError> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let _order = entry.outbound.lock().await;
@@ -216,21 +176,14 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
             let mut state = entry.state.lock().await;
             self.ensure_running()?;
             let was_open = state.chat.state() != ChatState::Closed;
-            let mut next = state.clone();
-            next.chat.close();
-            next.outbox.clear();
-            let committed = self.commit_candidate(&mut state, next, checkpoint, None);
-            // Closure is irreversible even if its tombstone cannot be saved yet.
-            // A later close retries persistence before making the discard RPC.
             state.chat.close();
             state.outbox.clear();
-            if was_open && checkpoint.is_none() {
+            if was_open {
                 self.emit(SecretEvent::ChatClosed {
                     chat_id,
                     reason: reason.to_owned(),
                 });
             }
-            committed?;
         }
         self.transport
             .discard_encryption(chat_id, delete_history)
@@ -287,14 +240,15 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
     }
 
     pub(super) fn emit(&self, event: SecretEvent) {
-        if matches!(self.event_retention, EventRetention::Discard) {
-            return;
-        }
-        // Keeping queued notifications after a panic cannot change protocol state.
-        self.events
+        let cap = self.limits.max_retained_messages.saturating_mul(4).max(256);
+        let mut events = self
+            .events
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(event);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if events.len() >= cap {
+            events.remove(0);
+        }
+        events.push(event);
     }
 
     pub(super) fn ensure_running(&self) -> Result<(), SecretChatError> {
@@ -375,14 +329,13 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         state: &mut ManagedChat,
         candidate: &mut SecretChat,
         services: &mut Vec<PreparedServiceMessage>,
-        checkpoint: Option<&dyn ChatCheckpoint>,
     ) -> Result<(), SecretChatError> {
         if candidate.rekey_due() {
             match candidate.start_rekey() {
                 Ok(Some(service)) => services.push(service),
                 Ok(None) => (),
                 Err(error) => {
-                    self.commit_fatal_state(chat_id, state, candidate, checkpoint)?;
+                    self.commit_fatal_state(chat_id, state, candidate)?;
                     return Err(error);
                 }
             }
@@ -395,24 +348,17 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         chat_id: i64,
         state: &mut ManagedChat,
         candidate: &SecretChat,
-        checkpoint: Option<&dyn ChatCheckpoint>,
     ) -> Result<(), SecretChatError> {
         if candidate.state() == ChatState::Closed {
             let was_open = state.chat.state() != ChatState::Closed;
-            let mut next = state.clone();
-            next.chat.close();
-            next.outbox.clear();
-            let committed = self.commit_candidate(state, next, checkpoint, None);
-            // A failed storage operation must never undo a mandatory protocol abort.
             state.chat.close();
             state.outbox.clear();
-            if was_open && checkpoint.is_none() {
+            if was_open {
                 self.emit(SecretEvent::ChatClosed {
                     chat_id,
                     reason: "authenticated protocol or key lifecycle violation".into(),
                 });
             }
-            committed?;
         }
         Ok(())
     }
@@ -422,7 +368,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         chat_id: i64,
         entry: &ChatEntry,
         mut final_order: Option<MutexGuard<'_, ()>>,
-        checkpoint: Option<&dyn ChatCheckpoint>,
     ) -> Result<usize, SecretChatError> {
         let mut count = 0;
         loop {
@@ -472,16 +417,14 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                     cause: "TransportError".into(),
                 });
             }
-            let mut next = state.clone();
-            if let Some(record) = next.outbox.get_mut(&sequence)
+            if let Some(record) = state.outbox.get_mut(&sequence)
                 && record.revision == revision
             {
                 record.pending = false;
                 record.replay_requested = false;
                 if record.acknowledged {
-                    next.outbox.remove(&sequence);
+                    state.outbox.remove(&sequence);
                 }
-                self.commit_candidate(&mut state, next, checkpoint, None)?;
             }
             count += 1;
         }

@@ -224,7 +224,7 @@ fn parse_mvhd_duration(payload: &[u8]) -> Option<i32> {
     }
     let ts = u128::from(timescale);
     let rounded = (u128::from(duration).saturating_add(ts / 2)) / ts;
-    let secs = rounded.clamp(1, i32::MAX as u128);
+    let secs = rounded.clamp(1, crate::media::audio::MAX_DURATION_SECONDS as u128);
     i32::try_from(secs).ok()
 }
 

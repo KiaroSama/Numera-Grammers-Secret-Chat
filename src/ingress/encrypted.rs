@@ -34,13 +34,17 @@ impl EncryptedIngressStorage {
         binding: AuthorizationBinding,
         max_bytes: usize,
     ) -> Result<Self> {
+        let key = Zeroizing::new(key);
+        if crate::storage_file::is_zero_key(&key) {
+            return Err(Error::Authorization);
+        }
         binding.validate()?;
         let backend = open_backend(path.as_ref(), max_bytes)?;
         let mut state = State::empty(binding.digest())?;
         state.mode = StoreMode::Ingress;
         let mut store = Self {
             backend,
-            key: Zeroizing::new(key),
+            key,
             binding,
             max_bytes,
             state,
@@ -86,7 +90,8 @@ pub(crate) fn unseal(
     binding: &str,
     max_bytes: usize,
 ) -> Result<State> {
-    if outer.authorization != binding
+    use subtle::ConstantTimeEq;
+    if !bool::from(outer.authorization.as_bytes().ct_eq(binding.as_bytes()))
         || outer.mode != StoreMode::Ingress
         || !outer.chats.is_empty()
         || !outer.settings.is_empty()

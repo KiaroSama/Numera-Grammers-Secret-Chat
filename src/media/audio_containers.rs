@@ -399,7 +399,8 @@ fn sniff_ogg_tail_duration<R: Read + Seek + ?Sized>(
                 best_granule = Some(best_granule.map_or(granule, |prev| prev.max(granule)));
             }
             let segs = usize::from(buf[i + 26]);
-            i = i.saturating_add(27 + segs);
+            let next = i.saturating_add(27 + segs);
+            i = if next <= buf.len() { next } else { i + 1 };
         } else {
             i += 1;
         }

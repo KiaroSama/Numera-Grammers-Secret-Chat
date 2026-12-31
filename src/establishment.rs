@@ -394,7 +394,7 @@ fn public_value(
     chat_id: Option<i64>,
 ) -> Result<Vec<u8>, SecretChatError> {
     let value = power(&g.to_be_bytes(), secret, p, chat_id)?;
-    check_wire_value(&value, p, chat_id)?;
+    check_wire_value(value.as_slice(), p, chat_id)?;
     Ok(value.to_vec())
 }
 
@@ -405,7 +405,7 @@ fn shared_key(
     chat_id: Option<i64>,
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, SecretChatError> {
     check_wire_value(peer, p, chat_id)?;
-    Ok(Zeroizing::new(power(peer, secret, p, chat_id)?))
+    power(peer, secret, p, chat_id)
 }
 
 fn check_wire_value(value: &[u8], p: &[u8], chat_id: Option<i64>) -> Result<(), SecretChatError> {
@@ -420,7 +420,7 @@ fn power(
     exponent: &[u8; KEY_LEN],
     p: &[u8],
     chat_id: Option<i64>,
-) -> Result<[u8; KEY_LEN], SecretChatError> {
+) -> Result<Zeroizing<[u8; KEY_LEN]>, SecretChatError> {
     fixed_power(base, exponent, p).map_err(|_| rejected(chat_id, "DH exponentiation failed"))
 }
 

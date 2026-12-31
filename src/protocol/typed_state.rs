@@ -74,11 +74,10 @@ impl fmt::Debug for PersistedRekeyExchange {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, ZeroizeOnDrop)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypedPersistedProtocol {
     pub format_version: u32,
-    #[zeroize(skip)]
     pub state: ChatState,
     pub negotiated_layer: i64,
     pub wrapper_layer: i64,
@@ -86,19 +85,26 @@ pub struct TypedPersistedProtocol {
     pub out_seq_no: i64,
     pub peer_in_seq_no: i64,
     pub ttl: i32,
-    #[zeroize(skip)]
     pub key_lifecycle: KeyLifecycleState,
     pub active_key: Option<Vec<u8>>,
     pub rekey: PersistedRekeyExchange,
     pub messages: u64,
     pub outgoing: u64,
     pub rekey_age_seconds: u64,
-    #[zeroize(skip)]
     pub pending_frames: Vec<Value>,
-    #[zeroize(skip)]
     pub pending_frame_keys: BTreeMap<i64, i64>,
-    #[zeroize(skip)]
     pub gap: PersistedGapState,
+}
+
+impl Drop for TypedPersistedProtocol {
+    fn drop(&mut self) {
+        self.active_key.zeroize();
+        self.rekey.zeroize();
+        for frame in &mut self.pending_frames {
+            zeroize_json(frame);
+        }
+        self.pending_frames.clear();
+    }
 }
 
 impl fmt::Debug for TypedPersistedProtocol {
@@ -425,43 +431,70 @@ impl<'de> Deserialize<'de> for UniqueJson {
     }
 }
 
+pub(super) fn zeroize_json(value: &mut serde_json::Value) {
+    use zeroize::Zeroize;
+    match value {
+        serde_json::Value::String(s) => s.zeroize(),
+        serde_json::Value::Number(_) => *value = serde_json::Value::Null,
+        serde_json::Value::Array(items) => {
+            for item in items.iter_mut() {
+                zeroize_json(item);
+            }
+            items.clear();
+        }
+        serde_json::Value::Object(map) => {
+            for (_, v) in map.iter_mut() {
+                zeroize_json(v);
+            }
+            map.clear();
+        }
+        serde_json::Value::Bool(_) | serde_json::Value::Null => {}
+    }
+}
+
 /// Migrates the original unversioned flat record or an explicitly tagged v1 record.
 ///
 /// The returned JSON string contains persisted key material; callers should wrap
 /// or zeroize it once written or decoded.
 pub fn migrate_json_v1_to_v2(v1_json: &str) -> Result<String, SecretChatError> {
-    use zeroize::Zeroize;
-    fn zeroize_json(value: &mut Value) {
-        match value {
-            Value::String(s) => s.zeroize(),
-            Value::Array(items) => items.iter_mut().for_each(zeroize_json),
-            Value::Object(map) => {
-                for v in map.values_mut() {
-                    zeroize_json(v);
-                }
-            }
-            _ => {}
+    use zeroize::{Zeroize, Zeroizing};
+    struct ZeroizeValue(serde_json::Value);
+    impl Drop for ZeroizeValue {
+        fn drop(&mut self) {
+            zeroize_json(&mut self.0);
         }
     }
     let invalid = |_| corrupt("invalid flat protocol JSON");
     serde_json::from_str::<UniqueJson>(v1_json).map_err(invalid)?;
-    let mut value: Value = serde_json::from_str(v1_json).map_err(invalid)?;
-    let Some(fields) = value.as_object_mut() else {
-        zeroize_json(&mut value);
-        return Err(corrupt("expected flat protocol object"));
+    let mut guard = ZeroizeValue(serde_json::from_str(v1_json).map_err(invalid)?);
+    let has_version = {
+        let obj = guard
+            .0
+            .as_object_mut()
+            .ok_or_else(|| corrupt("invalid flat protocol JSON"))?;
+        match obj.remove("format_version") {
+            Some(version) => {
+                if version.as_u64() != Some(u64::from(TYPED_PROTOCOL_FORMAT_V1)) {
+                    return Err(corrupt("unexpected flat protocol format version"));
+                }
+                true
+            }
+            None => false,
+        }
     };
-    if fields
-        .remove("format_version")
-        .is_some_and(|version| version.as_u64() != Some(u64::from(TYPED_PROTOCOL_FORMAT_V1)))
-    {
-        zeroize_json(&mut value);
-        return Err(corrupt("unexpected flat protocol format version"));
-    }
-    let flat_res = serde_json::from_value::<PersistedProtocolState>(value.clone());
-    zeroize_json(&mut value);
-    let flat = flat_res.map_err(invalid)?;
-    serde_json::to_string(&TypedPersistedProtocol::from_flat(&flat)?)
-        .map_err(|_| corrupt("could not serialize typed protocol"))
+    let mut flat: PersistedProtocolState = if has_version {
+        let cleaned = Zeroizing::new(serde_json::to_vec(&guard.0).map_err(invalid)?);
+        drop(guard);
+        serde_json::from_slice(&cleaned).map_err(invalid)?
+    } else {
+        drop(guard);
+        serde_json::from_str(v1_json).map_err(invalid)?
+    };
+    let typed = TypedPersistedProtocol::from_flat(&flat);
+    flat.zeroize();
+    let encoded = serde_json::to_string(&typed?)
+        .map_err(|_| corrupt("could not serialize typed protocol"))?;
+    Ok(encoded)
 }
 
 /// Decodes and validates a v2 protocol snapshot. Error messages never include input bytes.

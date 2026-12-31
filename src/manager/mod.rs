@@ -22,9 +22,6 @@
 
 pub(crate) mod core;
 pub use core::{BoxFuture, CoreSecretChatManager, ManagerLimits, SecretEvent, SecretTransport};
-pub(crate) use core::{
-    ChatCheckpoint, EventRetention, PersistedOutboxItem, ReceivedBatch, TextTtl,
-};
 mod conversation;
 mod custody;
 mod dispatch;

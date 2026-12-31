@@ -53,8 +53,16 @@ impl Chat {
             }
         }
         for (seq, item) in &self.gaps {
-            self.received_wrapper(*seq, item)?;
-            if *seq <= self.in_seq_no {
+            let wrapper = self.received_wrapper(*seq, item)?;
+            let is_service = matches!(
+                wrapper.message,
+                crate::enums::DecryptedMessage::Service(_)
+                    | crate::enums::DecryptedMessage::ServiceLegacyaa48327d(_)
+            );
+            let has_non_empty_file = item.file.as_ref().is_some_and(|file| {
+                file != &grammers_tl_types::enums::EncryptedFile::Empty.to_bytes()
+            });
+            if *seq <= self.in_seq_no || (is_service && has_non_empty_file) {
                 return Err(Error::InvalidState);
             }
         }

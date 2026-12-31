@@ -1,8 +1,6 @@
 mod delivery;
 mod text;
 
-pub(crate) use text::TextTtl;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -14,7 +12,7 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::errors::SecretChatError;
-use crate::protocol::{AcceptedMessage, ChatRole, MAX_ENCRYPTED_FRAME_LEN, SecretChat};
+use crate::protocol::{AcceptedMessage, ChatRole, SecretChat};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -72,8 +70,7 @@ pub enum SecretEvent {
     },
 }
 
-/// Finite retained-outbox budgets. Persistent modes also apply these bounds to
-/// accepted batches awaiting delivery. Exhaustion refuses work without evicting data.
+/// Finite retained-outbox budgets. Exhaustion refuses work without evicting data.
 #[derive(Debug, Clone, Copy)]
 pub struct ManagerLimits {
     pub max_retained_messages: usize,
@@ -87,42 +84,6 @@ impl Default for ManagerLimits {
             max_retained_bytes: 16 * 1024 * 1024,
         }
     }
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PersistedOutboxItem {
-    pub out_seq_no: i64,
-    pub random_id: i64,
-    pub identity: [u8; 32],
-    pub frame: Vec<u8>,
-    pub pending: bool,
-    pub service: bool,
-    pub replay_requested: bool,
-    pub acknowledged: bool,
-    pub revision: u64,
-}
-
-pub(crate) struct ReceivedBatch<'a> {
-    pub frame_digest: [u8; 32],
-    pub ingress_order: Option<i64>,
-    pub messages: &'a [AcceptedMessage],
-}
-
-/// Synchronous persistence runs under the chat state lock, before publication.
-pub(crate) trait ChatCheckpoint: Send + Sync {
-    fn commit(
-        &self,
-        chat: &SecretChat,
-        outbox: Vec<PersistedOutboxItem>,
-        received: Option<ReceivedBatch<'_>>,
-    ) -> Result<(), SecretChatError>;
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum EventRetention {
-    Queue,
-    Discard,
 }
 
 #[derive(Clone)]
@@ -154,7 +115,6 @@ pub struct CoreSecretChatManager<T: SecretTransport> {
     transport: Arc<T>,
     chats: Mutex<BTreeMap<i64, Arc<ChatEntry>>>,
     events: EventMutex<Vec<SecretEvent>>,
-    event_retention: EventRetention,
     stopping: AtomicBool,
     limits: ManagerLimits,
 }
@@ -165,7 +125,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
             transport,
             chats: Mutex::new(BTreeMap::new()),
             events: EventMutex::new(Vec::new()),
-            event_retention: EventRetention::Queue,
             stopping: AtomicBool::new(false),
             limits: ManagerLimits::default(),
         }
@@ -182,16 +141,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
             limits,
             ..Self::new(transport)
         })
-    }
-
-    pub(crate) fn with_limits_and_event_retention(
-        transport: Arc<T>,
-        limits: ManagerLimits,
-        event_retention: EventRetention,
-    ) -> Result<Self, SecretChatError> {
-        let mut manager = Self::with_limits(transport, limits)?;
-        manager.event_retention = event_retention;
-        Ok(manager)
     }
 
     pub fn caller_auth_identity(&self) -> &str {
@@ -245,19 +194,10 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
 
     /// Retry unsettled transmissions; successful RPCs remain retained until peer acknowledgement.
     pub async fn retry_pending(&self, chat_id: i64) -> Result<usize, SecretChatError> {
-        self.retry_pending_checkpointed(chat_id, None).await
-    }
-
-    pub(crate) async fn retry_pending_checkpointed(
-        &self,
-        chat_id: i64,
-        checkpoint: Option<&dyn ChatCheckpoint>,
-    ) -> Result<usize, SecretChatError> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let order = entry.outbound.lock().await;
-        self.transmit_pending(chat_id, &entry, Some(order), checkpoint)
-            .await
+        self.transmit_pending(chat_id, &entry, Some(order)).await
     }
 
     /// Supply the validated original DH parameters before the automatic rekey threshold.
@@ -267,41 +207,22 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         g: i64,
         p: &[u8],
     ) -> Result<(), SecretChatError> {
-        self.configure_chat_dh_checkpointed(chat_id, g, p, None)
-            .await
-    }
-
-    pub(crate) async fn configure_chat_dh_checkpointed(
-        &self,
-        chat_id: i64,
-        g: i64,
-        p: &[u8],
-        checkpoint: Option<&dyn ChatCheckpoint>,
-    ) -> Result<(), SecretChatError> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let mut state = entry.state.lock().await;
         self.ensure_running()?;
         let mut next = state.clone();
         next.chat.configure_dh(g, p)?;
-        self.commit_candidate(&mut state, next, checkpoint, None)
+        *state = next;
+        Ok(())
     }
 
     /// Begin a key exchange, retaining its exact service frame before any network await.
     pub async fn start_rekey(&self, chat_id: i64) -> Result<bool, SecretChatError> {
-        self.start_rekey_checkpointed(chat_id, None).await
-    }
-
-    pub(crate) async fn start_rekey_checkpointed(
-        &self,
-        chat_id: i64,
-        checkpoint: Option<&dyn ChatCheckpoint>,
-    ) -> Result<bool, SecretChatError> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let order = entry.outbound.lock().await;
-        self.transmit_pending(chat_id, &entry, None, checkpoint)
-            .await?;
+        self.transmit_pending(chat_id, &entry, None).await?;
         let started = {
             let mut state = entry.state.lock().await;
             self.ensure_running()?;
@@ -309,7 +230,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
             let prepared = match candidate.start_rekey() {
                 Ok(prepared) => prepared,
                 Err(error) => {
-                    self.commit_fatal_state(chat_id, &mut state, &candidate, checkpoint)?;
+                    self.commit_fatal_state(chat_id, &mut state, &candidate)?;
                     return Err(error);
                 }
             };
@@ -318,14 +239,13 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                 let mut next = state.clone();
                 self.retain_services(&mut next, vec![prepared]);
                 next.chat = candidate;
-                self.commit_candidate(&mut state, next, checkpoint, None)?;
+                *state = next;
                 true
             } else {
                 false
             }
         };
-        self.transmit_pending(chat_id, &entry, Some(order), checkpoint)
-            .await?;
+        self.transmit_pending(chat_id, &entry, Some(order)).await?;
         Ok(started)
     }
 
@@ -335,16 +255,6 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         &self,
         chat_id: i64,
         action: &Value,
-    ) -> Result<Vec<u8>, SecretChatError> {
-        self.send_service_action_checkpointed(chat_id, action, None)
-            .await
-    }
-
-    pub(crate) async fn send_service_action_checkpointed(
-        &self,
-        chat_id: i64,
-        action: &Value,
-        checkpoint: Option<&dyn ChatCheckpoint>,
     ) -> Result<Vec<u8>, SecretChatError> {
         let id = action["id"].as_u64().and_then(|id| u32::try_from(id).ok());
         if !matches!(
@@ -372,8 +282,7 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
         self.ensure_running()?;
         let entry = self.entry(chat_id).await?;
         let order = entry.outbound.lock().await;
-        self.transmit_pending(chat_id, &entry, None, checkpoint)
-            .await?;
+        self.transmit_pending(chat_id, &entry, None).await?;
         let frame = {
             let mut state = entry.state.lock().await;
             self.ensure_running()?;
@@ -384,26 +293,15 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                     Ok(Some(service)) => services.push(service),
                     Ok(None) => (),
                     Err(error) => {
-                        self.commit_fatal_state(chat_id, &mut state, &candidate, checkpoint)?;
+                        self.commit_fatal_state(chat_id, &mut state, &candidate)?;
                         return Err(error);
                     }
                 }
             }
-            let outgoing_ttl = (action["id"] == 0xa173_3aec_u32)
-                .then(|| action["fields"]["ttl_seconds"].as_i64())
-                .flatten()
-                .and_then(|v| i32::try_from(v).ok())
-                .filter(|v| *v >= 0);
             let prepared = candidate.prepare_service_action(action)?;
             let frame = prepared.frame.clone();
             services.push(prepared);
-            self.stage_due_rekey(
-                chat_id,
-                &mut state,
-                &mut candidate,
-                &mut services,
-                checkpoint,
-            )?;
+            self.stage_due_rekey(chat_id, &mut state, &mut candidate, &mut services)?;
             self.check_capacity(
                 chat_id,
                 &state,
@@ -411,136 +309,13 @@ impl<T: SecretTransport> CoreSecretChatManager<T> {
                 services.len(),
                 services.iter().map(|s| s.frame.len()).sum(),
             )?;
-            if let Some(ttl) = outgoing_ttl {
-                candidate.set_persisted_ttl(ttl);
-            }
             let mut next = state.clone();
             self.retain_services(&mut next, services);
             next.chat = candidate;
-            self.commit_candidate(&mut state, next, checkpoint, None)?;
+            *state = next;
             frame
         };
-        self.transmit_pending(chat_id, &entry, Some(order), checkpoint)
-            .await?;
+        self.transmit_pending(chat_id, &entry, Some(order)).await?;
         Ok(frame)
-    }
-
-    pub(crate) async fn restore_chat(
-        &self,
-        chat: SecretChat,
-        outbox_items: Vec<PersistedOutboxItem>,
-    ) -> Result<(), SecretChatError> {
-        let chat_id = chat.chat_id();
-        if outbox_items.len() > self.limits.max_retained_messages {
-            return Err(SecretChatError::StoreCorrupt {
-                chat_id: Some(chat_id),
-                reason: "persisted outbox exceeds retained message limit".into(),
-            });
-        }
-        let mut total_bytes = 0usize;
-        let mut seen_random_ids = BTreeSet::new();
-        let mut outbox = BTreeMap::new();
-        for item in outbox_items {
-            if item.out_seq_no < 0 || item.out_seq_no >= chat.out_seq_no() {
-                return Err(SecretChatError::StoreCorrupt {
-                    chat_id: Some(chat_id),
-                    reason: "persisted outbox sequence number is out of range".into(),
-                });
-            }
-            if item.frame.len() > MAX_ENCRYPTED_FRAME_LEN {
-                return Err(SecretChatError::StoreCorrupt {
-                    chat_id: Some(chat_id),
-                    reason: "persisted outbox frame exceeds maximum length".into(),
-                });
-            }
-            total_bytes = total_bytes
-                .checked_add(item.frame.len())
-                .filter(|&sum| sum <= self.limits.max_retained_bytes)
-                .ok_or_else(|| SecretChatError::StoreCorrupt {
-                    chat_id: Some(chat_id),
-                    reason: "persisted outbox exceeds retained byte limit".into(),
-                })?;
-            if !seen_random_ids.insert(item.random_id) {
-                return Err(SecretChatError::StoreCorrupt {
-                    chat_id: Some(chat_id),
-                    reason: "duplicate random_id in persisted outbox".into(),
-                });
-            }
-            if outbox
-                .insert(
-                    item.out_seq_no,
-                    OutboundMessage {
-                        random_id: item.random_id,
-                        identity: item.identity,
-                        frame: Zeroizing::new(item.frame.clone()),
-                        pending: item.pending,
-                        service: item.service,
-                        replay_requested: item.replay_requested,
-                        acknowledged: item.acknowledged,
-                        revision: item.revision,
-                    },
-                )
-                .is_some()
-            {
-                return Err(SecretChatError::StoreCorrupt {
-                    chat_id: Some(chat_id),
-                    reason: "duplicate sequence number in persisted outbox".into(),
-                });
-            }
-        }
-        let mut chats = self.chats.lock().await;
-        chats.insert(
-            chat_id,
-            Arc::new(ChatEntry {
-                state: Mutex::new(ManagedChat { chat, outbox }),
-                outbound: Mutex::new(()),
-            }),
-        );
-        Ok(())
-    }
-
-    pub(crate) async fn snapshot_chat(
-        &self,
-        chat_id: i64,
-    ) -> Result<(SecretChat, Vec<PersistedOutboxItem>), SecretChatError> {
-        let entry = self.entry(chat_id).await?;
-        let state = entry.state.lock().await;
-        Ok((state.chat.clone(), Self::snapshot_outbox(&state)))
-    }
-
-    fn snapshot_outbox(state: &ManagedChat) -> Vec<PersistedOutboxItem> {
-        state
-            .outbox
-            .iter()
-            .map(|(seq, msg)| PersistedOutboxItem {
-                out_seq_no: *seq,
-                random_id: msg.random_id,
-                identity: msg.identity,
-                frame: msg.frame.to_vec(),
-                pending: msg.pending,
-                service: msg.service,
-                replay_requested: msg.replay_requested,
-                acknowledged: msg.acknowledged,
-                revision: msg.revision,
-            })
-            .collect()
-    }
-
-    fn commit_candidate(
-        &self,
-        state: &mut ManagedChat,
-        next: ManagedChat,
-        checkpoint: Option<&dyn ChatCheckpoint>,
-        received: Option<ReceivedBatch<'_>>,
-    ) -> Result<(), SecretChatError> {
-        if let Some(checkpoint) = checkpoint {
-            checkpoint.commit(&next.chat, Self::snapshot_outbox(&next), received)?;
-        }
-        *state = next;
-        Ok(())
-    }
-
-    pub(crate) async fn remove_chat(&self, chat_id: i64) -> bool {
-        self.chats.lock().await.remove(&chat_id).is_some()
     }
 }

@@ -42,8 +42,8 @@ fn media(
             Some(MediaContent::Photo(Photo {
                 date,
                 image: Image {
-                    width: integer(v, "w").max(0) as u32,
-                    height: integer(v, "h").max(0) as u32,
+                    width: integer(v, "w").clamp(0, i64::from(u32::MAX)) as u32,
+                    height: integer(v, "h").clamp(0, i64::from(u32::MAX)) as u32,
                     file: File {
                         size: integer(v, "size").max(0) as u64,
                         suggested_path: format!(
@@ -72,16 +72,16 @@ fn media(
                         d.mime = "video/mp4".into();
                     }
                     d.is_video_file = true;
-                    d.width = integer(v, "w").max(0) as u32;
-                    d.height = integer(v, "h").max(0) as u32;
-                    d.duration = integer(v, "duration").max(0) as u32;
+                    d.width = integer(v, "w").clamp(0, i64::from(u32::MAX)) as u32;
+                    d.height = integer(v, "h").clamp(0, i64::from(u32::MAX)) as u32;
+                    d.duration = integer(v, "duration").clamp(0, i64::from(u32::MAX)) as u32;
                 }
                 "decryptedMessageMediaAudio" => {
                     if d.mime.is_empty() {
                         d.mime = "audio/ogg".into();
                     }
                     d.is_voice_message = true;
-                    d.duration = integer(v, "duration").max(0) as u32;
+                    d.duration = integer(v, "duration").clamp(0, i64::from(u32::MAX)) as u32;
                 }
                 _ => {
                     d.name = string(v, "file_name").into();

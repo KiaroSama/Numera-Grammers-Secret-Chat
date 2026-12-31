@@ -1,9 +1,6 @@
 //! Non-fail-fast settled batch upload and download helpers preserving `0..N` alignment.
 use super::*;
-use crate::{
-    media::{MediaReference, document_media},
-    storage::Operation,
-};
+use crate::{media::MediaReference, storage::Operation};
 use std::sync::Arc;
 use tokio::{sync::Semaphore, task::JoinSet};
 
@@ -97,23 +94,35 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 config.max_concurrent_transfers.min(p.tasks.max(1))
             });
         let semaphore = Arc::new(Semaphore::new(max_parallel));
+        let observer = crate::media::progress::capture_progress_observer();
         let mut set = JoinSet::new();
         for (idx, mut p) in prepared {
             let manager = self.clone();
             let semaphore = Arc::clone(&semaphore);
-            set.spawn(async move {
-                let _slot = semaphore.acquire_owned().await.map_err(|_| Error::Paused)?;
-                let uploaded = manager
-                    .with_file_timeout_operation(Some(id), runtime::WorkKind::File, 0, async {
-                        manager.check_witness(id, witness)?;
-                        manager.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
-                        let key = FileKey::generate()?;
-                        let uploaded = manager.inner.transport.upload(&mut p.source, &key).await?;
-                        Ok::<_, Error>((key, uploaded, p))
-                    })
-                    .await;
-                Ok::<_, Error>((idx, uploaded))
-            });
+            let observer = observer.clone();
+            set.spawn(crate::media::progress::scope_observer(
+                observer,
+                async move {
+                    let _slot = semaphore.acquire_owned().await.map_err(|_| Error::Paused)?;
+                    let item_charge = prepare::options_payload_charge(&p.options);
+                    let uploaded = manager
+                        .with_file_timeout_operation(
+                            Some(id),
+                            runtime::WorkKind::File,
+                            item_charge,
+                            async {
+                                manager.check_witness(id, witness)?;
+                                manager.protocol(|p| p.admit(Some(id), Operation::File, 0))?;
+                                let key = FileKey::generate()?;
+                                let uploaded =
+                                    manager.inner.transport.upload(&mut p.source, &key).await?;
+                                Ok::<_, Error>((key, uploaded, p))
+                            },
+                        )
+                        .await;
+                    Ok::<_, Error>((idx, uploaded))
+                },
+            ));
         }
 
         let mut uploaded: Vec<
@@ -181,52 +190,17 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                     runtime::WorkKind::File,
                     prepare::options_payload_charge(&p.options),
                     async {
-                        self.check_witness(id, witness)?;
-                        self.retry_pending_locked(id).await?;
-                        self.rekey_if_due(id, witness.0).await?;
-                        let chat = self.sendable(id)?;
-                        let layer = crate::framing::outgoing_layer(chat.capability_layer);
-                        let entities = prepare::convert_caption_entities(
-                            p.options.entities,
-                            &p.options.caption,
-                            p.kind,
-                            layer,
+                        let _headroom = self.reserve_headroom(
+                            id,
+                            4,
+                            self.inner.work.policy.map_or(0, |policy| {
+                                policy.frame_bytes.saturating_mul(8).saturating_add(16384)
+                            }),
                         )?;
-                        let media = document_media(crate::media::DocumentMediaInput {
-                            kind: p.kind,
-                            name: &p.source.name,
-                            mime: &p.mime,
-                            size: p.source.size,
-                            layer,
-                            key: &key,
-                            caption: &p.options.caption,
-                            metadata: &p.metadata,
-                        })?;
-                        let random_id = crate::crypto::random_id()?;
-                        let message = types::DecryptedMessage {
-                            no_webpage: p.options.no_webpage,
-                            silent: p.options.silent,
-                            random_id,
-                            ttl: p.options.ttl.unwrap_or(chat.ttl),
-                            message: p.options.caption,
-                            media: Some(media),
-                            entities,
-                            via_bot_name: None,
-                            reply_to_random_id: p.options.reply_to,
-                            grouped_id: p.options.grouped_id,
-                        };
-                        let effect = self.protocol(|pr| {
-                            pr.prepare_message(id, message.into(), Some(file.to_bytes()))
-                        })?;
-                        runtime::note_pending(
-                            Arc::as_ptr(&self.inner) as usize,
-                            effect.chat_id,
-                            effect.outgoing.random_id,
-                        );
-                        self.save_sent_file(id, random_id, &effect.outgoing.body, p.source)
-                            .await;
-                        self.transmit(effect, witness.0).await?;
-                        Ok(random_id)
+                        self.commit_and_transmit_media(
+                            id, witness, p.source, p.options, p.mime, p.kind, p.metadata, key, file,
+                        )
+                        .await
                     },
                 )
                 .await;
@@ -263,15 +237,20 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 config.max_concurrent_transfers.min(p.tasks.max(1))
             });
         let semaphore = Arc::new(Semaphore::new(max_parallel));
+        let observer = crate::media::progress::capture_progress_observer();
         let mut set = JoinSet::new();
         for (idx, (reference, path)) in items.into_iter().enumerate() {
             let manager = self.clone();
             let semaphore = Arc::clone(&semaphore);
-            set.spawn(async move {
-                let _slot = semaphore.acquire_owned().await.map_err(|_| Error::Paused)?;
-                let saved = manager.save_file(&reference, &path).await;
-                Ok::<_, Error>((idx, saved))
-            });
+            let observer = observer.clone();
+            set.spawn(crate::media::progress::scope_observer(
+                observer,
+                async move {
+                    let _slot = semaphore.acquire_owned().await.map_err(|_| Error::Paused)?;
+                    let saved = manager.save_file(&reference, &path).await;
+                    Ok::<_, Error>((idx, saved))
+                },
+            ));
         }
         let mut results: Vec<Option<Result<PathBuf>>> = (0..count).map(|_| None).collect();
         while let Some(joined) = set.join_next().await {

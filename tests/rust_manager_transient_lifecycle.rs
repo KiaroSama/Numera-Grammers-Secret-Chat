@@ -82,7 +82,7 @@ async fn gap_completion_and_duplicate_preserve_original_delivery_ids() {
         let seen = Arc::clone(&seen);
         async move {
             if let Event::MessageReceived(m) = event {
-                seen.lock().unwrap().push((m.random_id, m.text));
+                seen.lock().unwrap().push((m.random_id, m.text.clone()));
             }
             Ok(())
         }

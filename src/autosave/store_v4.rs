@@ -38,7 +38,7 @@ pub struct SavedMediaRecord {
     pub duration_secs: Option<u32>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SavedSecretMessage {
     pub id: i64,
     pub chat_id: i32,
@@ -50,6 +50,27 @@ pub struct SavedSecretMessage {
     pub reply_to_msg_id: Option<i64>,
     pub ttl_seconds: Option<i32>,
     pub media: Option<SavedMediaRecord>,
+}
+
+impl std::fmt::Debug for SavedSecretMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedSecretMessage")
+            .field("id", &self.id)
+            .field("chat_id", &self.chat_id)
+            .field("outgoing", &self.outgoing)
+            .field("date_unix", &self.date_unix)
+            .field("text_len", &self.text.len())
+            .field("has_media", &self.media.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for SavedSecretMessage {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.text.zeroize();
+        self.sender_name.zeroize();
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]

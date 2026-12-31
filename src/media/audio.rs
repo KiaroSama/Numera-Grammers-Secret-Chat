@@ -15,7 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 const MAX_TAG_BYTES: usize = 4 * 1024 * 1024;
 const MAX_COVER_BYTES: usize = 4 * 1024 * 1024;
 const MP3_SCAN_LIMIT: usize = 64 * 1024;
-const MAX_DURATION_SECONDS: i32 = 86_400 * 30;
+pub(super) const MAX_DURATION_SECONDS: i32 = 86_400 * 30;
 
 /// Metadata extracted from an audio stream without external tools.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -461,6 +461,10 @@ fn parse_apic_frame(is_v22: bool, data: &[u8]) -> Option<(u8, &[u8])> {
     let &encoding = data.first()?;
     let mut i = 1usize;
     if is_v22 {
+        let format = data.get(i..i + 3)?;
+        if format == b"-->" {
+            return None;
+        }
         i = i.checked_add(3)?; // 3-byte image format
     } else {
         let mime_end = data.get(i..)?.iter().position(|&b| b == 0)?;

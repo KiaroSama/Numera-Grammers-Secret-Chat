@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 // The historical ledger keeps the names recorded at the migration baseline.
-const MOVED_CASES: [(&str, &str); 6] = [
+const MOVED_CASES: [(&str, &str); 7] = [
     (
         "tests/rust_manager_bounded.rs::custody_age_pause_preserves_original_obligation",
         "unittests src/lib.rs::manager::lifecycle::bounded_age_tests::custody_age_pause_preserves_original_obligation",
@@ -27,6 +27,10 @@ const MOVED_CASES: [(&str, &str); 6] = [
     (
         "tests/rust_manager_transient.rs::deadline_drops_transport_future_without_a_stale_owned_rpc",
         "tests/rust_manager_transient_lifecycle.rs::deadline_drops_transport_future_without_a_stale_owned_rpc",
+    ),
+    (
+        "tests/rust_manager_restart.rs::relative_state_and_archive_keep_original_directory_after_cwd_change",
+        "tests/rust_manager_restart_cwd.rs::relative_state_and_archive_keep_original_directory_after_cwd_change",
     ),
 ];
 

@@ -127,7 +127,7 @@ pub(super) async fn refused_metadata(index: usize) {
 }
 pub(super) async fn damaged_reference(index: usize) {
     let (_, _, _, _, m) = sent("photo.jpg", None, Metadata::default()).await;
-    let mut data = m.media_reference.unwrap().to_json().unwrap();
+    let mut data = m.media_reference.clone().unwrap().to_json().unwrap();
     let changes = [
         ("version", json!(2)),
         ("chat_id", json!("1")),

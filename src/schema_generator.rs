@@ -127,6 +127,27 @@ impl Generator {
             }
             fs::create_dir_all(parent).map_err(|_| Error::Storage)?;
         }
+        if check {
+            use std::process::Stdio;
+            let mut child = Command::new(&self.formatter)
+                .arg("--edition")
+                .arg("2024")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| Error::Storage)?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(&bytes).map_err(|_| Error::Storage)?;
+            }
+            let output = child.wait_with_output().map_err(|_| Error::Storage)?;
+            if !output.status.success() {
+                return Err(Error::Storage);
+            }
+            return fs::read(&target)
+                .map(|old| old == output.stdout)
+                .map_err(|_| Error::Storage);
+        }
         let mut staging = tempfile::Builder::new()
             .prefix(".secret-schema-")
             .suffix(".rs")
@@ -142,12 +163,6 @@ impl Generator {
             .map_err(|_| Error::Storage)?;
         if !status.success() {
             return Err(Error::Storage);
-        }
-        let formatted = fs::read(staging.path()).map_err(|_| Error::Storage)?;
-        if check {
-            return fs::read(&target)
-                .map(|old| old == formatted)
-                .map_err(|_| Error::Storage);
         }
         fs::OpenOptions::new()
             .read(true)

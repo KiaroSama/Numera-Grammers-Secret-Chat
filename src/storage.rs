@@ -339,7 +339,11 @@ impl Storage for FileStorage {
             let mut reopened = FileStorage::open(&self.path)?;
             self._lock = reopened._lock.take();
         }
-        self.load()
+        let loaded = self.load();
+        if loaded.is_err() {
+            let _ = self.release_lock();
+        }
+        loaded
     }
     fn default_auto_save_folder(&self) -> Option<PathBuf> {
         self.path

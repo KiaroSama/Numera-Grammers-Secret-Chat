@@ -558,7 +558,17 @@ async fn stop_joins_replay_before_unlock_and_refuses_replay_self_join() {
 }
 #[tokio::test]
 async fn default_client_and_public_modes_remain_explicitly_distinct() {
-    surface::forwarded_operations_preserve_durable_and_file_contracts().await;
+    let handle = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(surface::forwarded_operations_preserve_durable_and_file_contracts());
+        })
+        .unwrap();
+    handle.join().unwrap();
     use crate::{
         manager::{BoundedSecretChatManager, SecretChatManager, TransientSecretChatManager},
         storage::MemoryStorage,

@@ -1,4 +1,3 @@
-#![allow(deprecated)]
 use std::collections::BTreeSet;
 
 use numera_grammers_secret_chat::public_api::{PUBLIC_EXPORTS, RustSurfaceStatus};
@@ -126,19 +125,26 @@ fn restored_manager_storage_media_and_establishment_capabilities_are_native() {
 #[test]
 fn concrete_native_items_are_checked_by_the_compiler() {
     use numera_grammers_secret_chat::autosave::AutoSaveStore;
+    use numera_grammers_secret_chat::chat::ChatSnapshot;
     use numera_grammers_secret_chat::custody::{
-        CustodyBackend, CustodyMode, CustodyRecord, StoreCustodyLimits,
+        CustodyLimits, CustodyStorage, IngressLimits, PauseStatus, ProtectedFileStorage,
+        TransientLimits, TransientStorage,
     };
     use numera_grammers_secret_chat::errors::SecretChatError;
     use numera_grammers_secret_chat::establishment::{KeyPicture, render_key_visualization_png};
     use numera_grammers_secret_chat::export_archive::{
         ExportFormat, ExportOptions, export_saved_chat,
     };
-    use numera_grammers_secret_chat::ingress::{CommitReplayStatus, IngressLimits, IngressOrigin};
+    use numera_grammers_secret_chat::ingress::{
+        DurableIngress, EncryptedIngressStorage, IngressBatch,
+    };
+    use numera_grammers_secret_chat::manager::{
+        BoundedSecretChatManager, SecretEvent, StrongSecretChatManager, TransientSecretChatManager,
+    };
     use numera_grammers_secret_chat::media::{ForwardMediaReference, SecretMediaKind};
     use numera_grammers_secret_chat::protocol::{ChatRole, SecretChat, key_visualization};
-    use numera_grammers_secret_chat::storage_backend::{
-        FileStorage, MemoryStorage, PersistedChatRecord, ProtectedFileStorage, SecretChatStore,
+    use numera_grammers_secret_chat::storage::{
+        EncryptedFileStorage, FileStorage, MemoryStorage, Storage,
     };
     use numera_grammers_secret_chat::transport::{EncryptedChatWire, GrammersTransport};
 
@@ -150,35 +156,43 @@ fn concrete_native_items_are_checked_by_the_compiler() {
     let _: Option<SecretMediaKind> = None;
     let _: Option<FileStorage> = None;
     let _: Option<MemoryStorage> = None;
-    let _: Option<PersistedChatRecord> = None;
+    let _: Option<EncryptedFileStorage> = None;
     let _: Option<ProtectedFileStorage> = None;
+    let _: Option<CustodyStorage<MemoryStorage>> = None;
+    let _: Option<TransientStorage<MemoryStorage>> = None;
+    let _: Option<ChatSnapshot> = None;
+    let _: Option<EncryptedIngressStorage> = None;
+    let _: Option<DurableIngress> = None;
+    let _: Option<IngressBatch> = None;
+    let _: Option<PauseStatus> = None;
+    let _: Option<BoundedSecretChatManager<MemoryStorage, GrammersTransport>> = None;
+    let _: Option<StrongSecretChatManager<GrammersTransport>> = None;
+    let _: Option<TransientSecretChatManager<MemoryStorage, GrammersTransport>> = None;
+    let _: Option<SecretEvent> = None;
     let _: Option<EncryptedChatWire> = None;
     let _: Option<GrammersTransport> = None;
     let _ = render_key_visualization_png;
     let _ = export_saved_chat;
-    fn assert_store<S: SecretChatStore>() {}
+    fn assert_store<S: Storage>() {}
     assert_store::<MemoryStorage>();
     assert_store::<FileStorage>();
+    assert_store::<EncryptedFileStorage>();
     assert_store::<ProtectedFileStorage>();
 
-    let record = CustodyRecord::new(
-        7,
-        "owner",
-        CustodyMode::Bounded,
-        CustodyBackend::EncryptedFile,
-        StoreCustodyLimits::default(),
-    );
     let chat = SecretChat::new(7, 8, 9, "owner", ChatRole::Initiator);
-    assert_eq!(record.chat_id(), chat.chat_id());
-    assert!(IngressLimits::default().max_pending_records > 0);
-    let _: Option<numera_grammers_secret_chat::custody::CustodyStore> = None;
-    let _: Option<numera_grammers_secret_chat::ingress::EncryptedIngressStore> = None;
-    let _: Option<numera_grammers_secret_chat::ingress::DurableIngressController> = None;
-    let _: Option<numera_grammers_secret_chat::manager::SecretEvent> = None;
-    let _: fn(&[u8]) -> Result<serde_json::Value, SecretChatError> = key_visualization;
-    assert_ne!(
-        CommitReplayStatus::Committed,
-        CommitReplayStatus::DuplicateIgnored
+    assert_eq!(chat.chat_id(), 7);
+    assert!(
+        CustodyLimits::new(512, 4 * 1024 * 1024, 3600.0)
+            .unwrap()
+            .records
+            > 0
     );
-    assert_ne!(IngressOrigin::LiveSocket, IngressOrigin::DifferenceRecovery);
+    assert!(TransientLimits::default().records > 0);
+    assert!(
+        IngressLimits::new(512, 4 * 1024 * 1024, 3600.0)
+            .unwrap()
+            .records
+            > 0
+    );
+    let _: fn(&[u8]) -> Result<serde_json::Value, SecretChatError> = key_visualization;
 }

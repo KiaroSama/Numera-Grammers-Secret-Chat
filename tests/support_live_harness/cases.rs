@@ -96,6 +96,7 @@ async fn official_case(a: &mut Account, case: Official) -> TestResult {
             };
             let reference = message
                 .media_reference
+                .clone()
                 .ok_or(Refused("The official file has no verified media reference"))?;
             let size = reference.validate()?.size;
             let path = a

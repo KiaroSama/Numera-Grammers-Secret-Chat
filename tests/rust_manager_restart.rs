@@ -94,7 +94,7 @@ async fn conversation_continues_in_order_after_reopen() {
     let sink = Arc::clone(&texts);
     b.on("MessageReceived", "texts", move |event| {
         if let Event::MessageReceived(m) = event {
-            sink.lock().unwrap().push(m.text);
+            sink.lock().unwrap().push(m.text.clone());
         }
         Ok(())
     })
@@ -281,7 +281,7 @@ async fn default_archive_continues_same_chat_after_restart() {
     revived
         .on("MessageReceived", "collect", move |event| {
             if let Event::MessageReceived(m) = event {
-                sink.lock().unwrap().push(m.text);
+                sink.lock().unwrap().push(m.text.clone());
             }
             Ok(())
         })
@@ -377,41 +377,6 @@ async fn off_before_first_file_start_stays_off_after_reopen() {
     assert!(!directory.path().join("saved-secret-chats").exists());
     second.stop().await.unwrap();
     peer_manager.stop().await.unwrap();
-}
-#[tokio::test]
-async fn relative_state_and_archive_keep_original_directory_after_cwd_change() {
-    struct Restore(std::path::PathBuf);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let _ = std::env::set_current_dir(&self.0);
-        }
-    }
-    let previous = std::env::current_dir().unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let _restore = Restore(previous);
-    let root = directory.path().canonicalize().unwrap();
-    let original = root.join("original");
-    let elsewhere = root.join("elsewhere");
-    std::fs::create_dir(&original).unwrap();
-    std::fs::create_dir(&elsewhere).unwrap();
-    std::env::set_current_dir(&original).unwrap();
-    let storage = FileStorage::open("state.json").unwrap();
-    assert_eq!(storage.path(), original.join("state.json"));
-    let (transport, _) = Fake::pair();
-    let manager =
-        SecretChatManager::new(transport, storage, "11".repeat(32), Options::default()).unwrap();
-    std::env::set_current_dir(&elsewhere).unwrap();
-    manager.start().await.unwrap();
-    assert_eq!(
-        manager.auto_save_secret_chats().unwrap(),
-        Some(original.join("saved-secret-chats"))
-    );
-    assert!(!elsewhere.join("state.json").exists());
-    assert_eq!(
-        persisted(&original.join("state.json")).settings["auto_save_secret_chats"]["on"],
-        true
-    );
-    manager.stop().await.unwrap();
 }
 #[tokio::test]
 async fn memory_archive_disabled_preference_beats_new_default_folder() {

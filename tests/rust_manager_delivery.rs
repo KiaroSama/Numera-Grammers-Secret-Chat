@@ -47,7 +47,7 @@ async fn failed_receive_commit_advances_no_counter_and_emits_no_message() {
     let seen = Arc::clone(&got);
     a.on("MessageReceived", "collect", move |event| {
         if let Event::MessageReceived(message) = event {
-            seen.lock().unwrap().push(message.text);
+            seen.lock().unwrap().push(message.text.clone());
         }
         Ok(())
     })

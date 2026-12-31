@@ -271,7 +271,7 @@ async fn send_one_part(client: &Client, guard: &TransferGuard, spec: PartUploadS
             let _global_permit =
                 match super::config::current_limiters() {
                     Some(limiters) => {
-                        let _wait = limiters.enter_wait();
+                        let _wait = limiters.enter_upload_wait();
                         match super::config::current_upload_part_semaphore() {
                             Some(sem) => Some(sem.acquire_owned().await.map_err(|_| {
                                 grammers_mtsender::InvocationError::Dropped("paused")
@@ -289,6 +289,7 @@ async fn send_one_part(client: &Client, guard: &TransferGuard, spec: PartUploadS
         |accepted| *accepted,
     )
     .await?;
+    super::config::note_upload_progress();
     if !ok {
         return Err(Error::Transport);
     }

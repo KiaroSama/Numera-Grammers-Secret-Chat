@@ -181,7 +181,7 @@ pub fn write_assets(folder: &Path) -> Result<()> {
         if let Some(bytes) = asset_bytes(name) {
             file.write_block(&bytes)?;
         }
-        file.close();
+        file.close()?;
     }
     Ok(())
 }

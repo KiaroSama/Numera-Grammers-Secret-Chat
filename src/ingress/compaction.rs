@@ -76,7 +76,7 @@ impl DurableIngress {
         let mut ledger = core.ledger.clone();
         let mut compacted_count = 0usize;
         for batch in &mut ledger.batches {
-            if batch.applied.is_empty() {
+            if batch.applied.is_empty() || core.active_apply_batches.contains_key(&batch.id) {
                 continue;
             }
             let output = batch.updates()?;
@@ -96,6 +96,9 @@ impl DurableIngress {
             }
             let narrowed = (remaining_updates, output.1, output.2);
             let encoded = durable::encode_output(&narrowed).map_err(|_| Error::InvalidState)?;
+            batch
+                .original_output_hash
+                .get_or_insert_with(|| Sha256::digest(batch.output.as_bytes()).into());
             batch.output = SecretRecord::new(encoded);
             batch.envelope = SecretRecord::new(Vec::new());
             batch.request = SecretRecord::new(Vec::new());

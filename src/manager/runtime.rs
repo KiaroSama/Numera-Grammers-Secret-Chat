@@ -375,37 +375,48 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             } else if kind == WorkKind::File {
                 let progress = Arc::new(AtomicU64::new(0));
                 let limiters = self.transfer_limiters();
-                let mut last_shared = limiters.activity_count();
                 let stall_window = file_stall_window(policy.operation_seconds);
+                let mut last_up = limiters.upload_activity_count();
+                let mut last_down = limiters.download_activity_count();
                 let max_total =
                     Duration::from_secs_f64((policy.operation_seconds * 120.0).max(3600.0));
                 let started = tokio::time::Instant::now();
+                let waiters = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
                 let outcome = Box::pin(scope_pending(
                     identity,
                     Arc::clone(&pending),
-                    crate::media::scope_transfer_with_limiters(
-                        self.transfer_config(),
-                        Arc::clone(&progress),
-                        Some(limiters.clone()),
-                        async {
-                            let mut cancellable = Box::pin(cancellable);
-                            loop {
-                                tokio::select! {
-                                    res = &mut cancellable => break Ok(res),
-                                    _ = tokio::time::sleep(stall_window) => {
-                                        let shared_now = limiters.activity_count();
-                                        let shared_advanced = shared_now != last_shared;
-                                        last_shared = shared_now;
-                                        let made_progress =
-                                            progress.swap(0, Ordering::AcqRel) > 0
-                                                || (limiters.waiters() > 0 && shared_advanced);
-                                        if !made_progress || started.elapsed() >= max_total {
-                                            break Err(());
+                    crate::media::scope_waiters(
+                        Arc::clone(&waiters),
+                        crate::media::scope_transfer_with_limiters(
+                            self.transfer_config(),
+                            Arc::clone(&progress),
+                            Some(limiters.clone()),
+                            async {
+                                let mut cancellable = Box::pin(cancellable);
+                                loop {
+                                    tokio::select! {
+                                        res = &mut cancellable => break Ok(res),
+                                        _ = tokio::time::sleep(stall_window) => {
+                                            let up_now = limiters.upload_activity_count();
+                                            let down_now = limiters.download_activity_count();
+                                            let up_advanced = up_now != last_up;
+                                            let down_advanced = down_now != last_down;
+                                            last_up = up_now;
+                                            last_down = down_now;
+                                            let made_progress =
+                                                progress.swap(0, Ordering::AcqRel) > 0
+                                                    || (waiters.0.load(Ordering::Acquire) > 0
+                                                        && up_advanced)
+                                                    || (waiters.1.load(Ordering::Acquire) > 0
+                                                        && down_advanced);
+                                            if !made_progress || started.elapsed() >= max_total {
+                                                break Err(());
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        },
+                            },
+                        ),
                     ),
                 ))
                 .await;

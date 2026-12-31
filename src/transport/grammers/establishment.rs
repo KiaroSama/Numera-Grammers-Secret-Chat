@@ -285,7 +285,7 @@ impl EstablishmentTransport for GrammersTransport {
                 file_total_parts: parts,
                 is_big,
             };
-            upload_part_guarded(part_args, 0).await?;
+            upload_part_guarded(part_args, 0, None).await?;
             if parts > 1 {
                 let total = parts as usize;
                 let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
@@ -305,14 +305,6 @@ impl EstablishmentTransport for GrammersTransport {
                             if part >= total {
                                 return Ok::<(), SecretChatError>(());
                             }
-                            let _permit = match &sem {
-                                Some(s) => Some(
-                                    s.acquire()
-                                        .await
-                                        .map_err(|_| rejected(None, "upload limiter closed"))?,
-                                ),
-                                None => None,
-                            };
                             let args = UploadPartArgs {
                                 client: &client,
                                 data: &data,
@@ -322,7 +314,7 @@ impl EstablishmentTransport for GrammersTransport {
                                 file_total_parts: parts,
                                 is_big,
                             };
-                            upload_part_guarded(args, part).await?;
+                            upload_part_guarded(args, part, sem.as_deref()).await?;
                         }
                     }));
                 }
@@ -549,7 +541,11 @@ struct UploadPartArgs<'a> {
     is_big: bool,
 }
 
-async fn upload_part_guarded(args: UploadPartArgs<'_>, part: usize) -> Result<(), SecretChatError> {
+async fn upload_part_guarded(
+    args: UploadPartArgs<'_>,
+    part: usize,
+    sem: Option<&tokio::sync::Semaphore>,
+) -> Result<(), SecretChatError> {
     let UploadPartArgs {
         client,
         data,
@@ -584,6 +580,17 @@ async fn upload_part_guarded(args: UploadPartArgs<'_>, part: usize) -> Result<()
         guard,
         config,
         || async {
+            let _permit = match sem {
+                Some(s) => match s.acquire().await {
+                    Ok(permit) => Some(permit),
+                    Err(_) => {
+                        return Err(grammers_client::InvocationError::Dropped(
+                            "upload limiter closed",
+                        ));
+                    }
+                },
+                None => None,
+            };
             match &req {
                 UploadReq::Big(r) => client.invoke(r).await,
                 UploadReq::Small(r) => client.invoke(r).await,
@@ -596,6 +603,7 @@ async fn upload_part_guarded(args: UploadPartArgs<'_>, part: usize) -> Result<()
     if !ok {
         return Err(rejected(None, "server rejected an encrypted upload part"));
     }
+    crate::media::note_upload_progress();
     Ok(())
 }
 

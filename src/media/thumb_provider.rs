@@ -32,6 +32,7 @@ pub(crate) fn validated_thumbnail(thumb: GeneratedThumbnail) -> Option<Generated
         || thumb.jpeg_bytes.len() > MAX_PROVIDER_THUMB_BYTES
         || thumb.jpeg_bytes[0] != 0xFF
         || thumb.jpeg_bytes[1] != 0xD8
+        || thumb.jpeg_bytes[2] != 0xFF
         || !(1..=MAX_PROVIDER_THUMB_DIM).contains(&thumb.width)
         || !(1..=MAX_PROVIDER_THUMB_DIM).contains(&thumb.height)
     {

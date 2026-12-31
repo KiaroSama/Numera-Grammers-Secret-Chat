@@ -302,12 +302,10 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                         || chat
                             .participant_id
                             .is_some_and(|peer| peer != ready.participant_id)
-                        || ready.g_a_or_b.iter().skip_while(|byte| **byte == 0).ne(chat
-                            .peer_public
-                            .as_ref()
-                            .ok_or(Error::ChatState)?
-                            .iter()
-                            .skip_while(|byte| **byte == 0))
+                        || !dh_bytes_eq(
+                            &ready.g_a_or_b,
+                            chat.peer_public.as_deref().ok_or(Error::ChatState)?,
+                        )
                     {
                         return Err(Error::ChatState);
                     }
@@ -455,8 +453,13 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                                 }
                                 (ChatState::Waiting, false) => {
                                     ready.admin_id == chat.peer_user_id
-                                        && chat.peer_public.as_deref()
-                                            == Some(ready.g_a_or_b.as_slice())
+                                        && chat
+                                            .participant_id
+                                            .is_none_or(|peer| peer == ready.participant_id)
+                                        && chat
+                                            .peer_public
+                                            .as_deref()
+                                            .is_some_and(|peer| dh_bytes_eq(peer, &ready.g_a_or_b))
                                 }
                                 _ => false,
                             };
@@ -556,4 +559,12 @@ impl Drop for CreationGuard<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
+}
+fn dh_bytes_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() <= 256
+        && right.len() <= 256
+        && left
+            .iter()
+            .skip_while(|&&b| b == 0)
+            .eq(right.iter().skip_while(|&&b| b == 0))
 }

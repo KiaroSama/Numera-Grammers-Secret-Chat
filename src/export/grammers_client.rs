@@ -169,6 +169,7 @@ impl GrammersExportClient {
         dc_id: &mut i32,
     ) -> FetchResult<Vec<u8>> {
         let mut migrations = 0;
+        let mut imported_dcs = std::collections::BTreeSet::new();
         loop {
             let result = client
                 .invoke_in_dc(
@@ -190,6 +191,12 @@ impl GrammersExportClient {
                     *dc_id = i32::try_from(rpc.value.ok_or(ExportError::InvalidRecord)?)
                         .map_err(|_| ExportError::InvalidRecord)?;
                     migrations += 1;
+                    continue;
+                }
+                Err(InvocationError::Rpc(rpc))
+                    if rpc.name == "AUTH_KEY_UNREGISTERED" && imported_dcs.insert(*dc_id) =>
+                {
+                    client.copy_auth_to_dc(*dc_id).await.map_err(error)?;
                     continue;
                 }
                 Err(failure) => return Err(error(failure)),
@@ -240,18 +247,27 @@ impl GrammersExportClient {
                 .min(EXPORT_CONCURRENCY);
             let next_chunk = std::sync::Arc::new(AtomicU64::new(1));
             let active_dc = std::sync::Arc::new(AtomicI32::new(dc_id));
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<(u64, Vec<u8>)>(EXPORT_CONCURRENCY * 2);
+            let window = std::sync::Arc::new(tokio::sync::Semaphore::new(EXPORT_CONCURRENCY * 2));
+            let (tx, mut rx) =
+                tokio::sync::mpsc::channel::<(u64, Vec<u8>, tokio::sync::OwnedSemaphorePermit)>(
+                    EXPORT_CONCURRENCY * 2,
+                );
             let mut set = tokio::task::JoinSet::new();
             for _ in 0..workers {
                 let client = self.client.clone();
                 let raw = raw.clone();
                 let next_chunk = std::sync::Arc::clone(&next_chunk);
                 let active_dc = std::sync::Arc::clone(&active_dc);
+                let window = std::sync::Arc::clone(&window);
                 let tx = tx.clone();
                 set.spawn(async move {
                     loop {
+                        let Ok(permit) = window.clone().acquire_owned().await else {
+                            return Ok::<(), FetchError>(());
+                        };
                         let idx = next_chunk.fetch_add(1, Ordering::AcqRel);
                         if idx >= total_chunks {
+                            drop(permit);
                             return Ok::<(), FetchError>(());
                         }
                         let offset = i64::try_from(
@@ -264,7 +280,7 @@ impl GrammersExportClient {
                             Self::fetch_chunk(&client, &raw, offset, chunk_size_i32, &mut local_dc)
                                 .await?;
                         active_dc.store(local_dc, Ordering::Release);
-                        if tx.send((idx, bytes)).await.is_err() {
+                        if tx.send((idx, bytes, permit)).await.is_err() {
                             return Ok(());
                         }
                     }
@@ -273,13 +289,31 @@ impl GrammersExportClient {
             drop(tx);
             let mut expected_idx = 1u64;
             let mut written = first_len;
-            let mut pending: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+            let mut pending: BTreeMap<u64, (Vec<u8>, tokio::sync::OwnedSemaphorePermit)> =
+                BTreeMap::new();
             while expected_idx < total_chunks {
-                let Some((idx, bytes)) = rx.recv().await else {
-                    break;
+                let item = tokio::select! {
+                    recv = rx.recv() => match recv {
+                        Some(item) => Some(item),
+                        None => break,
+                    },
+                    joined = set.join_next(), if !set.is_empty() => match joined {
+                        Some(Ok(Ok(()))) => None,
+                        Some(Ok(Err(err))) => {
+                            set.abort_all();
+                            return Err(err);
+                        }
+                        Some(Err(_)) => {
+                            set.abort_all();
+                            return Err(ExportError::InvalidRecord.into());
+                        }
+                        None => None,
+                    },
                 };
-                pending.insert(idx, bytes);
-                while let Some(chunk) = pending.remove(&expected_idx) {
+                if let Some((idx, bytes, permit)) = item {
+                    pending.insert(idx, (bytes, permit));
+                }
+                while let Some((chunk, _permit)) = pending.remove(&expected_idx) {
                     let received =
                         u64::try_from(chunk.len()).map_err(|_| ExportError::InvalidRecord)?;
                     let next = written

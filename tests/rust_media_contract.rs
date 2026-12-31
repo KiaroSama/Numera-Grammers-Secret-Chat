@@ -413,7 +413,7 @@ async fn only_file_message_carries_reference() {
 #[tokio::test]
 async fn reference_roundtrips_plain_data() {
     let (_, _, _, _, m) = sent("photo.jpg", None, Metadata::default()).await;
-    let reference = m.media_reference.unwrap();
+    let reference = m.media_reference.clone().unwrap();
     let restored = MediaReference::from_json(
         serde_json::from_str(&serde_json::to_string(&reference.to_json().unwrap()).unwrap())
             .unwrap(),
@@ -436,7 +436,7 @@ async fn saving_reference_writes_original_bytes() {
 #[tokio::test]
 async fn wrong_reference_fingerprint_writes_nothing() {
     let (_, b, world, _, m) = sent("photo.jpg", None, Metadata::default()).await;
-    let mut reference = m.media_reference.unwrap();
+    let mut reference = m.media_reference.clone().unwrap();
     let mut data = reference.to_json().unwrap();
     data["key_fingerprint"] = json!(data["key_fingerprint"].as_i64().unwrap() ^ 1);
     assert!(MediaReference::from_json(data).is_err());

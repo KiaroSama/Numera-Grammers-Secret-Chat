@@ -119,16 +119,16 @@ fn offset_description(seconds: i64) -> String {
 }
 
 pub fn format_file_size(size: i64) -> Result<String, String> {
-    let (divisor, unit) = match size {
-        1_048_576.. => (1_048_576, "MB"),
-        1024.. => (1024, "KB"),
-        _ => return Ok(format!("{size} B")),
-    };
-    let tenths = i128::from(size) * 10 / divisor;
-    Ok(format!("{}.{} {unit}", tenths / 10, tenths % 10))
+    if let Ok(unsigned) = u64::try_from(size) {
+        return Ok(crate::export::format::format_file_size(unsigned));
+    }
+    Ok(format!("{size} B"))
 }
 
 pub fn format_duration(seconds: i64) -> Result<String, String> {
+    if let Ok(unsigned) = u64::try_from(seconds) {
+        return Ok(crate::export::format::format_duration(unsigned));
+    }
     let (hours, minutes, seconds) = (
         seconds.div_euclid(3600),
         seconds.rem_euclid(3600) / 60,
@@ -142,6 +142,9 @@ pub fn format_duration(seconds: i64) -> Result<String, String> {
 }
 
 pub fn format_image_size_text(width: i64, height: i64) -> Result<String, String> {
+    if let (Ok(w), Ok(h)) = (u32::try_from(width), u32::try_from(height)) {
+        return Ok(crate::export::format::format_image_size_text(w, h));
+    }
     Ok(format!("{width}×{height}"))
 }
 

@@ -42,20 +42,25 @@ fn regular_file_or_missing(path: &Path) -> io::Result<bool> {
 }
 
 pub(crate) fn no_follow_options() -> OpenOptions {
-    let options = OpenOptions::new();
+    let mut options = OpenOptions::new();
     #[cfg(unix)]
-    let options = {
+    {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut options = options;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-        options
-    };
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     options
 }
 
 pub(crate) fn open_regular_read(path: &Path) -> io::Result<File> {
     let file = no_follow_options().read(true).open(path)?;
-    if !file.metadata()?.is_file() {
+    let ft = file.metadata()?.file_type();
+    if ft.is_symlink() || !ft.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     Ok(file)
@@ -113,10 +118,6 @@ pub(crate) fn lock_store(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-pub(crate) fn read_store(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    read_store_with(path, false, MAX_STORE_BYTES)
-}
-
 pub(crate) fn read_private_store(path: &Path) -> io::Result<Option<Vec<u8>>> {
     read_private_store_with_limit(path, MAX_STORE_BYTES)
 }
@@ -125,31 +126,23 @@ pub(crate) fn read_private_store_with_limit(
     path: &Path,
     limit: usize,
 ) -> io::Result<Option<Vec<u8>>> {
-    read_store_with(path, true, limit)
-}
-
-fn read_store_with(
-    path: &Path,
-    require_private: bool,
-    limit: usize,
-) -> io::Result<Option<Vec<u8>>> {
     if !regular_file_or_missing(path)? {
         return Ok(None);
     }
     let file = open_regular_read(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > limit as u64 {
+    if !metadata.is_file() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    if metadata.len() > limit as u64 {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     #[cfg(unix)]
-    if require_private {
+    {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o077 != 0 {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-    }
-    if !require_private {
-        restrict_permissions(&file)?;
     }
     let mut raw = Vec::new();
     file.take((limit as u64).saturating_add(1))
@@ -174,17 +167,13 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) struct ReplaceFailure {
-    pub(crate) error: io::Error,
     /// Replacement happened, but its durability could not be established.
     pub(crate) replaced: bool,
 }
 
 impl From<io::Error> for ReplaceFailure {
-    fn from(error: io::Error) -> Self {
-        Self {
-            error,
-            replaced: false,
-        }
+    fn from(_error: io::Error) -> Self {
+        Self { replaced: false }
     }
 }
 
@@ -257,10 +246,7 @@ fn replace_with(
     staged.path = None;
     checkpoint(CommitStage::AfterRename)
         .and_then(|_| sync_parent(path))
-        .map_err(|error| ReplaceFailure {
-            error,
-            replaced: true,
-        })
+        .map_err(|_| ReplaceFailure { replaced: true })
 }
 
 /// Atomically write `bytes` into `target` using a private sibling temp file and fsync.
@@ -283,7 +269,7 @@ pub(crate) fn atomic_write_temp(
     before_persist()?;
     temp.persist(&absolute)
         .map_err(|_| crate::error::Error::Storage)?;
-    sync_parent(parent).map_err(|_| crate::error::Error::Storage)?;
+    sync_parent(&absolute).map_err(|_| crate::error::Error::Storage)?;
     Ok(absolute)
 }
 
@@ -302,7 +288,7 @@ mod tests {
         fs::write(&target, b"unchanged").unwrap();
         symlink(&target, &path).unwrap();
         symlink(&target, dir.path().join("state.lock")).unwrap();
-        assert!(read_store(&path).is_err());
+        assert!(read_private_store(&path).is_err());
         assert!(open_regular_read(&path).is_err());
         assert!(lock_store(&path).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"unchanged");

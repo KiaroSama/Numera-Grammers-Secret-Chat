@@ -2,7 +2,7 @@
 // https://core.telegram.org/schema/end-to-end on 2026-09-19.
 //
 // The normative source under Constitution Principle II, and the input to
-// tools/generate_schema.py. Edited only by re-fetching.
+// `Numera-Grammers-Secret-Chat generate-schema`. Edited only by re-fetching.
 
 decryptedMessage#1f814f1f random_id:long random_bytes:bytes message:string media:DecryptedMessageMedia = DecryptedMessage;
 decryptedMessageService#aa48327d random_id:long random_bytes:bytes action:DecryptedMessageAction = DecryptedMessage;

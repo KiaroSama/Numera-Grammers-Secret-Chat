@@ -428,17 +428,17 @@ fn output_file_creates_folder_and_truncates() {
     assert_eq!(fs::read(&path).unwrap(), b"");
     output.write_block(b"ab").unwrap();
     output.write_block(b"c").unwrap();
-    output.close();
+    output.close().unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"abc");
     assert_eq!(output.size(), 3);
     fs::write(&path, b"abc stale tail").unwrap();
     output.write_block(b"d").unwrap();
-    output.close();
+    output.close().unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"abcd");
     assert_eq!(output.size(), 4);
     let mut fresh = OutputFile::new(folder.path().join("new/x.json"));
     fresh.write_block(b"1").unwrap();
-    fresh.close();
+    fresh.close().unwrap();
     assert_eq!(fs::read(folder.path().join("new/x.json")).unwrap(), b"1");
 }
 struct Recorder {

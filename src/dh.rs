@@ -59,10 +59,15 @@ impl DhConfig {
             }
             let monty = BoxedMontyParams::new(modulus);
             let mut good = cache.lock().map_err(|_| Error::DhParameters)?;
-            if good.len() >= 8 {
-                good.remove(0);
+            if !good
+                .iter()
+                .any(|(known_g, known, _)| *known_g == g && *known == bytes)
+            {
+                if good.len() >= 8 {
+                    good.remove(0);
+                }
+                good.push((g, bytes, monty.clone()));
             }
-            good.push((g, bytes, monty.clone()));
             monty
         };
         Ok(Self {
@@ -139,7 +144,12 @@ impl SecretExponent {
     }
 }
 pub fn verify_fingerprint(key: &SharedKey, claimed: i64) -> Result<()> {
-    if key.fingerprint() == claimed {
+    use subtle::ConstantTimeEq;
+    if bool::from(
+        key.fingerprint()
+            .to_le_bytes()
+            .ct_eq(&claimed.to_le_bytes()),
+    ) {
         Ok(())
     } else {
         Err(Error::Fingerprint)
@@ -199,7 +209,7 @@ pub(crate) fn fixed_power(
     base: &[u8],
     secret: &[u8],
     modulus: &[u8],
-) -> std::result::Result<[u8; 256], String> {
+) -> std::result::Result<Zeroizing<[u8; 256]>, String> {
     if modulus.len() != 256 || modulus[0] & 128 == 0 || base.len() > 256 {
         return Err("ValueError: DH parameters must fit the 2048-bit group".into());
     }
@@ -225,5 +235,5 @@ pub(crate) fn fixed_power(
     let params = crypto_bigint::modular::BoxedMontyParams::new(odd);
     let mut exponent = Zeroizing::new([0u8; 256]);
     exponent[256 - secret.len()..].copy_from_slice(secret);
-    Ok(*modexp_2048(decode(&padded_base)?, &exponent, &params))
+    Ok(modexp_2048(decode(&padded_base)?, &exponent, &params))
 }

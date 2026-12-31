@@ -89,8 +89,8 @@ impl HtmlPage {
             }
             Ok(())
         })();
-        self.file.close();
-        result
+        let close_result = self.file.close();
+        result.and(close_result)
     }
     pub fn push_header(&mut self, header: &str, path: &str) -> Result<String> {
         let mut result = self.push_div("page_header", "");

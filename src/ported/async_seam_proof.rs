@@ -1,5 +1,5 @@
 //! Legacy compatibility adapter preserved for parity tests.
-//! the source throws or raises: the caller gets an error there too. After changing a
+//! Errors mirror the legacy contract whenever an invalid input is passed.
 
 /// Port of `close_boundary` (`rust/adapters/async_seam_proof_adapter.py:27`).
 pub fn close_boundary(outcome: i64) -> Result<serde_json::Value, String> {

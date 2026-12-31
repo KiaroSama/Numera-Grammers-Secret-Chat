@@ -4,9 +4,8 @@
 //! A string naming an item does not establish signature or behavioral parity.
 //! Import real APIs from their modules and consult the current architecture guide.
 //!
-//! For new integrations, prefer the canonical `manager::*`, `storage::*`,
-//! `custody::CustodyStorage`, and `ingress::DurableIngress` stack over the
-//! compatibility `runtime_modes::*` and `storage_backend::*` wrappers.
+//! For new integrations, use the canonical `manager::*`, `storage::*`,
+//! `custody::CustodyStorage`, and `ingress::DurableIngress` stack.
 
 /// Whether an actual Rust item covers the named baseline capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,17 +51,17 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
         "SecretChatManager",
         "numera_grammers_secret_chat::manager::SecretChatManager",
         NativeItem,
-        "Caller-owned Rust manager. The persistent compatibility manager also remains available under runtime_modes.",
+        "Caller-owned Rust manager.",
     ),
     entry(
         "BoundedSecretChatManager",
-        "numera_grammers_secret_chat::runtime_modes::BoundedSecretChatManager",
+        "numera_grammers_secret_chat::manager::BoundedSecretChatManager",
         NativeItem,
-        "Bounded custody manager with owner-bound CustodyStore, capacity-preserving pause, sweeps, and explicit safe resume.",
+        "Bounded custody manager with owner-bound CustodyStorage, capacity-preserving pause, sweeps, and explicit safe resume.",
     ),
     entry(
         "EncryptedIngressStorage",
-        "numera_grammers_secret_chat::ingress::EncryptedIngressStore",
+        "numera_grammers_secret_chat::ingress::EncryptedIngressStorage",
         NativeItem,
         "AES-256-GCM encrypted ingress snapshot store with atomic replacement, empty-lockfile integrity, and stale-revision refusal.",
     ),
@@ -74,15 +73,15 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
     ),
     entry(
         "DurableIngress",
-        "numera_grammers_secret_chat::ingress::DurableIngressController",
+        "numera_grammers_secret_chat::ingress::DurableIngress",
         NativeItem,
         "Pre-acknowledgement capture, deduplication, contiguous applied cursor, bounded polling, and explicit durable acknowledgement.",
     ),
     entry(
         "StrongSecretChatManager",
-        "numera_grammers_secret_chat::runtime_modes::StrongSecretChatManager",
+        "numera_grammers_secret_chat::manager::StrongSecretChatManager",
         NativeItem,
-        "Strong-ingress manager coupling persistent chat checkpoints with DurableIngressController contiguous cursor settlement.",
+        "Strong-ingress manager coupling persistent chat checkpoints with DurableIngress contiguous cursor settlement.",
     ),
     entry(
         "IngressLimits",
@@ -122,7 +121,7 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
     ),
     entry(
         "TransientSecretChatManager",
-        "numera_grammers_secret_chat::runtime_modes::TransientSecretChatManager",
+        "numera_grammers_secret_chat::manager::TransientSecretChatManager",
         NativeItem,
         "RAM-only payload manager that permanently suspends active transient chats across restarts.",
     ),
@@ -146,9 +145,9 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
     ),
     entry(
         "ProtectedFileStorage",
-        "numera_grammers_secret_chat::storage_backend::ProtectedFileStorage",
+        "numera_grammers_secret_chat::custody::ProtectedFileStorage",
         NativeItem,
-        "Account-bound encrypted file storage with atomic compare-and-swap checkpoints and strict deserialization.",
+        "Account-bound protected file storage with atomic compare-and-swap checkpoints and strict deserialization.",
     ),
     entry(
         "SecretChat",
@@ -158,9 +157,9 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
     ),
     entry(
         "ChatSnapshot",
-        "numera_grammers_secret_chat::storage_backend::PersistedChatRecord",
+        "numera_grammers_secret_chat::chat::ChatSnapshot",
         NativeItem,
-        "Account-bound persisted chat checkpoint record with redacted Debug output and zeroized key material.",
+        "Account-bound chat status snapshot.",
     ),
     entry(
         "ChatState",
@@ -170,21 +169,21 @@ pub const PUBLIC_EXPORTS: &[PublicExportEntry] = &[
     ),
     entry(
         "StorageBackend",
-        "numera_grammers_secret_chat::storage_backend::SecretChatStore",
+        "numera_grammers_secret_chat::storage::Storage",
         NativeItem,
         "Transactional secret-chat storage trait with compare-and-swap checkpoints and transient suspension.",
     ),
     entry(
         "MemoryStorage",
-        "numera_grammers_secret_chat::storage_backend::MemoryStorage",
+        "numera_grammers_secret_chat::storage::MemoryStorage",
         NativeItem,
-        "In-memory account-bound SecretChatStore implementation.",
+        "In-memory account-bound Storage implementation.",
     ),
     entry(
         "FileStorage",
-        "numera_grammers_secret_chat::storage_backend::FileStorage",
+        "numera_grammers_secret_chat::storage::EncryptedFileStorage",
         NativeItem,
-        "Encrypted atomic file-backed SecretChatStore with empty-lockfile guard and duplicate-key rejection.",
+        "Encrypted atomic file-backed Storage with empty-lockfile guard and duplicate-key rejection.",
     ),
     entry(
         "MEDIA_KINDS",

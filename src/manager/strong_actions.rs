@@ -533,12 +533,14 @@ impl<T: Transport> StrongSecretChatManager<T> {
     /// ingress rows so healthy chats on the same account can proceed.
     pub fn retire_paused_chat_ingress(&self, chat_id: i32) -> Result<usize> {
         self.ready()?;
-        let retired = self
-            .inner
-            .ingress
-            .retire_paused_chat_ingress_atomic(chat_id)?;
-        self.inner.manager.protocol(|p| p.reload_from_storage())?;
-        Ok(retired)
+        self.inner.manager.protocol(|p| {
+            let retired = self
+                .inner
+                .ingress
+                .retire_paused_chat_ingress_atomic(chat_id)?;
+            p.reload_from_storage()?;
+            Ok(retired)
+        })
     }
     /// Keep automatic plaintext saving disabled for strong ingress.
     pub async fn stop_auto_save_secret_chats(&self) -> Result<()> {

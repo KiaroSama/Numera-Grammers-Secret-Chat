@@ -13,7 +13,7 @@ async fn lost_resend(late_first: bool) {
     let seen = Arc::clone(&got);
     a.on("MessageReceived", "collect", move |event| {
         if let Event::MessageReceived(message) = event {
-            seen.lock().unwrap().push(message.text);
+            seen.lock().unwrap().push(message.text.clone());
         }
         Ok(())
     })
@@ -91,7 +91,7 @@ async fn concurrent_incoming_updates_deliver_in_sequence_order() {
     let seen = Arc::clone(&got);
     b.on("MessageReceived", "collect", move |event| {
         if let Event::MessageReceived(message) = event {
-            seen.lock().unwrap().push(message.text);
+            seen.lock().unwrap().push(message.text.clone());
         }
         Ok(())
     })

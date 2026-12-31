@@ -89,7 +89,9 @@ fn official_client_frames_replay_offline() {
 #[test]
 #[allow(unexpected_cfgs)]
 fn ci_aes_backend_matches_declared_leg() {
-    if let Ok(expected) = std::env::var("TSC_RUST_AES_BACKEND") {
+    if let Ok(expected) = std::env::var("TSC_RUST_AES_BACKEND")
+        && !expected.is_empty()
+    {
         assert!(["soft", "default"].contains(&expected.as_str()));
         assert_eq!(
             cfg!(aes_backend = "soft"),

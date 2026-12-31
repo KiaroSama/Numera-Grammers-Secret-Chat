@@ -6,15 +6,13 @@ use std::{
 
 use numera_grammers_secret_chat::{
     autosave::{AutoSaveStore, SavedSecretMessage},
-    custody::{CustodyBackend, CustodyMode, CustodyRecord, StoreCustodyLimits},
     errors::SecretChatError,
     export_archive::{ExportFormat, ExportMediaFilter, ExportOptions},
     manager::{BoxFuture, SecretTransport},
     media::{ForwardMediaReference, MediaMetadata, SecretMediaKind},
     orchestration::{
-        AutoSaveSubscription, BoundedCustodySettlement, MediaBudgets, MediaOrchestrator,
-        RichArchiveRecord, RichTextEntity, ServiceArchiveEvent, export_rich_saved_chat,
-        render_rich_html,
+        AutoSaveSubscription, MediaBudgets, MediaOrchestrator, RichArchiveRecord, RichTextEntity,
+        ServiceArchiveEvent, export_rich_saved_chat, render_rich_html,
     },
     transport::{
         DhConfigData, EncryptedChatWire, EncryptedFileRef, EncryptedFileUpload,
@@ -353,59 +351,6 @@ fn failed_rich_export_does_not_publish_or_leave_staging() {
     assert!(export_rich_saved_chat(&[invalid_ttl], &opts).is_err());
     assert!(export_rich_saved_chat(&[duplicate.clone(), duplicate], &opts).is_err());
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
-}
-
-#[test]
-#[rustfmt::skip]
-fn custody_pause_preserves_obligations_until_consumer_settles_them() {
-    let limits = StoreCustodyLimits { max_retained_messages: 2, max_stored_bytes: 5 };
-    let mut custody = BoundedCustodySettlement::new(limits).unwrap();
-    custody.record_obligation(CHAT, 7, vec![7; 2]).unwrap();
-    custody.record_obligation(CHAT, 1, vec![1; 3]).unwrap();
-    custody.record_obligation(CHAT, 1, vec![1; 3]).unwrap();
-    assert!(custody.record_obligation(CHAT, 1, vec![2; 3]).is_err());
-    assert!(custody.record_obligation(CHAT, 9, vec![9]).is_err());
-    let status = custody.settlement_status(CHAT);
-    assert!(status.paused);
-    assert!(status.pause_reason.is_some());
-    assert_eq!((status.unsettled_count, status.unsettled_bytes), (2, 5));
-    assert_eq!(custody.poll_unsettled(CHAT, 0, 1).unwrap()[0].sequence_id, 1);
-    let second = custody.poll_unsettled(CHAT, 1, 1).unwrap();
-    assert_eq!((second[0].sequence_id, second[0].payload_bytes), (7, 2));
-    assert_eq!(custody.poll_unsettled(CHAT, 1, 1).unwrap(), second);
-    assert!(custody.poll_unsettled(CHAT, 0, 0).is_err());
-    assert!(custody.poll_unsettled(CHAT, 0, 101).is_err());
-    assert!(custody.resume_if_under_limits(CHAT).is_err());
-    assert!(custody.settle_delivery(CHAT, 1).unwrap());
-    assert!(!custody.settle_delivery(CHAT, 1).unwrap());
-    custody.resume_if_under_limits(CHAT).unwrap();
-    assert!(!custody.settlement_status(CHAT).paused);
-    assert_eq!(custody.settlement_status(CHAT).unsettled_bytes, 2);
-    custody.record_obligation(CHAT, 9, vec![9; 3]).unwrap();
-}
-
-#[test]
-fn manager_missed_ingress_cannot_be_reversed_by_clearing_local_obligations() {
-    let limits = StoreCustodyLimits::default();
-    let mut custody = BoundedCustodySettlement::new(limits).unwrap();
-    custody.record_obligation(CHAT, 1, vec![1]).unwrap();
-    let mut manager_status = CustodyRecord::new(
-        i64::from(CHAT),
-        "test",
-        CustodyMode::Bounded,
-        CustodyBackend::EncryptedFile,
-        limits,
-    );
-    manager_status.pause("required ingress was missed while custody was paused");
-    custody.observe_manager_status(&manager_status).unwrap();
-    assert!(custody.settlement_status(CHAT).paused);
-    assert!(custody.record_obligation(CHAT, 2, vec![2]).is_err());
-    assert!(custody.settle_delivery(CHAT, 1).unwrap());
-    manager_status.resume();
-    custody.observe_manager_status(&manager_status).unwrap();
-    assert!(custody.resume_if_under_limits(CHAT).is_err());
-    assert!(custody.settlement_status(CHAT).paused);
-    custody.record_obligation(CHAT + 1, 1, vec![1]).unwrap();
 }
 
 #[tokio::test]

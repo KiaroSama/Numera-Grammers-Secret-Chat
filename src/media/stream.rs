@@ -127,6 +127,9 @@ impl<R: Read> CipherReader<R> {
         if whole > 0 {
             self.cipher.encrypt_in_place(&mut self.ready[..whole]);
         }
+        if whole < self.ready.len() {
+            self.ready[whole..].zeroize();
+        }
         self.ready_len = whole;
         Ok(())
     }
@@ -225,8 +228,8 @@ impl<R: Read + Send + Unpin + 'static> AsyncRead for EncryptingReader<R> {
             let Some(state) = this.state.as_mut() else {
                 return Poll::Ready(Err(io::Error::other("encrypted source is unavailable")));
             };
-            if state.offset < state.ready.len() || (state.left == 0 && state.padding.is_none()) {
-                let count = buffer.remaining().min(state.ready.len() - state.offset);
+            if state.offset < state.ready_len || (state.left == 0 && state.padding.is_none()) {
+                let count = buffer.remaining().min(state.ready_len - state.offset);
                 buffer.put_slice(&state.ready[state.offset..state.offset + count]);
                 state.offset += count;
                 return Poll::Ready(Ok(()));

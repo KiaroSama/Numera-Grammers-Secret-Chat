@@ -28,7 +28,8 @@ pub use config::note_transfer_progress;
 pub(crate) use config::scope_transfer;
 pub(crate) use config::{
     TransferLimiters, capture_transfer_scope, current_transfer_config,
-    current_upload_part_semaphore, scope_captured, scope_transfer_with_limiters,
+    current_upload_part_semaphore, note_upload_progress, scope_captured,
+    scope_transfer_with_limiters, scope_waiters,
 };
 pub use dimensions::*;
 pub(crate) use download::fetch_chunk_with_retry;

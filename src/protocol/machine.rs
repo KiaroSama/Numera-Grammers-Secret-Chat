@@ -419,6 +419,9 @@ impl<S: Storage> Protocol<S> {
             enums::DecryptedMessage::ServiceLegacyaa48327d(service) => Some(&service.action),
             _ => None,
         };
+        if action.is_some() && file.is_some() {
+            return Err(Error::InnerMessageRejected);
+        }
         let cutover = crate::rekey::received_key_cutover(chat, raw, fingerprint, action)?;
         self.ingress_chat_transaction(id, crate::ingress::application::Kind::Message, |chat| {
             crate::rekey::fill_gap_provenance(chat)?;
@@ -441,6 +444,9 @@ impl<S: Storage> Protocol<S> {
             if let Some(action) = action
                 && let enums::DecryptedMessageAction::Resend(span) = action
             {
+                if span.start_seq_no < wrapper.in_seq_no {
+                    return Err(Error::Sequence);
+                }
                 answers = sequence::answer_resend(chat, span.start_seq_no, span.end_seq_no)?;
                 *action = enums::DecryptedMessageAction::Noop;
             }

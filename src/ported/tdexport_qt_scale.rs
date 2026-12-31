@@ -1,5 +1,5 @@
 //! Legacy compatibility adapter preserved for parity tests.
-//! the source throws or raises: the caller gets an error there too. After changing a
+//! Errors mirror the legacy contract whenever an invalid input is passed.
 
 use crate::export::qt_scale as desktop;
 use serde_json::{Value, json};
@@ -185,7 +185,26 @@ pub fn smooth_scale(pixels: Image, width: i64, height: i64) -> Result<Image, Str
 }
 
 fn scale_legacy(pixels: Image, width: i64, height: i64) -> Result<Image, String> {
+    const MAX_LEGACY_SAMPLES: u128 = 16 * 1024 * 1024;
     let (source_w, source_h) = (pixels[0].len() as i64, pixels.len() as i64);
+    let channels = pixels[0][0].len().max(1) as u128;
+    let src_samples = (source_w.max(0) as u128)
+        .saturating_mul(source_h.max(0) as u128)
+        .saturating_mul(channels);
+    let dst_samples = (width.max(0) as u128)
+        .saturating_mul(height.max(0) as u128)
+        .saturating_mul(channels);
+    let mid_samples = (width.max(0) as u128)
+        .saturating_mul(source_h.max(0) as u128)
+        .saturating_mul(channels)
+        .max(
+            (source_w.max(0) as u128)
+                .saturating_mul(height.max(0) as u128)
+                .saturating_mul(channels),
+        );
+    if src_samples.max(dst_samples).max(mid_samples) > MAX_LEGACY_SAMPLES {
+        return Err("ValueError: scale buffer exceeds the supported bound".into());
+    }
     let (x, y) = (width >= source_w, height >= source_h);
     let xt = taps(source_w, width, x)?;
     let yt = taps(source_h, height, y)?;

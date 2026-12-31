@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::Zeroize;
 
 use crate::errors::SecretChatError;
 use crate::ported::rekey::{ExchangeRole, RuntimeRekey};
@@ -31,7 +31,7 @@ pub enum PersistedExchangeRole {
 }
 
 /// Flat checkpoint used by the legacy JSON format and typed checkpoint conversions.
-#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Serialize, Deserialize, Zeroize)]
 #[serde(deny_unknown_fields)]
 pub struct PersistedProtocolState {
     #[zeroize(skip)]
@@ -73,6 +73,16 @@ pub struct PersistedProtocolState {
     pub resend_due: Option<(i64, i64)>,
     #[zeroize(skip)]
     pub resend_request: Option<(i64, i64)>,
+}
+
+impl Drop for PersistedProtocolState {
+    fn drop(&mut self) {
+        self.zeroize();
+        for frame in &mut self.pending_frames {
+            super::typed_state::zeroize_json(frame);
+        }
+        self.pending_frames.clear();
+    }
 }
 
 fn slot_to_vec(slot: &Option<KeySlot>) -> Option<Vec<u8>> {

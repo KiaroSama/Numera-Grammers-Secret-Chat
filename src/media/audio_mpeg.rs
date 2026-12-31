@@ -18,7 +18,11 @@ impl MpegHeader {
         if self.layer == 1 {
             ((12 * self.bitrate_bps / self.sample_rate) + self.padding) as usize * 4
         } else {
-            let coef = if self.version == 1 { 144 } else { 72 };
+            let coef = if self.version == 1 || self.layer == 2 {
+                144
+            } else {
+                72
+            };
             ((coef * self.bitrate_bps / self.sample_rate) + self.padding) as usize
         }
     }

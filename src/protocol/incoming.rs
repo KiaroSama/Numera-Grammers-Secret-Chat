@@ -183,6 +183,10 @@ impl SecretChat {
         let mut announced = self.negotiated_layer.max(i64::from(header.layer));
         let immediate = match action {
             Some(Action::NotifyLayer(layer)) => {
+                if layer.layer < 0 {
+                    self.close();
+                    return Err(rejected("negative peer layer announcement"));
+                }
                 announced = announced.max(i64::from(layer.layer));
                 None
             }

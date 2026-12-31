@@ -318,10 +318,9 @@ fn exports_paginated_html_json_assets_and_only_permitted_media() {
     fs::write(media_root.join("small file.bin"), b"small").unwrap();
     fs::write(media_root.join("oversized.bin"), b"longer than the limit").unwrap();
     let mut messages: Vec<_> = (0..7).map(message).collect();
-    messages.push(SavedSecretMessage {
-        chat_id: 11,
-        ..message(2)
-    });
+    let mut other = message(2);
+    other.chat_id = 11;
+    messages.push(other);
     messages[1].text =
         "<script>alert(1)</script> https://example.org/?q=a&b=c javascript:alert(2)".into();
     messages[2].media = Some(attachment("small file.bin", 5));

@@ -230,7 +230,10 @@ fn transform(
     let mut remaining = plaintext_size;
     let mut encryptor = encrypt.then(|| IgeEncryptor::new(&key.key, &key.iv));
     let mut decryptor = (!encrypt).then(|| IgeDecryptor::new(&key.key, &key.iv));
-    let mut buffer = Zeroizing::new(vec![0; CHUNK.min(padded_size(remaining)? as usize)]);
+    let mut buffer = Zeroizing::new(vec![
+        0;
+        (padded_size(remaining)?).min(CHUNK as u64) as usize
+    ]);
     while remaining != 0 {
         let count = remaining.min(CHUNK as u64) as usize;
         let aligned = count.div_ceil(BLOCK) * BLOCK;
@@ -433,6 +436,38 @@ pub(crate) fn is_bidi_or_del(ch: char) -> bool {
     )
 }
 
+pub(crate) fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "CONIN$"
+            | "CONOUT$"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) || matches!(stem, "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³")
+}
+
 pub(crate) fn write_media_atomic(
     dest_dir: &Path,
     name: &str,
@@ -452,6 +487,21 @@ fn publish_media_with(
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
     let temporary = dest_dir.join(format!(".media-{}.tmp", hex::encode(random)));
+    struct TempGuard<'a> {
+        path: &'a Path,
+        armed: bool,
+    }
+    impl Drop for TempGuard<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = fs::remove_file(self.path);
+            }
+        }
+    }
+    let mut temp_guard = TempGuard {
+        path: &temporary,
+        armed: true,
+    };
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -504,6 +554,7 @@ fn publish_media_with(
     });
     drop(file);
     let cleanup = fs::remove_file(&temporary);
+    temp_guard.armed = false;
     let path = result?;
     cleanup?;
     sync_parent(&path)?;

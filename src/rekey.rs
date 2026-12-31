@@ -10,6 +10,8 @@ use crate::{
     protocol::{Effects, prepare_action},
     types,
 };
+use subtle::ConstantTimeEq;
+
 pub(crate) use provenance::{
     check_buffered_key, fill_gap_provenance, received_key_cutover, validate_provenance,
 };
@@ -38,6 +40,7 @@ pub fn may_abort(chat: &Chat) -> bool {
 /// Select only held key material by the authenticated frame fingerprint. A pending
 /// accepted key can receive the first new-key packet when CommitKey was lost.
 pub fn select_key(chat: &Chat, fingerprint: i64) -> Option<&SharedKey> {
+    let target = fingerprint.to_le_bytes();
     let pending = match &chat.exchange {
         Some(Exchange::Accepted { key, .. }) => Some(key),
         _ => None,
@@ -45,7 +48,7 @@ pub fn select_key(chat: &Chat, fingerprint: i64) -> Option<&SharedKey> {
     [chat.key.as_ref(), pending, chat.previous_key.as_ref()]
         .into_iter()
         .flatten()
-        .find(|key| key.fingerprint() == fingerprint)
+        .find(|key| bool::from(key.fingerprint().to_le_bytes().ct_eq(&target)))
 }
 pub fn should_rekey(chat: &Chat, now: u64) -> bool {
     chat.state == ChatState::Ready
@@ -107,8 +110,11 @@ pub fn adopt_new_key(chat: &mut Chat, key: SharedKey, now: u64) -> Result<()> {
     Ok(())
 }
 pub fn observe_key(chat: &mut Chat, fingerprint: i64, now: u64) -> Result<bool> {
+    let target = fingerprint.to_le_bytes();
     let pending = match &chat.exchange {
-        Some(Exchange::Accepted { key, .. }) if key.fingerprint() == fingerprint => {
+        Some(Exchange::Accepted { key, .. })
+            if bool::from(key.fingerprint().to_le_bytes().ct_eq(&target)) =>
+        {
             Some(key.clone())
         }
         _ => None,
@@ -121,7 +127,7 @@ pub fn observe_key(chat: &mut Chat, fingerprint: i64, now: u64) -> Result<bool> 
         && chat
             .key
             .as_ref()
-            .is_some_and(|k| k.fingerprint() == fingerprint)
+            .is_some_and(|k| bool::from(k.fingerprint().to_le_bytes().ct_eq(&target)))
     {
         chat.new_key_confirmed = true;
     }
@@ -133,7 +139,17 @@ pub fn retire_if_settled(chat: &mut Chat) {
         .map_or(chat.gaps.is_empty() && chat.gap_end.is_none(), |cutover| {
             chat.in_seq_no >= cutover
         });
-    if chat.previous_key.is_some() && chat.new_key_confirmed && preceding_gaps_filled {
+    let previous_in_outbox = chat.previous_key.as_ref().is_some_and(|prev| {
+        let fp = prev.fingerprint().to_le_bytes();
+        chat.outbox
+            .values()
+            .any(|row| row.frame.get(..8).is_some_and(|h| bool::from(h.ct_eq(&fp))))
+    });
+    if chat.previous_key.is_some()
+        && chat.new_key_confirmed
+        && preceding_gaps_filled
+        && !previous_in_outbox
+    {
         chat.previous_key = None;
         chat.incoming_key_cutover = None;
         chat.accepted_exchange = None;

@@ -36,6 +36,16 @@ pub(super) fn is_secret_update(update: &tl::enums::Update) -> bool {
     )
 }
 
+pub(super) fn is_manager_dispatched_update(update: &tl::enums::Update) -> bool {
+    matches!(
+        update,
+        tl::enums::Update::Encryption(_)
+            | tl::enums::Update::NewEncryptedMessage(_)
+            | tl::enums::Update::EncryptedMessagesRead(_)
+            | tl::enums::Update::EncryptedChatTyping(_)
+    )
+}
+
 pub(super) fn has_secret_updates(output: &UpdateAndPeers) -> bool {
     output.0.iter().any(|(update, _)| is_secret_update(update))
 }
@@ -156,6 +166,8 @@ pub struct IngressBatch {
     pub created_ms: u64,
     #[serde(default)]
     pub compacted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_output_hash: Option<[u8; 32]>,
     #[serde(skip)]
     validated_output_len: Option<usize>,
 }
@@ -605,7 +617,10 @@ impl Ledger {
             .position(|batch| batch.identity == identity)
         {
             let batch = &self.batches[index];
-            if output.0.is_empty() || batch.output.as_bytes() == encoded {
+            let matches_original = batch.output.as_bytes() == encoded
+                || (batch.compacted
+                    && batch.original_output_hash == Some(Sha256::digest(&encoded).into()));
+            if output.0.is_empty() || matches_original {
                 self.receipt_frontier = Some(next.session_state().qts);
                 self.checkpoint = Some(SecretRecord::new(after.to_vec()));
                 return Ok(CaptureOutcome::Batch(batch.id));
@@ -644,6 +659,7 @@ impl Ledger {
             created_ms: original_age
                 .map_or_else(|| input.map_or_else(now, |row| Ok(row.created_ms)), Ok)?,
             compacted: false,
+            original_output_hash: None,
             validated_output_len: Some(output.0.len()),
         });
         self.receipt_frontier = Some(next.session_state().qts);

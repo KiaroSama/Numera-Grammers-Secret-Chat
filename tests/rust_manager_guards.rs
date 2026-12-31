@@ -110,7 +110,7 @@ async fn peer_delete_and_flush_update_runtime_history_in_order() {
         b.read_history(id, 10)
             .unwrap()
             .into_iter()
-            .map(|message| message.text)
+            .map(|message| message.text.clone())
             .collect::<Vec<_>>(),
         vec!["one", "two"]
     );
@@ -120,7 +120,7 @@ async fn peer_delete_and_flush_update_runtime_history_in_order() {
         b.read_history(id, 10)
             .unwrap()
             .into_iter()
-            .map(|message| message.text)
+            .map(|message| message.text.clone())
             .collect::<Vec<_>>(),
         vec!["two"]
     );

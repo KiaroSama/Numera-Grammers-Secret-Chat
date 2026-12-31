@@ -110,7 +110,7 @@ async fn malformed_runtime_mailbox_head_is_dropped_before_valid_delivery() {
     let seen = Arc::clone(&got);
     a.on("MessageReceived", "collect", move |event| {
         if let Event::MessageReceived(message) = event {
-            seen.lock().unwrap().push(message.text);
+            seen.lock().unwrap().push(message.text.clone());
         }
         Ok(())
     })
@@ -257,7 +257,7 @@ async fn committed_mailbox(retry_down: bool) {
     recovered
         .on("MessageReceived", "collect", move |event| {
             if let Event::MessageReceived(message) = event {
-                seen.lock().unwrap().push(message.text);
+                seen.lock().unwrap().push(message.text.clone());
             }
             Ok(())
         })

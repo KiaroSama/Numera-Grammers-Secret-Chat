@@ -63,6 +63,29 @@ pub(super) fn copy_media(
         .canonicalize()
         .map_err(|_| parameter("could not open saved media root"))?;
     let requested = root.join(rel);
+    // Reject symlinked components cross-platform before opening the target.
+    {
+        let mut cur = root.clone();
+        for comp in std::path::Path::new(rel).components() {
+            match comp {
+                std::path::Component::Normal(part) => {
+                    cur.push(part);
+                    match fs::symlink_metadata(&cur) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            return Err(parameter("saved media path must not follow symlinks"));
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            return Ok(Attachment::Skipped(FILE_UNAVAILABLE));
+                        }
+                        Err(_) => return Err(parameter("could not resolve saved media path")),
+                    }
+                }
+                std::path::Component::CurDir => {}
+                _ => return Err(parameter("saved media path escapes its root")),
+            }
+        }
+    }
     let source = match requested.canonicalize() {
         Ok(path) if path.starts_with(&root) => path,
         Ok(_) => return Err(parameter("saved media path escapes its root")),
@@ -70,12 +93,6 @@ pub(super) fn copy_media(
             return Ok(Attachment::Skipped(FILE_UNAVAILABLE));
         }
         Err(_) => return Err(parameter("could not resolve saved media path")),
-    };
-    #[cfg(unix)]
-    let source = if source == requested {
-        source
-    } else {
-        return Err(parameter("saved media path must not follow symlinks"));
     };
     let input =
         open_regular_read(&source).map_err(|_| parameter("could not open saved media file"))?;

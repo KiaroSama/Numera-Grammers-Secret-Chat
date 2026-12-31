@@ -499,6 +499,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Strin
     let mut have_directory = false;
     let mut manifest = None;
     let mut count = LEGS.len();
+    let mut have_count = false;
     let mut supplied = false;
     let mut current = true;
     let mut sync_list: Option<PathBuf> = None;
@@ -512,12 +513,12 @@ pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Strin
                     CliError::Usage("--current-manifest requires a path".into())
                 })?));
             }
-            "--check-manifest-sync" if !supplied => {
+            "--check-manifest-sync" if sync_list.is_none() => {
                 sync_list = Some(PathBuf::from(args.next().ok_or_else(|| {
                     CliError::Usage("--check-manifest-sync requires a path (or - for stdin)".into())
                 })?));
             }
-            "--os" if sync_list.is_some() && os_family.is_none() => {
+            "--os" if os_family.is_none() => {
                 let value = args
                     .next()
                     .and_then(|v| v.into_string().ok())
@@ -539,7 +540,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Strin
                 let text = fs::read_to_string(path)
                     .map_err(|_| CliError::Runtime("Doctest log could not be read".into()))?;
                 check_doctests(&text).map_err(|msg| CliError::Runtime(msg.to_owned()))?;
-                return Ok("All four documentation modules passed a doctest".into());
+                return Ok("All three documentation modules passed a doctest".into());
             }
             "--coverage" if !supplied => {
                 let path = args
@@ -557,25 +558,23 @@ pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Strin
                 })?;
                 return check_coverage(&bytes, &root).map_err(CliError::Runtime);
             }
-            "--manifest" if manifest.is_none() && sync_list.is_none() => {
+            "--manifest" if manifest.is_none() => {
                 current = false;
                 manifest =
                     Some(PathBuf::from(args.next().ok_or_else(|| {
                         CliError::Usage("--manifest requires a path".into())
                     })?));
             }
-            "--expect-legs" if sync_list.is_none() => {
+            "--expect-legs" if !have_count => {
                 count = args
                     .next()
                     .ok_or_else(|| CliError::Usage("--expect-legs requires a count".into()))?
                     .to_str()
                     .and_then(|value| value.parse().ok())
-                    .ok_or_else(|| CliError::Usage("invalid expected leg count".into()))?
+                    .ok_or_else(|| CliError::Usage("invalid expected leg count".into()))?;
+                have_count = true;
             }
-            _ if sync_list.is_none()
-                && !arg.as_encoded_bytes().starts_with(b"-")
-                && !have_directory =>
-            {
+            _ if !arg.as_encoded_bytes().starts_with(b"-") && !have_directory => {
                 directory = arg.into();
                 have_directory = true;
             }
@@ -584,6 +583,12 @@ pub(super) fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Strin
             }
         }
         supplied = true;
+    }
+    if sync_list.is_some() && (have_directory || have_count || !current) {
+        return Err(CliError::Usage(USAGE.into()));
+    }
+    if sync_list.is_none() && (os_family.is_some() || !have_directory) {
+        return Err(CliError::Usage(USAGE.into()));
     }
     let manifest_text = if let Some(path) = manifest {
         fs::read_to_string(path)

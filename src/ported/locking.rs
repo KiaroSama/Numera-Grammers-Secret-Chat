@@ -1,5 +1,5 @@
 //! Legacy compatibility adapter preserved for parity tests.
-//! the source throws or raises: the caller gets an error there too. After changing a
+//! Errors mirror the legacy contract whenever an invalid input is passed.
 
 /// Port of `check` (`rust/adapters/locking_adapter.py:11`).
 pub fn check(

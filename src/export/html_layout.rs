@@ -33,7 +33,9 @@ pub fn layout_media_group_geometry(sizes: &[Size], w: i64, mw: i64, sp: i64) -> 
     let h = w;
     let (wf, hf, sf) = (w as f64, h as f64, sp as f64);
     if n == 1 {
-        return Ok(vec![(0, 0, w, sizes[0].1 * w / sizes[0].0)]);
+        let height = (i128::from(sizes[0].1) * i128::from(w) / i128::from(sizes[0].0))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        return Ok(vec![(0, 0, w, height)]);
     }
     if n >= 5 || r.iter().any(|r| *r > 2.0) {
         return complex(&r, avg, w, mw, sp);
@@ -215,18 +217,17 @@ pub fn united(first: Option<Rect>, second: Rect) -> Rect {
     if second.2 == 0 && second.3 == 0 {
         return first;
     }
-    let span = |start: i64, length: i64| {
-        let end = start + length - 1;
-        if end - start + 1 < 0 {
-            (end, start)
-        } else {
-            (start, end)
-        }
+    let span = |start: i64, length: i64| -> (i128, i128) {
+        let s = i128::from(start);
+        let l = i128::from(length);
+        let end = s + l - 1;
+        if end - s + 1 < 0 { (end, s) } else { (s, end) }
     };
     let (l1, r1) = span(first.0, first.2);
     let (l2, r2) = span(second.0, second.2);
     let (t1, b1) = span(first.1, first.3);
     let (t2, b2) = span(second.1, second.3);
     let (l, r, t, b) = (l1.min(l2), r1.max(r2), t1.min(t2), b1.max(b2));
-    (l, t, r - l + 1, b - t + 1)
+    let clamp = |v: i128| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+    (clamp(l), clamp(t), clamp(r - l + 1), clamp(b - t + 1))
 }

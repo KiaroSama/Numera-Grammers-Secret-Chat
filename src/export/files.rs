@@ -27,39 +27,14 @@ pub fn file_name_from_user_string(name: &str) -> String {
     if lower.ends_with(".lnk") || lower.ends_with(".scf") {
         result.push_str(".download");
     }
-    let upper = result.to_ascii_uppercase();
-    let reserved = matches!(
-        upper.split('.').next().unwrap_or(""),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    );
+    let reserved = crate::media::is_windows_reserved_name(&result);
     if reserved {
         result.insert(0, '_');
     }
     result
 }
 pub fn prepare_relative_path(folder: &Path, suggested: &str) -> String {
-    if !folder.join(suggested).exists() {
+    if folder.join(suggested).symlink_metadata().is_err() {
         return suggested.into();
     }
     let (base, extension) = suggested.find('.').map_or((suggested, ""), |position| {
@@ -68,7 +43,7 @@ pub fn prepare_relative_path(folder: &Path, suggested: &str) -> String {
     let mut attempt = 1u64;
     loop {
         let result = format!("{base} ({attempt}){extension}");
-        if !folder.join(&result).exists() {
+        if folder.join(&result).symlink_metadata().is_err() {
             return result;
         }
         attempt += 1;
@@ -95,12 +70,12 @@ impl PathAllocator {
             loop {
                 let result = format!("{base} ({attempt}){extension}");
                 *attempt = attempt.saturating_add(1);
-                if !folder.join(&result).exists() {
+                if folder.join(&result).symlink_metadata().is_err() {
                     return result;
                 }
             }
         }
-        if !folder.join(suggested).exists() {
+        if folder.join(suggested).symlink_metadata().is_err() {
             self.next_attempt.insert(key, 1);
             return suggested.into();
         }
@@ -111,7 +86,7 @@ impl PathAllocator {
         loop {
             let result = format!("{base} ({attempt}){extension}");
             attempt = attempt.saturating_add(1);
-            if !folder.join(&result).exists() {
+            if folder.join(&result).symlink_metadata().is_err() {
                 self.next_attempt.insert(key, attempt);
                 return result;
             }
@@ -162,7 +137,7 @@ pub fn normalize_path(
             format!("{base} ({index})")
         };
         let path = folder.join(name);
-        if !path.exists() && path.symlink_metadata().is_err() {
+        if path.symlink_metadata().is_err() {
             return Ok(path);
         }
         index += 1;

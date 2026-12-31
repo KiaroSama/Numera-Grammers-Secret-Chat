@@ -202,7 +202,13 @@ pub fn serialize_text(
         let extra = match kind {
             10 => Some(("language", escape(add.as_bytes()))),
             11 => Some(("href", escape(add.as_bytes()))),
-            12 => Some(("user_id", add.into_bytes())),
+            12 => {
+                let parsed = add
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| "ValueError: user_id must be an integer".to_owned())?;
+                Some(("user_id", parsed.to_string().into_bytes()))
+            }
             17 => Some((
                 "collapsed",
                 if add.is_empty() {

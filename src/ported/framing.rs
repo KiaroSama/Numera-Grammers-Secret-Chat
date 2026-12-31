@@ -1,5 +1,5 @@
 //! Legacy compatibility adapter preserved for parity tests.
-//! the source throws or raises: the caller gets an error there too. After changing a
+//! Errors mirror the legacy contract whenever an invalid input is passed.
 
 // Import only the verified core; linking both PyO3 bridges would duplicate PyInit__native.
 use super::schema_secret_tl as schema_core;

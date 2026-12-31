@@ -222,7 +222,7 @@ impl ExportWriter for JsonWriter {
         self.output
             .as_mut()
             .ok_or(ExportError::WriterState)?
-            .close();
+            .close()?;
         self.finished = true;
         Ok(())
     }

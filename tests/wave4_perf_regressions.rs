@@ -1,4 +1,3 @@
-#![allow(deprecated)]
 #![allow(clippy::unwrap_used)]
 //! Regression tests for Wave 4 performance optimizations (Plans 088-092).
 
@@ -9,7 +8,6 @@ use numera_grammers_secret_chat::export::files::PathAllocator;
 use numera_grammers_secret_chat::export::output_file::OutputFile;
 use numera_grammers_secret_chat::files::{FileKey, encrypt_file, save_file};
 use numera_grammers_secret_chat::ogg::{sniff_voice_metadata, sniff_voice_metadata_reader};
-use numera_grammers_secret_chat::storage_backend::PersistedOutboxEntry;
 use serde_json::json;
 use std::fs;
 use std::io::{Cursor, Seek};
@@ -40,7 +38,7 @@ fn output_file_bufwriter_flushes_on_close_and_keeps_content() {
     out.write_block(&payload[..1024]).unwrap();
     out.write_block(&payload[1024..]).unwrap();
     assert_eq!(out.size(), payload.len() as u64);
-    out.close();
+    out.close().unwrap();
     assert_eq!(fs::read(&path).unwrap(), payload);
 }
 
@@ -68,32 +66,6 @@ fn streaming_decrypt_saver_coalesces_large_roundtrip() {
     )
     .unwrap();
     assert_eq!(fs::read(&out_path).unwrap(), plain);
-}
-
-#[test]
-fn storage_backend_outbox_payload_accepts_base64_and_legacy_array() {
-    let entry = PersistedOutboxEntry {
-        random_id: 99,
-        out_seq_no: 4,
-        payload: vec![0, 1, 2, 250, 255],
-        attempts: 2,
-    };
-    let encoded = serde_json::to_value(&entry).unwrap();
-    assert!(
-        encoded["payload"].is_string(),
-        "new outbox payload must serialize as base64 string"
-    );
-    let roundtrip: PersistedOutboxEntry = serde_json::from_value(encoded).unwrap();
-    assert_eq!(roundtrip, entry);
-
-    let legacy = json!({
-        "random_id": 99,
-        "out_seq_no": 4,
-        "payload": [0, 1, 2, 250, 255],
-        "attempts": 2
-    });
-    let from_legacy: PersistedOutboxEntry = serde_json::from_value(legacy).unwrap();
-    assert_eq!(from_legacy, entry);
 }
 
 #[test]

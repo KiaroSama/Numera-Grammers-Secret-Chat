@@ -204,7 +204,11 @@ fn ported_tdexport_html_qurl_and_export_compat_full_coverage() {
     assert_eq!(compat::serialize_json_string("hi\n").unwrap(), "\"hi\\n\"");
     let meta = compat::jpeg_source_metadata(&[0xff, 0xd8, 0xff, 0xd9]).unwrap();
     assert!(meta.get("$tuple").is_some());
-    let _ = compat::convert_icc_to_srgb(&[0, 0, 0], &[1, 1, 3], &[]);
+    let (out_pixels, out_profile) =
+        compat::convert_icc_to_srgb(&[0, 0, 0], &[1, 1, 3], &[]).unwrap();
+    assert_eq!(out_pixels, vec![0, 0, 0]);
+    assert!(out_profile.is_empty());
+    assert!(compat::convert_icc_to_srgb(&[0, 0, 0], &[1, 1, 2], &[]).is_err());
 }
 
 #[test]
@@ -256,9 +260,9 @@ fn protocol_helpers_comprehensive_coverage() {
 
 #[test]
 fn audio_containers_edge_cases_and_progress_observer() {
-    // Truncated / malformed M4A.
+    // Truncated / malformed M4A yields no metadata.
     let bad_m4a = b"\x00\x00\x00\x10ftypisom".to_vec();
-    let _ = sniff_audio_metadata(&bad_m4a);
+    assert_eq!(sniff_audio_metadata(&bad_m4a), None);
 
     // M4A mvhd v1 (64-bit) with PNG covr atom.
     let mut mvhd_v1 = vec![1, 0, 0, 0]; // version 1
@@ -344,7 +348,9 @@ fn audio_containers_edge_cases_and_progress_observer() {
                 .size,
                 3
             ));
+            media::note_transfer_progress();
             let _ = (TransferDirection::Upload, MediaKind::Audio);
         },
     ));
+    assert!(seen.lock().unwrap().is_empty());
 }

@@ -74,7 +74,7 @@ pub async fn texts(sender: &Account, receiver: &Account, id: i32, label: &str) -
             Event::MessageReceived(message)
                 if message.chat_id == id && expected.contains(&message.text) =>
             {
-                Some(message.text)
+                Some(message.text.clone())
             }
             _ => None,
         })

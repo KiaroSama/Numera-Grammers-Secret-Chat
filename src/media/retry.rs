@@ -1,6 +1,6 @@
 //! Bounded retries and guarded `FLOOD_WAIT` handling for media part RPCs.
 use super::{
-    config::{TransferConfig, note_transfer_progress},
+    config::{TransferConfig, note_local_progress},
     transfer::TransferGuard,
 };
 use crate::error::{Error, Result};
@@ -52,7 +52,7 @@ pub(crate) async fn sleep_guarded(duration: Duration, guard: &TransferGuard) -> 
         let step = remaining.min(SLEEP_SLICE);
         tokio::time::sleep(step).await;
         remaining = remaining.saturating_sub(step);
-        note_transfer_progress();
+        note_local_progress();
     }
     guard()
 }
@@ -100,7 +100,7 @@ where
             Ok(value) => {
                 guard()?;
                 if is_accepted(&value) {
-                    note_transfer_progress();
+                    note_local_progress();
                     return Ok(value);
                 }
                 if retries >= config.part_retries {

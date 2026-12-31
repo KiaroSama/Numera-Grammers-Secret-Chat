@@ -508,7 +508,7 @@ async fn video_note_auto_sniffs_mp4_duration_and_dimensions() {
     let messages = got_b.lock().unwrap().clone();
     assert_eq!(messages.len(), 2);
     for msg in messages {
-        let Some(enums::DecryptedMessageMedia::Document(doc)) = msg.media else {
+        let Some(enums::DecryptedMessageMedia::Document(ref doc)) = msg.media else {
             panic!("expected document media for video note");
         };
         assert!(!doc.attributes.iter().any(|attr| matches!(

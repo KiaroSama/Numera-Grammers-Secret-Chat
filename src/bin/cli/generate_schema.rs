@@ -38,7 +38,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         match arg.to_str().unwrap_or_default() {
             "--debug" => debug = true,
             "--check" => check_only = true,
-            "--schema" => {
+            "--schema" if !schema_explicit => {
                 if let Some(p) = args.next() {
                     schema_path = PathBuf::from(p);
                     schema_explicit = true;
@@ -47,7 +47,7 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
                     return ExitCode::from(2);
                 }
             }
-            "--out" => {
+            "--out" if !manifest_explicit => {
                 if let Some(p) = args.next() {
                     out_path = PathBuf::from(p);
                     manifest_explicit = true;

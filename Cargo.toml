@@ -1,6 +1,6 @@
 [package]
 name = "numera-grammers-secret-chat"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -85,6 +85,10 @@ required-features = ["desktop-export"]
 [[test]]
 name = "ci_followup"
 required-features = ["tools"]
+
+[[test]]
+name = "coverage_v110"
+required-features = ["desktop-export"]
 
 [[test]]
 name = "export_audit"

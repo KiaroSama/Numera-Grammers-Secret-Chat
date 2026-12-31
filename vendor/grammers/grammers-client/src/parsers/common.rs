@@ -11,6 +11,7 @@
 use std::cmp::Ordering;
 use std::fmt::{self, Write as _};
 
+#[cfg(feature = "html")]
 use jiff::Timestamp;
 
 pub const MENTION_URL_PREFIX: &str = "tg://user?id=";
@@ -98,6 +99,7 @@ pub enum Segment {
     Fixed(&'static str),
     Owned(String),
     Number(i64),
+    #[cfg(feature = "html")]
     Timestamp(Timestamp),
 }
 
@@ -111,6 +113,7 @@ impl Segment {
                 let digits = n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1;
                 minus_sign + digits
             }
+            #[cfg(feature = "html")]
             Self::Timestamp(_) => 25, // "2000-01-01T00:00:00+00:00".len()
         }
     }
@@ -122,6 +125,7 @@ impl fmt::Display for Segment {
             Self::Fixed(s) => f.write_str(s),
             Self::Owned(s) => f.write_str(s),
             Self::Number(s) => write!(f, "{}", s),
+            #[cfg(feature = "html")]
             Self::Timestamp(t) => write!(f, "{}", t),
         }
     }
@@ -172,7 +176,7 @@ where
     for (index, point) in message.encode_utf16().enumerate() {
         loop {
             match insertions.last() {
-                Some((at, what)) if at.offset as usize == index => {
+                Some((at, what)) if at.offset >= 0 && at.offset as usize == index => {
                     write!(result, "{}", what).unwrap();
                     insertions.pop();
                 }

@@ -383,14 +383,23 @@ impl EncryptedRecords {
             let mut options = storage_file::no_follow_options();
             options.read(true).write(true);
             let mut file = options.open(&path).map_err(|_| Error::Storage)?;
-            if file.metadata().map_err(|_| Error::Storage)?.len() != len {
+            let meta = file.metadata().map_err(|_| Error::Storage)?;
+            if !meta.is_file() || meta.len() != len {
                 return Err(Error::InvalidState);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o077 != 0 {
+                    return Err(Error::Storage);
+                }
             }
             file.seek(SeekFrom::End(0)).map_err(|_| Error::Storage)?;
             let write_res = file.write_all(&frame).and_then(|()| file.sync_all());
             if write_res.is_err() {
-                let _ = file.set_len(len);
-                let _ = file.sync_all();
+                if file.set_len(len).and_then(|()| file.sync_all()).is_err() {
+                    self.uncertain.store(true, Ordering::Release);
+                }
                 return Err(Error::Storage);
             }
             if let Ok(mut tails) = self.log_tails.lock() {

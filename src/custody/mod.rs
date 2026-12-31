@@ -2,7 +2,6 @@
 //! never silently evicts a required message and then claims protocol continuity.
 pub mod bounded;
 pub mod limits;
-mod store_core;
 pub mod transient;
 
 use crate::{
@@ -13,7 +12,6 @@ pub(crate) use bounded::mark_paused_chat_lost_in_state;
 pub use bounded::{CustodyStorage, PauseReason, PauseStatus};
 pub use limits::{CustodyLimits, IngressLimits, TransientLimits};
 use std::collections::BTreeSet;
-pub use store_core::*;
 pub use transient::{ProtectedFileStorage, TransientStorage};
 
 pub(crate) fn now() -> Result<u64> {

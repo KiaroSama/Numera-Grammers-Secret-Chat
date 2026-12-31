@@ -1,6 +1,10 @@
 //! Preserve the authenticated key boundary across gaps, commitments and restarts.
 use super::*;
 
+fn fp_eq(left: i64, right: i64) -> bool {
+    bool::from(left.to_le_bytes().ct_eq(&right.to_le_bytes()))
+}
+
 fn buffered_fingerprint(chat: &Chat, sequence: i32) -> Result<i64> {
     if let Some(fingerprint) = chat.gap_key_fingerprints.get(&sequence) {
         return Ok(*fingerprint);
@@ -30,7 +34,9 @@ pub(crate) fn fill_gap_provenance(chat: &mut Chat) -> Result<()> {
 }
 
 pub(crate) fn check_buffered_key(chat: &Chat, sequence: i32, fingerprint: i64) -> Result<()> {
-    if chat.gaps.contains_key(&sequence) && buffered_fingerprint(chat, sequence)? != fingerprint {
+    if chat.gaps.contains_key(&sequence)
+        && !fp_eq(buffered_fingerprint(chat, sequence)?, fingerprint)
+    {
         return Err(Error::Sequence);
     }
     Ok(())
@@ -50,12 +56,12 @@ pub(crate) fn received_key_cutover(
     let mut tighten = |boundary| {
         cutover = Some(cutover.map_or(boundary, |current| current.min(boundary)));
     };
-    if pending.is_some_and(|(_, key)| key.fingerprint() == fingerprint)
+    if pending.is_some_and(|(_, key)| fp_eq(key.fingerprint(), fingerprint))
         || chat.previous_key.is_some()
             && chat
                 .key
                 .as_ref()
-                .is_some_and(|key| key.fingerprint() == fingerprint)
+                .is_some_and(|key| fp_eq(key.fingerprint(), fingerprint))
     {
         tighten(sequence);
     }
@@ -70,7 +76,7 @@ pub(crate) fn received_key_cutover(
             None
         };
         if let Some((key, preceding)) = expected {
-            if preceding.is_none_or(|key| key.fingerprint() != fingerprint) {
+            if preceding.is_none_or(|key| !fp_eq(key.fingerprint(), fingerprint)) {
                 return Err(Error::Sequence);
             }
             verify_fingerprint(key, commit.key_fingerprint)?;
@@ -83,11 +89,11 @@ pub(crate) fn received_key_cutover(
         .or_else(|| pending.and(chat.key.as_ref()));
     if let (Some(boundary), Some(preceding)) = (cutover, preceding) {
         let preceding = preceding.fingerprint();
-        if fingerprint == preceding && sequence >= boundary {
+        if fp_eq(fingerprint, preceding) && sequence >= boundary {
             return Err(Error::Sequence);
         }
         for &raw in chat.gaps.keys() {
-            if raw >= boundary && buffered_fingerprint(chat, raw)? == preceding {
+            if raw >= boundary && fp_eq(buffered_fingerprint(chat, raw)?, preceding) {
                 return Err(Error::Sequence);
             }
         }
@@ -119,7 +125,7 @@ pub(crate) fn validate_provenance(chat: &Chat) -> Result<()> {
             return Err(Error::InvalidState);
         }
         if let (Some(boundary), Some(preceding)) = (chat.incoming_key_cutover, preceding) {
-            let is_preceding = fingerprint == preceding.fingerprint();
+            let is_preceding = fp_eq(fingerprint, preceding.fingerprint());
             if (raw >= boundary) == is_preceding {
                 return Err(Error::InvalidState);
             }

@@ -84,45 +84,21 @@ pub fn convert_icc_to_srgb(
     shape: &[i64],
     icc_profile: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>), SecretChatError> {
-    let val = crate::ported::tdexport_qt_icc::convert_to_srgb(
-        pixels.to_vec(),
-        shape.to_vec(),
-        icc_profile.to_vec(),
-    )
-    .map_err(|err| SecretChatError::ParameterRejected {
-        chat_id: None,
-        reason: err,
-    })?;
-    let pair = val["$tuple"]
-        .as_array()
-        .ok_or_else(|| SecretChatError::ParameterRejected {
-            chat_id: None,
-            reason: "malformed ICC conversion result".into(),
-        })?;
-    let out_pixels =
-        extract_tagged_bytes(&pair[0]).ok_or_else(|| SecretChatError::ParameterRejected {
-            chat_id: None,
-            reason: "malformed ICC output pixels".into(),
-        })?;
-    let out_profile =
-        extract_tagged_bytes(&pair[1]).ok_or_else(|| SecretChatError::ParameterRejected {
-            chat_id: None,
-            reason: "malformed ICC output profile".into(),
-        })?;
-    Ok((out_pixels, out_profile))
+    let channels = match shape {
+        [_, _, c] if matches!(*c, 1 | 3) => *c as usize,
+        [_, _] => 1usize,
+        _ => {
+            return Err(SecretChatError::ParameterRejected {
+                chat_id: None,
+                reason: "invalid image shape for ICC conversion".into(),
+            });
+        }
+    };
+    let (out_pixels, out_profile) = super::qt_icc::convert_to_srgb(pixels, channels, icc_profile);
+    Ok((out_pixels.into_owned(), out_profile.into_owned()))
 }
 
 pub fn jpeg_source_metadata(data: &[u8]) -> Result<Value, SecretChatError> {
     let ((x, y), icc) = super::qt_jpeg::source_metadata(data);
     Ok(serde_json::json!({"$tuple": [{"$tuple": [x, y]}, {"$bytes": icc}]}))
-}
-
-fn extract_tagged_bytes(value: &Value) -> Option<Vec<u8>> {
-    let arr = value.get("$bytes")?.as_array()?;
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        let byte = item.as_u64()?;
-        out.push(u8::try_from(byte).ok()?);
-    }
-    Some(out)
 }

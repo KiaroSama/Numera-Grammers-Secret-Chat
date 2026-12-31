@@ -1,11 +1,6 @@
 use super::strip_ansi;
 
-const REQUIRED: [&str; 4] = [
-    "src/lib.rs",
-    "src/manager/mod.rs",
-    "src/runtime_modes/mod.rs",
-    "src/export/mod.rs",
-];
+const REQUIRED: [&str; 3] = ["src/lib.rs", "src/manager/mod.rs", "src/export/mod.rs"];
 
 fn without_line(name: &str) -> &str {
     name.rsplit_once(" (line ")
@@ -72,9 +67,8 @@ mod tests {
     fn doctest_gate_accepts_shifted_lines_and_rejects_missing_modules() {
         let log = "test src/lib.rs - (line 5) ... ok\n\
                    test src/manager/mod.rs - add (line 37) ... ok\n\
-                   test src\\runtime_modes\\mod.rs - (line 200) ... ok\n\
                    test src/export/mod.rs - (line 65) ... ok\n\
-                   test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out";
+                   test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out";
         assert!(check_doctests(log).is_ok());
         assert!(check_doctests(&log.replace("(line 37)", "(line 512)")).is_ok());
         assert!(check_doctests(&log.replace("src/export/mod.rs", "src/unknown.rs")).is_err());

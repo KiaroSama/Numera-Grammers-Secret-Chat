@@ -2,7 +2,7 @@ use super::{
     EncryptedIngressStorage, application,
     ledger::{
         CaptureOutcome, IngressBatch, Ledger, has_secret_updates, is_channel_only_output,
-        is_secret_update, output_has_encrypted_message,
+        is_manager_dispatched_update, output_has_encrypted_message,
     },
 };
 use crate::{
@@ -75,6 +75,7 @@ pub(super) struct Core {
     pub(super) volatile_replay: VecDeque<(u64, UpdateAndPeers)>,
     pub(super) volatile_live: VecDeque<grammers_session::updates::UpdatesLike>,
     pub(super) next_volatile_id: u64,
+    pub(super) active_apply_batches: BTreeMap<u64, usize>,
 }
 impl Core {
     pub fn ready(&self) -> Result<()> {
@@ -226,6 +227,7 @@ impl DurableIngress {
                 volatile_replay: VecDeque::new(),
                 volatile_live: VecDeque::new(),
                 next_volatile_id: VOLATILE_ID_BIT,
+                active_apply_batches: BTreeMap::new(),
             }),
             owner,
             prepare_lock: tokio::sync::Mutex::new(()),
@@ -267,8 +269,8 @@ impl DurableIngress {
         baseline: Option<Vec<u8>>,
     ) -> Result<()> {
         let _serial = self.prepare_lock.lock().await;
-        {
-            let mut core = self.core.lock().map_err(|_| Error::Storage)?;
+        let key_reader = {
+            let core = self.core.lock().map_err(|_| Error::Storage)?;
             if core.attached || core.stopped || core.released || core.failed {
                 return Err(Error::IngressUnavailable);
             }
@@ -278,8 +280,8 @@ impl DurableIngress {
             handle.session = Arc::clone(&pool.session);
             let key_reader = Client::new(handle);
             core.backend.binding().check_client_key(&key_reader)?;
-            core.key_reader = Some(key_reader);
-        }
+            key_reader
+        };
         let known = pool
             .session
             .peer(PeerId::self_user())
@@ -302,6 +304,7 @@ impl DurableIngress {
                 _ => return Err(Error::IngressUnavailable),
             }
             core.attachment = Some(ledger);
+            core.key_reader = Some(key_reader);
         }
         if pool
             .install_durable_ingress(Arc::clone(self) as Arc<dyn DurableIngressHook>)
@@ -310,6 +313,7 @@ impl DurableIngress {
             let mut core = self.core.lock().map_err(|_| Error::Storage)?;
             core.attached = false;
             core.attachment = None;
+            core.key_reader = None;
             return Err(Error::IngressUnavailable);
         }
         Ok(())
@@ -572,7 +576,7 @@ impl DurableIngress {
     }
     pub async fn apply<F: Future>(&self, batch: u64, index: usize, future: F) -> Result<F::Output> {
         let (hash, kind, chat_id) = {
-            let core = self.core.lock().map_err(|_| Error::Storage)?;
+            let mut core = self.core.lock().map_err(|_| Error::Storage)?;
             let row = core
                 .ledger
                 .batches
@@ -595,11 +599,32 @@ impl DurableIngress {
                 }
                 _ => (application::Kind::Other, 0),
             };
+            *core.active_apply_batches.entry(batch).or_insert(0) += 1;
             (
                 <[u8; 32]>::from(Sha256::digest(update.to_bytes())),
                 kind,
                 id,
             )
+        };
+        struct ApplyGuard<'a> {
+            core: &'a Mutex<Core>,
+            batch: u64,
+        }
+        impl Drop for ApplyGuard<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut core) = self.core.lock()
+                    && let Some(count) = core.active_apply_batches.get_mut(&self.batch)
+                {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        core.active_apply_batches.remove(&self.batch);
+                    }
+                }
+            }
+        }
+        let _guard = ApplyGuard {
+            core: &self.core,
+            batch,
         };
         Ok(application::scope(
             application::Application::new(self.owner, batch, index, hash, kind, chat_id),
@@ -633,7 +658,7 @@ impl DurableIngress {
                 if index < batch.cursor || batch.applied.contains(&index) {
                     continue;
                 }
-                if is_secret_update(&update) {
+                if is_manager_dispatched_update(&update) {
                     continue;
                 }
                 let hash = sha2::Sha256::digest(update.to_bytes()).into();

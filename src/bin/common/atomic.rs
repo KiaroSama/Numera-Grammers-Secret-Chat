@@ -18,6 +18,7 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce)
         .map_err(|_| io::Error::other("temporary file entropy unavailable"))?;

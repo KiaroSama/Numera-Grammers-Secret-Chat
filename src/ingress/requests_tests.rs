@@ -150,11 +150,12 @@ fn inspect_unwraps_all_supported_wrappers_and_classifies_targets() {
     .to_bytes();
     assert!(matches!(inspect(&init_params), Ok(Request::Ping(99))));
 
-    // InvokeWithMessagesRange
-    let mut payload = Vec::new();
+    // InvokeWithMessagesRange (range is boxed MessageRange = ctor(4) + min_id(4) + max_id(4))
+    let mut payload = tl::types::MessageRange::CONSTRUCTOR_ID
+        .to_le_bytes()
+        .to_vec();
     payload.extend_from_slice(&1i32.to_le_bytes());
     payload.extend_from_slice(&2i32.to_le_bytes());
-    payload.extend_from_slice(&3i32.to_le_bytes());
     payload.extend_from_slice(&ping);
     let w = tl_wrap_raw(
         tl::functions::InvokeWithMessagesRange::<TailPos>::CONSTRUCTOR_ID,

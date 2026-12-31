@@ -2,7 +2,6 @@ mod helpers;
 mod incoming;
 mod machine;
 mod receive_guard;
-mod retained_text;
 mod snapshot;
 pub mod typed_state;
 
@@ -186,10 +185,6 @@ impl SecretChat {
 
     pub fn ttl(&self) -> i32 {
         self.ttl
-    }
-
-    pub(crate) fn set_persisted_ttl(&mut self, ttl: i32) {
-        self.ttl = ttl;
     }
 
     pub fn peer_user_id(&self) -> i64 {

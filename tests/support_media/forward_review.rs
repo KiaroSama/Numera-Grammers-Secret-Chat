@@ -11,7 +11,7 @@ pub async fn forward_observes_ttl_after_retry() {
     let gate = Arc::new(Gate::default());
     world.lock().unwrap().send_gate = Some(gate.clone());
     let sender = b.clone();
-    let reference = message.media_reference.unwrap();
+    let reference = message.media_reference.clone().unwrap();
     let forward = tokio::spawn(async move {
         sender
             .forward_file(id, &reference, "updated TTL", None)

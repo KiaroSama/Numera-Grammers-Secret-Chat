@@ -87,8 +87,12 @@ impl DownloadIter {
     /// skip less data, modify the `chunk_size` before calling this method, and then reset it to
     /// any value you want.
     pub fn skip_chunks(mut self, n: i32) -> Self {
-        if let DownloadIterVariant::Request(request) = &mut self.variant {
-            request.offset += request.limit as i64 * (n as i64);
+        if n > 0
+            && let DownloadIterVariant::Request(request) = &mut self.variant
+        {
+            request.offset = request
+                .offset
+                .saturating_add(i64::from(request.limit).saturating_mul(i64::from(n)));
         }
         self
     }
@@ -176,7 +180,9 @@ impl DownloadIter {
                     Ok(Some(f.bytes))
                 }
                 Ok(File::CdnRedirect(_)) => {
-                    panic!("API returned File::CdnRedirect even though cdn_supported = false");
+                    break Err(InvocationError::Dropped(
+                        "server returned unexpected File::CdnRedirect",
+                    ));
                 }
                 Err(InvocationError::Rpc(err)) if &err.name == "AUTH_KEY_UNREGISTERED" => {
                     if dc == home || !imported.insert(dc) {
@@ -373,9 +379,9 @@ impl Client {
                             })?;
                         }
                         Ok(tl::enums::upload::File::CdnRedirect(_)) => {
-                            panic!(
-                                "API returned File::CdnRedirect even though cdn_supported = false"
-                            );
+                            return Err(InvocationError::Dropped(
+                                "server returned unexpected File::CdnRedirect",
+                            ));
                         }
                         Err(InvocationError::Rpc(err)) if &err.name == "AUTH_KEY_UNREGISTERED" => {
                             if task_dc == home || !imported.insert(task_dc) {
@@ -417,15 +423,35 @@ impl Client {
 
         // File write loop
         let mut pos = 0;
-        while let Some((offset, data)) = rx.recv().await {
-            if offset != pos {
-                file.seek(SeekFrom::Start(offset)).await?;
+        loop {
+            let chunk = tokio::select! {
+                recv = rx.recv() => match recv {
+                    Some(item) => Some(item),
+                    None => break,
+                },
+                joined = tasks.join_next(), if !tasks.is_empty() => match joined {
+                    Some(Ok(Ok(()))) => None,
+                    Some(Ok(Err(err))) => {
+                        tasks.abort_all();
+                        return Err(err);
+                    }
+                    Some(Err(err)) => {
+                        tasks.abort_all();
+                        return Err(io::Error::other(err).into());
+                    }
+                    None => None,
+                },
+            };
+            if let Some((offset, data)) = chunk {
+                if offset != pos {
+                    file.seek(SeekFrom::Start(offset)).await?;
+                }
+                file.write_all(&data).await?;
+                pos = offset + data.len() as u64;
             }
-            file.write_all(&data).await?;
-            pos = offset + data.len() as u64;
         }
 
-        // Check if all tasks finished succesfully
+        // Check if all tasks finished successfully
         while let Some(task) = tasks.join_next().await {
             task.map_err(io::Error::other)??;
         }
@@ -588,9 +614,11 @@ impl Client {
         let size = file.seek(SeekFrom::End(0)).await? as usize;
         file.seek(SeekFrom::Start(0)).await?;
 
-        // File name will only be `None` for `..` path, and directories cannot be uploaded as
-        // files, so it's fine to unwrap.
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?
+            .to_string_lossy()
+            .into_owned();
 
         self.upload_stream(&mut file, size, name).await
     }
