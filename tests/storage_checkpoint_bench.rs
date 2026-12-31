@@ -77,6 +77,7 @@ fn measures_encrypted_checkpoint_and_receipt_serialization()
             samples: &samples,
         };
         let mut protocol = Protocol::open(store, OWNER.into())?;
+        protocol.start()?;
         let mut chat = Chat::new(CHAT_ID, 101, 202, false, ChatState::Ready);
         chat.adopt_key(key.clone())?;
         protocol.insert_chat(chat)?;
