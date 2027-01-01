@@ -1,6 +1,6 @@
 use crate::error::{Error, Result};
 use std::{
-    fs::File,
+    fs::{self, File, OpenOptions},
     io::{Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard},
@@ -28,6 +28,28 @@ pub struct SourceReader {
     pub start: u64,
     pub(crate) reader: SharedReader,
 }
+// Path uploads require a regular, seekable file. Follow intentional aliases
+// to regular files, but avoid opening a FIFO that would wait for a writer.
+fn open_path_source(path: &Path) -> Result<File> {
+    if !fs::metadata(path).map_err(|_| Error::Media)?.is_file() {
+        return Err(Error::Media);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // An input may have changed after metadata lookup. Nonblocking open
+        // avoids waiting on a FIFO in that window, before checking the handle.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path).map_err(|_| Error::Media)?;
+    if !file.metadata().map_err(|_| Error::Media)?.is_file() {
+        return Err(Error::Media);
+    }
+    Ok(file)
+}
+
 impl FileSource {
     pub fn path(path: impl AsRef<Path>) -> Self {
         Self::Path {
@@ -55,7 +77,7 @@ impl FileSource {
                 let name = name
                     .or_else(|| path.file_name().and_then(|n| n.to_str()).map(str::to_owned))
                     .ok_or(Error::Media)?;
-                (Box::new(File::open(path).map_err(|_| Error::Media)?), name)
+                (Box::new(open_path_source(&path)?), name)
             }
             Self::Bytes { data, name } => (Box::new(Cursor::new(data)), name),
             Self::Stream { stream, name } => (stream, name),
