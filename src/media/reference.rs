@@ -89,7 +89,17 @@ impl MediaReference {
         file_parts(&media)?;
         Ok(media)
     }
+    fn validate_location(&self) -> Result<()> {
+        if self.file_id == 0 {
+            return Err(Error::MediaField { field: "file_id" });
+        }
+        if self.dc_id <= 0 {
+            return Err(Error::MediaField { field: "dc_id" });
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<FileParts> {
+        self.validate_location()?;
         let parts = file_parts(&self.decoded()?)?;
         parts.key.verify(self.key_fingerprint)?;
         Ok(parts)
@@ -169,6 +179,7 @@ impl MediaReference {
             media: hex::decode(Zeroizing::new(record.media))
                 .map_err(|_| Error::MediaField { field: "media" })?,
         };
+        reference.validate_location()?;
         reference
             .decoded()
             .map_err(|_| Error::MediaField { field: "media" })?;

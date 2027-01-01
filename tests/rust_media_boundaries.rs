@@ -178,6 +178,56 @@ fn reference_refuses_bad_persisted_fingerprint() {
     unusable(3);
 }
 #[test]
+fn reference_refuses_invalid_file_locations_at_every_entrypoint() {
+    use numera_grammers_secret_chat::error::Error;
+
+    let source = reference();
+    let media = source.decoded().unwrap();
+    for (id, dc, field) in [(0, 1, "file_id"), (77, 0, "dc_id"), (77, -1, "dc_id")] {
+        let expected = Error::MediaField { field };
+        let file = tl::types::EncryptedFile {
+            id,
+            access_hash: source.access_hash,
+            size: 16,
+            dc_id: dc,
+            key_fingerprint: source.key_fingerprint,
+        };
+        assert_eq!(MediaReference::new(7, &file, &media).unwrap_err(), expected);
+        assert_eq!(
+            MediaReference::from_parts(
+                7,
+                id,
+                source.access_hash,
+                dc,
+                source.key_fingerprint,
+                source.media_bytes().to_vec(),
+            )
+            .unwrap_err(),
+            expected
+        );
+        let mut record = source.to_json().unwrap();
+        record["file_id"] = id.into();
+        record["dc_id"] = dc.into();
+        assert_eq!(MediaReference::from_json(record).unwrap_err(), expected);
+        let mut mutated = source.clone();
+        mutated.file_id = id;
+        mutated.dc_id = dc;
+        assert_eq!(mutated.validate().err(), Some(expected.clone()));
+        assert_eq!(mutated.to_json().unwrap_err(), expected);
+    }
+    // Telegram TL long identifiers and access hashes are signed; only a zero
+    // file identifier and nonpositive data-center identifiers are rejected.
+    let mut signed = source;
+    signed.file_id = -77;
+    signed.access_hash = -99;
+    signed.validate().unwrap();
+    assert_eq!(
+        MediaReference::from_json(signed.to_json().unwrap()).unwrap(),
+        signed
+    );
+}
+
+#[test]
 fn reference_decodes_one_complete_file_media_object() {
     let source = reference();
     let decoded = source.decoded().unwrap();
