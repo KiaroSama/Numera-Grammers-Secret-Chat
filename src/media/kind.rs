@@ -100,7 +100,7 @@ pub(crate) fn resolve_kind_named(
         } else if essence.starts_with("video/") {
             MediaKind::Video
         } else if essence.starts_with("audio/") {
-            if crate::ogg::looks_like_voice(header) == Some(true) {
+            if super::v4::detect_voice_note(header, &essence) {
                 MediaKind::VoiceNote
             } else {
                 MediaKind::Audio
