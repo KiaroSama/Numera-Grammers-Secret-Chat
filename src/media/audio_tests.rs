@@ -424,6 +424,39 @@ fn ogg_opus_and_vorbis_extract_tags_cover_and_duration() {
     assert_eq!(info.duration, Some(9));
     assert_eq!(info.cover_art.as_deref(), Some(jpeg.as_slice()));
 
+    // A later header is not evidence of duration unless its whole page fits.
+    let mut two_seconds = ogg_audio_page(1, 0, 0x02, 0, &[&opus_head]);
+    two_seconds.extend_from_slice(&ogg_audio_page(1, 1, 0x00, 0, &[&tags]));
+    two_seconds.extend_from_slice(&ogg_audio_page(1, 2, 0x00, 312 + 48_000 * 2, &[b"pkt"]));
+    let later = ogg_audio_page(1, 3, 0x04, 312 + 48_000 * 9, &[b"pkt"]);
+    for (page, expected) in [
+        (&later[..27], 2),                // missing lacing table
+        (&later[..later.len() - 1], 2),   // short body
+        (later.as_slice(), 9),
+    ] {
+        let mut candidate = two_seconds.clone();
+        candidate.extend_from_slice(page);
+        let metadata = sniff_audio_metadata(&candidate).expect("opus tail frame");
+        assert_eq!(metadata.duration, Some(expected));
+        assert_eq!(metadata.title.as_deref(), Some("Opus Song"));
+    }
+
+    // Ignore unrelated serials and marker-like payloads inside complete pages.
+    let mut unrelated = two_seconds.clone();
+    unrelated.extend_from_slice(&ogg_audio_page(2, 0, 0x04, 48_000 * 9, &[b"pkt"]));
+    assert_eq!(sniff_audio_metadata(&unrelated).unwrap().duration, Some(2));
+    for outer_serial in [1, 2] {
+        let mut embedded = two_seconds.clone();
+        embedded.extend_from_slice(&ogg_audio_page(
+            outer_serial,
+            3,
+            0x04,
+            312 + 48_000 * 2,
+            &[later.as_slice()],
+        ));
+        assert_eq!(sniff_audio_metadata(&embedded).unwrap().duration, Some(2));
+    }
+
     // Verify cover skip when want.cover == false.
     let no_cover = sniff_audio_metadata_with_want(
         &mut Cursor::new(&opus),
