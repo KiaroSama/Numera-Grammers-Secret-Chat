@@ -35,6 +35,46 @@ fn formatter_failure_keeps_previous_module_and_cleans_staging() {
 fn check_matches_or_reports_drift_without_writing() {
     let (folder, schema, target) = sandbox();
     let generator = Generator::default();
+    let parent_alias = folder.path().join(".").join("end-to-end.tl");
+    for output in [&schema, &parent_alias] {
+        assert_eq!(
+            generator.generate(&schema, output, false),
+            Err(numera_grammers_secret_chat::error::Error::InvalidState)
+        );
+        assert_eq!(fs::read(&schema).unwrap(), SCHEMA.as_bytes());
+    }
+    #[cfg(unix)]
+    {
+        let alias = folder.path().join("schema-alias.tl");
+        std::os::unix::fs::symlink(&schema, &alias).unwrap();
+        assert_eq!(
+            generator.generate(&alias, &schema, false),
+            Err(numera_grammers_secret_chat::error::Error::InvalidState)
+        );
+        assert_eq!(fs::read(&schema).unwrap(), SCHEMA.as_bytes());
+        assert_eq!(
+            generator.generate(&schema, &alias, false),
+            Err(numera_grammers_secret_chat::error::Error::InvalidState)
+        );
+        assert!(
+            fs::symlink_metadata(&alias)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        fs::remove_file(alias).unwrap();
+
+        let loop_path = folder.path().join("loop.tl");
+        std::os::unix::fs::symlink("loop.tl", &loop_path).unwrap();
+        assert_eq!(
+            generator.generate(&schema, &loop_path, false),
+            Err(numera_grammers_secret_chat::error::Error::Storage)
+        );
+        assert_eq!(fs::read(&schema).unwrap(), SCHEMA.as_bytes());
+        fs::remove_file(loop_path).unwrap();
+    }
+    assert!(!generator.generate(&schema, &schema, true).unwrap());
+    assert_eq!(fs::read(&schema).unwrap(), SCHEMA.as_bytes());
     assert!(generator.generate(&schema, &target, false).unwrap());
     let generated = fs::read(&target).unwrap();
     assert!(generator.generate(&schema, &target, true).unwrap());

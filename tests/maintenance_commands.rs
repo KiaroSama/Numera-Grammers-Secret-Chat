@@ -266,6 +266,84 @@ fn generate_schema_preserves_preexisting_temporary_files() {
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output_path).unwrap()).unwrap();
     assert!(manifest["count"].as_u64().unwrap() > 0);
+
+    // The caller's schema is also a preexisting file, not an output.
+    let source = dir.path().join("input.tl");
+    let contents = b"decryptedMessageMediaEmpty#89f5c4a = DecryptedMessageMedia;\ndecryptedMessageActionNoop#a82fdd63 = DecryptedMessageAction;\n";
+    std::fs::write(&source, contents).unwrap();
+    let invoke = |mode: &str, input: &std::path::Path, target: &std::path::Path, check| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_Numera-Grammers-Secret-Chat"));
+        command
+            .current_dir(dir.path())
+            .arg("generate-schema")
+            .arg("--schema")
+            .arg(input)
+            .arg(mode)
+            .arg(target);
+        if check {
+            command.arg("--check");
+        }
+        command.output().unwrap()
+    };
+    let relative = std::path::Path::new("./input.tl");
+    for (mode, distinct) in [("--out", "result.json"), ("--output", "result.rs")] {
+        for target in [source.as_path(), relative] {
+            let result = invoke(mode, &source, target, false);
+            assert_eq!(result.status.code(), Some(1));
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains("Schema output must not identify the input schema file")
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), contents);
+        }
+        #[cfg(unix)]
+        {
+            let alias = dir.path().join("input-alias.tl");
+            std::os::unix::fs::symlink(&source, &alias).unwrap();
+            for (input, target) in [(&alias, &source), (&source, &alias)] {
+                let result = invoke(mode, input, target, false);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(
+                    String::from_utf8_lossy(&result.stderr)
+                        .contains("Schema output must not identify the input schema file")
+                );
+                assert_eq!(std::fs::read(&source).unwrap(), contents);
+                assert!(
+                    std::fs::symlink_metadata(&alias)
+                        .unwrap()
+                        .file_type()
+                        .is_symlink()
+                );
+            }
+            std::fs::remove_file(alias).unwrap();
+
+            let loop_path = dir.path().join("loop.tl");
+            std::os::unix::fs::symlink("loop.tl", &loop_path).unwrap();
+            let result = invoke(mode, &source, &loop_path, false);
+            assert_eq!(result.status.code(), Some(1));
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains("Cannot verify schema input/output paths")
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), contents);
+            std::fs::remove_file(loop_path).unwrap();
+        }
+        // Check-only remains a nonmutating comparison, including an alias.
+        let checked = invoke(mode, &source, relative, true);
+        assert_eq!(checked.status.code(), Some(1));
+        assert_eq!(std::fs::read(&source).unwrap(), contents);
+
+        let target = dir.path().join(distinct);
+        assert!(invoke(mode, &source, &target, false).status.success());
+        let generated = std::fs::read(&target).unwrap();
+        assert_ne!(generated.as_slice(), contents);
+        std::fs::write(&target, b"previous output").unwrap();
+        assert!(invoke(mode, &source, &target, false).status.success());
+        assert_eq!(std::fs::read(&target).unwrap(), generated);
+        assert!(invoke(mode, &source, &target, true).status.success());
+        assert_eq!(std::fs::read(&target).unwrap(), generated);
+        assert_eq!(std::fs::read(&source).unwrap(), contents);
+    }
 }
 
 #[test]
