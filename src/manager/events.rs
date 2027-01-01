@@ -247,10 +247,9 @@ pub fn message_event(
         None => None,
     };
     let media_reference = match (&media, &file) {
-        (Some(media), Some(file)) if crate::media::file_parts(media).is_ok() => {
-            Some(MediaReference::new(chat_id, file, media)?)
-        }
-        _ => None,
+        (Some(media), Some(file)) => Some(MediaReference::new(chat_id, file, media)?),
+        (None, Some(_)) => return Err(crate::error::Error::Media),
+        (_, None) => None,
     };
     Ok(Some(MessageReceived {
         chat_id,
