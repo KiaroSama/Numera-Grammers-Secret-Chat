@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -50,14 +51,30 @@ fn verify_entries(source: &Path, entries: &BTreeMap<String, String>) -> Result<(
                 _ => return Err(format!("invalid relative manifest path: {name}")),
             }
         }
-        let bytes = std::fs::read(&path)
+        let digest = std::fs::File::open(&path)
+            .and_then(sha256_reader)
             .map_err(|_| format!("missing or unreadable upstream file: {name}"))?;
-        if hex::encode(Sha256::digest(bytes)) != *expected {
+        if digest != *expected {
             return Err(format!("checksum mismatch for upstream file: {name}"));
         }
     }
     Ok(())
 }
+const HASH_BUFFER_SIZE: usize = 16 * 1024;
+
+fn sha256_reader(mut reader: impl Read) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; HASH_BUFFER_SIZE];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => return Ok(hex::encode(hash.finalize())),
+            Ok(count) => hash.update(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/bundled_sdk.rs"));
 fn write_bundle(target: &Path) -> Result<(), ()> {
     for (relative, bytes) in SDK_FILES {
@@ -162,6 +179,66 @@ mod tests {
         let out_hash = hex::encode(Sha256::digest(b"outside"));
         let entry = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
         assert!(verify_entries(&source, &entry("sub/ok.rs", &ok_hash)).is_ok());
+
+        // Verify exact hashes at the stream-buffer boundaries, including
+        // Interrupted retries and short reads that do not mean EOF.
+        struct ShortReader<'a> {
+            data: &'a [u8],
+            reads: usize,
+            biggest_request: usize,
+        }
+        impl Read for ShortReader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.reads += 1;
+                self.biggest_request = self.biggest_request.max(buffer.len());
+                if matches!(self.reads, 1 | 3) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let count = buffer.len().min(137);
+                self.data.read(&mut buffer[..count])
+            }
+        }
+        let payload: Vec<u8> = b"public synthetic sdk fixture"
+            .iter()
+            .copied()
+            .cycle()
+            .take(HASH_BUFFER_SIZE * 2 + 37)
+            .collect();
+        for length in [
+            0,
+            1,
+            HASH_BUFFER_SIZE - 1,
+            HASH_BUFFER_SIZE,
+            HASH_BUFFER_SIZE + 1,
+            payload.len(),
+        ] {
+            let bytes = &payload[..length];
+            let expected = hex::encode(Sha256::digest(bytes));
+            assert_eq!(sha256_reader(bytes)?, expected);
+            let mut short = ShortReader {
+                data: bytes,
+                reads: 0,
+                biggest_request: 0,
+            };
+            assert_eq!(sha256_reader(&mut short)?, expected);
+            assert_eq!(short.biggest_request, HASH_BUFFER_SIZE);
+        }
+        let large = source.join("sub/chunks.rs");
+        std::fs::write(&large, &payload)?;
+        let large_hash = hex::encode(Sha256::digest(&payload));
+        assert!(verify_entries(&source, &entry("sub/chunks.rs", &large_hash)).is_ok());
+        assert_eq!(
+            verify_entries(&source, &entry("sub/chunks.rs", &ok_hash)),
+            Err("checksum mismatch for upstream file: sub/chunks.rs".into())
+        );
+        assert_eq!(
+            verify_entries(&source, &entry("sub/missing.rs", &ok_hash)),
+            Err("missing or unreadable upstream file: sub/missing.rs".into())
+        );
+        assert_eq!(
+            verify_entries(&source, &entry("sub", &ok_hash)),
+            Err("missing or unreadable upstream file: sub".into())
+        );
         assert!(verify_entries(&source, &entry("../outside.rs", &out_hash)).is_err());
         assert!(verify_entries(&source, &entry(&outside.to_string_lossy(), &out_hash)).is_err());
         #[cfg(unix)]
