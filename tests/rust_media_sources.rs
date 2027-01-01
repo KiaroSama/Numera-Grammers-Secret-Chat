@@ -234,8 +234,57 @@ impl Seek for Unseekable {
         ))
     }
 }
+fn path_source_requires_regular_file() {
+    use numera_grammers_secret_chat::error::Error;
+
+    let dir = tempfile::tempdir().unwrap();
+    let regular = dir.path().join("source.bin");
+    let payload = b"synthetic bytes";
+    std::fs::write(&regular, payload).unwrap();
+    let verify = |path: &std::path::Path, name: &str| {
+        let mut source = FileSource::path(path).open().unwrap();
+        assert_eq!(source.name, name);
+        assert_eq!(source.start, 0);
+        assert_eq!(source.size, payload.len() as u64);
+        let mut bytes = Vec::new();
+        source.reader().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, payload);
+    };
+    verify(&regular, "source.bin");
+    for path in [dir.path().to_owned(), dir.path().join("missing.bin")] {
+        assert!(matches!(FileSource::path(path).open(), Err(Error::Media)));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::{os::unix::fs::symlink, process::Command, sync::mpsc, time::Duration};
+
+        // Preserve the existing ability to read a relative symlink to a file.
+        let alias = dir.path().join("alias.bin");
+        symlink("source.bin", &alias).unwrap();
+        verify(&alias, "alias.bin");
+
+        // No writer opens this FIFO. Keeping the operation off this test's
+        // thread means even the old blocking behavior fails within a deadline.
+        let fifo = dir.path().join("source.fifo");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (send, received) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            send.send(matches!(FileSource::path(fifo).open(), Err(Error::Media)))
+                .unwrap();
+        });
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)),
+            Ok(true),
+            "FIFO source must reject without waiting for a writer"
+        );
+        worker.join().unwrap();
+    }
+}
+
 #[tokio::test]
 async fn unseekable_source_is_refused() {
+    path_source_requires_regular_file();
     let (a, _, world, id) = established().await;
     assert!(
         a.send_file(
