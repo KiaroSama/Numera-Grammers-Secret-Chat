@@ -2195,6 +2195,7 @@
     "unittests src/lib.rs::manager::receiving::tests::authenticated_unparseable_inner_closes_chat_once",
     "unittests src/lib.rs::manager::receiving::tests::committed_mailbox_delivers_at_start_when_retained_send_still_fails",
     "unittests src/lib.rs::manager::receiving::tests::committed_mailbox_restarts_after_dispatch_interruption",
+    "unittests src/lib.rs::manager::receiving::tests::malformed_attached_file_does_not_block_valid_inline_and_text_delivery",
     "unittests src/lib.rs::manager::receiving::tests::malformed_runtime_mailbox_head_is_dropped_before_valid_delivery",
     "unittests src/lib.rs::manager::receiving::tests::retry_without_original_wire_metadata_fails_closed_before_rpc",
     "unittests src/lib.rs::manager::receiving::tests::unknown_authenticated_wrapper_header_is_nonfatal",

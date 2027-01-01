@@ -152,6 +152,104 @@ async fn malformed_runtime_mailbox_head_is_dropped_before_valid_delivery() {
     a.stop().await.unwrap();
 }
 #[tokio::test]
+async fn malformed_attached_file_does_not_block_valid_inline_and_text_delivery() {
+    let (a, store, _w, id) = seeded::ready(Options::default()).await;
+    let failed = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&failed);
+    a.on("DecryptFailed", "count", move |_| {
+        seen.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    })
+    .unwrap();
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&got);
+    a.on("MessageReceived", "collect", move |event| {
+        if let Event::MessageReceived(message) = event {
+            seen.lock().unwrap().push(message.text.clone());
+        }
+        Ok(())
+    })
+    .unwrap();
+    let frame = |text: &str, raw: i32, media: Option<crate::enums::DecryptedMessageMedia>| {
+        let crate::enums::DecryptedMessage::Message(mut plain) = message(text) else {
+            unreachable!("fixture produces a modern message");
+        };
+        plain.random_id = i64::from(raw) + 1;
+        plain.media = media;
+        crate::framing::wrap(plain.into(), 144, 1, raw * 2)
+            .unwrap()
+            .to_bytes()
+    };
+    let invalid = crate::types::DecryptedMessageMediaPhoto {
+        thumb: vec![],
+        thumb_w: 0,
+        thumb_h: 0,
+        w: 10,
+        h: 10,
+        size: 16,
+        key: vec![1; 31],
+        iv: vec![2; 32],
+        caption: String::new(),
+    };
+    let file = grammers_tl_types::enums::EncryptedFile::File(
+        grammers_tl_types::types::EncryptedFile {
+            id: 77,
+            access_hash: 88,
+            size: 16,
+            dc_id: 1,
+            key_fingerprint: 0,
+        },
+    )
+    .to_bytes();
+    let inline = crate::types::DecryptedMessageMediaGeoPoint {
+        lat: 12.0,
+        long: 34.0,
+    };
+    a.protocol(|p| {
+        p.test_replace_deliveries(
+            id,
+            [
+                (
+                    0,
+                    Envelope {
+                        body: frame("invalid attachment", 0, Some(invalid.into())),
+                        file: Some(file),
+                        date: 1,
+                    },
+                ),
+                (
+                    1,
+                    Envelope {
+                        body: frame("inline", 1, Some(inline.into())),
+                        file: None,
+                        date: 2,
+                    },
+                ),
+                (
+                    2,
+                    Envelope {
+                        body: frame("text", 2, None),
+                        file: None,
+                        date: 3,
+                    },
+                ),
+            ]
+            .into(),
+        )
+    })
+    .unwrap();
+    a.drain_deliveries(id).await.unwrap();
+    assert_eq!(*got.lock().unwrap(), vec!["inline", "text"]);
+    assert_eq!(failed.load(Ordering::Acquire), 1);
+    assert!(
+        store.state.lock().unwrap().as_ref().unwrap().chats[&id]
+            .deliveries
+            .is_empty()
+    );
+    assert_eq!(a.status(id).unwrap().state, ChatState::Ready);
+    a.stop().await.unwrap();
+}
+#[tokio::test]
 async fn unsatisfiable_resend_closes_before_failure_event_with_reason() {
     let mut record = seeded::chat();
     record.is_outbound = false;
