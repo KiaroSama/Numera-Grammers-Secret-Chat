@@ -1315,6 +1315,7 @@
     "tests/rust_media_boundaries.rs::reference_decodes_one_complete_file_media_object",
     "tests/rust_media_boundaries.rs::reference_refuses_bad_persisted_fingerprint",
     "tests/rust_media_boundaries.rs::reference_refuses_boolean_version",
+    "tests/rust_media_boundaries.rs::reference_refuses_invalid_file_locations_at_every_entrypoint",
     "tests/rust_media_boundaries.rs::reference_refuses_negative_size",
     "tests/rust_media_boundaries.rs::reference_refuses_trailing_data",
     "tests/rust_media_boundaries.rs::safe_filename_rejects_unicode_bidi_overrides_and_del",
