@@ -87,11 +87,29 @@ pub fn voice(case: &str) {
                 resolve_kind(None, "audio/ogg", "", &[]).unwrap(),
                 MediaKind::Audio
             );
+            let vorbis = ogg(&[], true, false);
+            assert_eq!(looks_like_voice(&vorbis), Some(true));
+            assert_eq!(
+                resolve_kind(None, "audio/ogg", "", &vorbis).unwrap(),
+                MediaKind::Audio
+            );
+            let mut incomplete_opus = page(&[(b"OpusHead", true)], 2, 1, 0);
+            incomplete_opus.extend(page(&[(&comment(&[], false), true)], 0, 1, 1));
+            assert_eq!(looks_like_voice(&incomplete_opus), Some(true));
+            assert_eq!(
+                resolve_kind(None, "audio/ogg", "", &incomplete_opus).unwrap(),
+                MediaKind::Audio
+            );
         }
-        "infer_music" => assert_eq!(
-            resolve_kind(None, "audio/ogg", "", &ogg(&["TITLE=A Song"], false, false)).unwrap(),
-            MediaKind::Audio
-        ),
+        "infer_music" => {
+            for vorbis in [false, true] {
+                assert_eq!(
+                    resolve_kind(None, "audio/ogg", "", &ogg(&["TITLE=A Song"], vorbis, false))
+                        .unwrap(),
+                    MediaKind::Audio
+                );
+            }
+        }
         "explicit_voice" => assert_eq!(
             resolve_kind(
                 Some(MediaKind::VoiceNote),
