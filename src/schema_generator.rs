@@ -113,9 +113,19 @@ fn stable_getters(source: &[u8]) -> Result<Vec<u8>> {
 impl Generator {
     /// A true result means generation succeeded, or an existing file matched in check mode.
     /// Check mode never creates an absent output and never modifies the published file.
+    /// Write mode requires a target that does not resolve to the input schema.
     pub fn generate(&self, schema: &Path, target: &Path, check: bool) -> Result<bool> {
         if check && !target.is_file() {
             return Ok(false);
+        }
+        if !check {
+            let input = fs::canonicalize(schema).map_err(|_| Error::Storage)?;
+            match fs::canonicalize(target) {
+                Ok(output) if output == input => return Err(Error::InvalidState),
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(Error::Storage),
+            }
         }
         let source = fs::read_to_string(schema).map_err(|_| Error::Storage)?;
         let bytes = render(&source)?;

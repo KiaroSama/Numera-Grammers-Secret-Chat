@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::common::{Level, atomic, diagnostic, log};
@@ -81,10 +81,18 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let loaded = if rust_output.is_some() && !schema_explicit {
-        Ok(include_str!("../../../schema/end-to-end.tl").to_owned())
-    } else {
+    let on_disk = rust_output.is_none() || schema_explicit;
+    if !check_only && on_disk {
+        let target = rust_output.as_deref().unwrap_or(&out_path);
+        if let Err(reason) = verify_distinct_output(&schema_path, target) {
+            log(Level::Error, reason);
+            return ExitCode::FAILURE;
+        }
+    }
+    let loaded = if on_disk {
         std::fs::read_to_string(&schema_path)
+    } else {
+        Ok(include_str!("../../../schema/end-to-end.tl").to_owned())
     };
     let source = match loaded {
         Ok(s) => s,
@@ -192,7 +200,21 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn generate_rust(source: &str, target: &std::path::Path, check: bool) -> ExitCode {
+// The Rust path below copies explicit input to a temp file, so the original
+// disk identity must be checked here, before parsing or publishing either mode.
+fn verify_distinct_output(schema: &Path, target: &Path) -> Result<(), &'static str> {
+    const ALIAS_ERROR: &str = "Schema output must not identify the input schema file";
+    const IDENTITY_ERROR: &str = "Cannot verify schema input/output paths";
+    let input = std::fs::canonicalize(schema).map_err(|_| IDENTITY_ERROR)?;
+    match std::fs::canonicalize(target) {
+        Ok(output) if output == input => Err(ALIAS_ERROR),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(IDENTITY_ERROR),
+    }
+}
+
+fn generate_rust(source: &str, target: &Path, check: bool) -> ExitCode {
     use std::io::Write;
     let result = (|| -> Result<bool, String> {
         let mut input =
