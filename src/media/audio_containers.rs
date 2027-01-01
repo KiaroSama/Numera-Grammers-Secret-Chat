@@ -390,6 +390,21 @@ fn sniff_ogg_tail_duration<R: Read + Seek + ?Sized>(
     let mut i = 0usize;
     while i + 27 <= buf.len() {
         if &buf[i..i + 5] == b"OggS\0" {
+            // Only use granules from complete page frames. Once framed, skip the
+            // payload even for other serials: compressed data may contain OggS.
+            let segs = usize::from(buf[i + 26]);
+            let table_start = i + 27;
+            let table_end = table_start.checked_add(segs)?;
+            let Some(lacing) = buf.get(table_start..table_end) else {
+                i += 1;
+                continue;
+            };
+            let body_len: usize = lacing.iter().map(|&segment| usize::from(segment)).sum();
+            let Some(page_end) = table_end.checked_add(body_len).filter(|&end| end <= buf.len())
+            else {
+                i += 1;
+                continue;
+            };
             let page_serial =
                 u32::from_le_bytes([buf[i + 14], buf[i + 15], buf[i + 16], buf[i + 17]]);
             if page_serial == serial
@@ -398,9 +413,7 @@ fn sniff_ogg_tail_duration<R: Read + Seek + ?Sized>(
             {
                 best_granule = Some(best_granule.map_or(granule, |prev| prev.max(granule)));
             }
-            let segs = usize::from(buf[i + 26]);
-            let next = i.saturating_add(27 + segs);
-            i = if next <= buf.len() { next } else { i + 1 };
+            i = page_end;
         } else {
             i += 1;
         }
