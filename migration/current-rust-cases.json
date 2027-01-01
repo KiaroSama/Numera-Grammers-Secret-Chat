@@ -2191,6 +2191,7 @@
     "unittests src/lib.rs::manager::lifecycle::tests::returned_task_during_shutdown_is_cancelled_before_poll",
     "unittests src/lib.rs::manager::lifecycle::tests::sending_while_stopping_refuses_before_transport",
     "unittests src/lib.rs::manager::lifecycle::tests::stateful_lifecycle_preserves_storage_and_terminal_invariants",
+    "unittests src/lib.rs::manager::media::external::tests::legacy_document_filename_is_preserved_and_sanitized",
     "unittests src/lib.rs::manager::receiving::tests::accepted_rekey_cannot_be_overwritten_by_another_request",
     "unittests src/lib.rs::manager::receiving::tests::authenticated_unparseable_inner_closes_chat_once",
     "unittests src/lib.rs::manager::receiving::tests::committed_mailbox_delivers_at_start_when_retained_send_still_fails",

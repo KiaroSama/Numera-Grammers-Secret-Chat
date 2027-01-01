@@ -382,6 +382,11 @@ pub(super) fn strip_keys(media: &mut Value) {
 }
 
 pub(super) fn media_name(media: &enums::DecryptedMessageMedia) -> String {
+    if let enums::DecryptedMessageMedia::DocumentLegacyb095434b(document) = media
+        && !document.file_name.is_empty()
+    {
+        return crate::autosave::safe_file_name(&document.file_name);
+    }
     let attrs = match media {
         enums::DecryptedMessageMedia::Document(m) => Some(&m.attributes),
         enums::DecryptedMessageMedia::DocumentLegacy7afe8ae2(m) => Some(&m.attributes),
@@ -410,4 +415,29 @@ pub(super) fn media_name(media: &enums::DecryptedMessageMedia) -> String {
             _ => ".bin",
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_document_filename_is_preserved_and_sanitized() {
+        let mut document = types::DecryptedMessageMediaDocumentLegacyb095434b {
+            thumb: Vec::new(),
+            thumb_w: 0,
+            thumb_h: 0,
+            file_name: "report.pdf".into(),
+            mime_type: "application/pdf".into(),
+            size: 16,
+            key: vec![8; 32],
+            iv: vec![9; 32],
+        };
+        assert_eq!(media_name(&document.clone().into()), "report.pdf");
+        document.file_name = "../reports/report.pdf".into();
+        assert_eq!(media_name(&document.clone().into()), "report.pdf");
+        document.file_name.clear();
+        document.mime_type = "audio/mpeg".into();
+        assert_eq!(media_name(&document.into()), "file.mp3");
+    }
 }
