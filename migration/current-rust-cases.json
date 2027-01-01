@@ -1127,6 +1127,7 @@
     "tests/rust_manager_autosave.rs::files_both_directions_are_saved_decrypted_without_keys",
     "tests/rust_manager_autosave.rs::interrupted_file_download_is_resumed_on_next_start",
     "tests/rust_manager_autosave.rs::messages_both_directions_include_ttl_and_service_records",
+    "tests/rust_manager_autosave.rs::received_archive_uses_server_send_date",
     "tests/rust_manager_autosave.rs::saved_copy_survives_message_delete_and_both_sides_chat_delete",
     "tests/rust_manager_autosave.rs::turning_archive_off_retains_prior_rows_and_stops_new_rows",
     "tests/rust_manager_bounded.rs::explicit_pause_survives_file_reopen_until_resume",

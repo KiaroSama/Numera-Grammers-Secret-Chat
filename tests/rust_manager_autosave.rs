@@ -64,6 +64,18 @@ async fn messages_both_directions_include_ttl_and_service_records() {
     assert!(rows.iter().all(|r| r["date"].as_u64().unwrap() > 0));
 }
 #[tokio::test]
+async fn received_archive_uses_server_send_date() {
+    let (a, b, world, id, _folder) = saving().await;
+    // The fake transport uses an old fixed server timestamp (1), not wall time.
+    let random_id = b.send_message(id, "delayed fixture", None, None).await.unwrap();
+    pump(&a, &b, &world).await;
+    let rows = a.read_saved_messages(id).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], random_id);
+    assert_eq!(rows[0]["date"], 1);
+    assert_eq!(rows[0]["out"], false);
+}
+#[tokio::test]
 async fn files_both_directions_are_saved_decrypted_without_keys() {
     archive_io_review::copy_deadline_reports_committed_identity().await;
     archive_io_review::slow_copy_is_owned_without_blocking_executor().await;

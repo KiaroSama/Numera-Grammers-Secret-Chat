@@ -469,7 +469,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                             history.push_back(event.clone());
                         }
                     }
-                    self.save_received(&event);
+                    self.save_received(&event, envelope.date);
                     if !self.emit(Event::MessageReceived(Box::new(event))) {
                         self.inner
                             .delivered
