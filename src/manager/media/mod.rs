@@ -515,7 +515,7 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             after(&autosave)
         })()
     }
-    pub(crate) fn save_received(&self, event: &MessageReceived) {
+    pub(crate) fn save_received(&self, event: &MessageReceived, server_date: i32) {
         if self
             .inner
             .autosave
@@ -545,7 +545,11 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
                 })
                 .transpose()?
                 .unwrap_or_default();
-            let record = json!({"v":1,"type":"message","id":event.random_id,"date":now(),"out":false,"text":event.text,"entities":entities,"ttl":event.ttl,"reply_to":event.reply_to,"media":media});
+            let date = u64::try_from(server_date)
+                .ok()
+                .filter(|date| *date > 0)
+                .unwrap_or_else(now);
+            let record = json!({"v":1,"type":"message","id":event.random_id,"date":date,"out":false,"text":event.text,"entities":entities,"ttl":event.ttl,"reply_to":event.reply_to,"media":media});
             let autosave = self.inner.autosave.lock().map_err(|_| Error::Storage)?;
             autosave.append(event.chat_id, &record)?;
             if let Some(reference) = &event.media_reference {
