@@ -1,17 +1,24 @@
 #![allow(clippy::unwrap_used)]
 #[path = "support_media/forward_review.rs"]
 mod forward_review;
+#[path = "support_manager/seeded.rs"]
+mod seeded;
 #[path = "support_manager/mod.rs"]
 mod support;
 mod support_media_contract;
 use numera_grammers_secret_chat::{
     Serializable, enums,
     files::FileKey,
-    manager::SendFileOptions,
+    manager::{BatchFileItem, Options, SendFileOptions},
     media::{self, FileSource, MediaKind, MediaReference, Metadata},
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{
+    future::Future,
+    io::{Read, Seek, SeekFrom},
+    sync::Arc,
+    time::Duration,
+};
 use support::*;
 use support_media_contract::{
     attributes, collected, damaged_reference, forward, jpeg, refused_metadata, sent, webp,
@@ -156,7 +163,7 @@ async fn every_kind_keeps_filename() {
 }
 #[tokio::test]
 async fn impossible_kind_refused_before_upload() {
-    let (a, _, world, id) = established().await;
+    let (a, b, world, id) = established().await;
     let error = a
         .send_file(
             id,
@@ -171,7 +178,147 @@ async fn impossible_kind_refused_before_upload() {
     assert!(error.to_string().contains("song.mp3"));
     assert!(error.to_string().contains("video"));
     assert_eq!(world.lock().unwrap().uploads, 0);
+    a.stop().await.unwrap();
+    b.stop().await.unwrap();
+    photo_size_is_checked_before_upload().await;
 }
+
+const MAX_PHOTO_SIZE: u64 = (1u64 << 31) - 1;
+
+/// A size-only fixture: no 2 GiB allocation or filesystem use.
+struct VirtualMedia {
+    size: u64,
+    position: u64,
+}
+impl Read for VirtualMedia {
+    fn read(&mut self, _output: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("virtual media has no readable payload"))
+    }
+}
+impl Seek for VirtualMedia {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        match position {
+            SeekFrom::Start(n) => self.position = n,
+            SeekFrom::End(0) => self.position = self.size,
+            SeekFrom::Current(0) => {}
+            _ => return Err(std::io::Error::other("unexpected virtual media seek")),
+        }
+        Ok(self.position)
+    }
+}
+
+fn oversized_item(kind: Option<MediaKind>, name: &str) -> BatchFileItem {
+    BatchFileItem {
+        source: FileSource::stream(
+            Box::new(VirtualMedia {
+                size: MAX_PHOTO_SIZE + 1,
+                position: 0,
+            }),
+            name,
+        )
+        .unwrap(),
+        options: SendFileOptions {
+            kind,
+            metadata: if kind == Some(MediaKind::Document) {
+                Metadata::default()
+            } else {
+                Metadata {
+                    width: Some(100),
+                    height: Some(100),
+                    ..Default::default()
+                }
+            },
+            ..Default::default()
+        },
+    }
+}
+
+async fn before_upload<R>(gate: &Gate, future: impl Future<Output = R>) -> R {
+    // The fake transport notifies the gate before reading a single byte.
+    // Never release the gate: a regression cannot read or allocate virtual media.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            result = future => result,
+            () = gate.entered.notified() => panic!("unrepresentable media reached upload"),
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn photo_size_is_checked_before_upload() {
+    use numera_grammers_secret_chat::error::Error;
+
+    let (manager, _, world, id) = seeded::ready(Options::default()).await;
+    let gate = Arc::new(Gate::default());
+    world.lock().unwrap().upload_gate = Some(Arc::clone(&gate));
+    let BatchFileItem { source, options } = oversized_item(Some(MediaKind::Photo), "fixture.jpg");
+    assert_eq!(
+        before_upload(&gate, manager.send_file(id, source, options)).await,
+        Err(Error::Media)
+    );
+    assert_eq!(
+        before_upload(
+            &gate,
+            manager.send_files_batch(id, vec![oversized_item(None, "fixture.jpg")]),
+        )
+        .await,
+        Err(Error::Media)
+    );
+    assert_eq!(
+        before_upload(
+            &gate,
+            manager.send_files_batch_settled(
+                id,
+                vec![oversized_item(Some(MediaKind::Photo), "fixture.jpg")],
+            ),
+        )
+        .await
+        .unwrap(),
+        vec![Err(Error::Media)]
+    );
+    assert_eq!(world.lock().unwrap().uploads, 0);
+    manager.stop().await.unwrap();
+
+    // Old documents retain the existing preflight limit.
+    let mut chat = seeded::chat();
+    chat.capability_layer = 101;
+    chat.wrapper_layer = 101;
+    let (manager, _, world, id) = seeded::ready_chat(chat, Options::default()).await;
+    let gate = Arc::new(Gate::default());
+    world.lock().unwrap().upload_gate = Some(Arc::clone(&gate));
+    let BatchFileItem { source, options } =
+        oversized_item(Some(MediaKind::Document), "fixture.bin");
+    assert_eq!(
+        before_upload(&gate, manager.send_file(id, source, options)).await,
+        Err(Error::Media)
+    );
+    assert_eq!(world.lock().unwrap().uploads, 0);
+    manager.stop().await.unwrap();
+
+    // Verify the actual serialization boundary, including the modern document route.
+    let key = FileKey::generate().unwrap();
+    for kind in [MediaKind::Photo, MediaKind::Document] {
+        for layer in [101, 143, 144] {
+            for size in [MAX_PHOTO_SIZE, MAX_PHOTO_SIZE + 1] {
+                let encoded = media::document_media(media::DocumentMediaInput {
+                    kind,
+                    name: "fixture",
+                    mime: "application/octet-stream",
+                    size,
+                    layer,
+                    key: &key,
+                    caption: "",
+                    metadata: &Metadata::default(),
+                });
+                let allowed = size <= MAX_PHOTO_SIZE
+                    || (kind == MediaKind::Document && layer >= 143);
+                assert_eq!(encoded.is_ok(), allowed);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn photo_as_voice_refused_before_upload() {
     let (a, _, world, id) = established().await;
