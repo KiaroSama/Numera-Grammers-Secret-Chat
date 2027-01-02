@@ -193,7 +193,9 @@ impl<S: Storage + 'static, T: Transport> SecretChatManager<S, T> {
             })
             .await?;
         let chat = self.sendable(id)?;
-        if crate::framing::outgoing_layer(chat.capability_layer) < 143
+        // Layer 143 widens only the document constructor; photo size stays signed 32-bit.
+        if (prepared.kind == MediaKind::Photo
+            || crate::framing::outgoing_layer(chat.capability_layer) < 143)
             && prepared.source.size >= 1u64 << 31
         {
             return Err(Error::Media);
