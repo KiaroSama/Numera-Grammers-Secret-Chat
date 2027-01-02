@@ -458,4 +458,36 @@ fn ogg_opus_and_vorbis_extract_tags_cover_and_duration() {
     assert_eq!(vinfo.title.as_deref(), Some("Vorbis Track"));
     assert_eq!(vinfo.performer.as_deref(), Some("Grace"));
     assert_eq!(vinfo.duration, Some(7));
+
+    // Both codecs report positive PCM sample counts even before half a second.
+    // Preserve the minimum positive whole-second metadata without inventing
+    // duration for zero/unknown granules or exceeding the existing cap.
+    for (serial, head, comment, rate, pre_skip) in [
+        (1, &opus_head, &tags, 48_000u64, 312u64),
+        (2, &vorbis_head, &vtags, 44_100u64, 0u64),
+    ] {
+        for (granule, expected) in [
+            (pre_skip, None),
+            (u64::MAX, None),
+            (pre_skip + 1, Some(1)),
+            (pre_skip + rate / 2 - 1, Some(1)),
+            (pre_skip + rate / 2, Some(1)),
+            (pre_skip + rate, Some(1)),
+            (pre_skip + rate + rate / 2, Some(2)),
+            (
+                pre_skip + rate * MAX_DURATION_SECONDS as u64,
+                Some(MAX_DURATION_SECONDS),
+            ),
+            (pre_skip + rate * (MAX_DURATION_SECONDS as u64 + 1), None),
+        ] {
+            let mut candidate = ogg_audio_page(serial, 0, 0x02, 0, &[head]);
+            candidate.extend_from_slice(&ogg_audio_page(serial, 1, 0, 0, &[comment]));
+            candidate.extend_from_slice(&ogg_audio_page(serial, 2, 0x04, granule, &[b"pkt"]));
+            let metadata = sniff_audio_metadata(&candidate).expect("ogg metadata");
+            assert_eq!(
+                metadata.duration, expected,
+                "serial={serial}, granule={granule}"
+            );
+        }
+    }
 }

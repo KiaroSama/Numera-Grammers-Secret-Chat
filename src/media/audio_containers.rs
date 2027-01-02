@@ -409,8 +409,8 @@ fn sniff_ogg_tail_duration<R: Read + Seek + ?Sized>(
     if samples == 0 {
         return None;
     }
-    let secs = samples.saturating_add(sample_rate / 2) / sample_rate;
-    (secs > 0 && secs <= MAX_DURATION_SECONDS as u64).then_some(secs as i32)
+    let secs = (samples.saturating_add(sample_rate / 2) / sample_rate).max(1);
+    (secs <= MAX_DURATION_SECONDS as u64).then_some(secs as i32)
 }
 
 /// Extract tags, optional cover art, and tail-granule duration from Ogg Opus or Vorbis audio.
