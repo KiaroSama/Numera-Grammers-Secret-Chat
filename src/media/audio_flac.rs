@@ -115,8 +115,8 @@ fn parse_flac_streaminfo(block: &[u8], out: &mut AudioMetadata) {
     if sample_rate > 0 && total_samples > 0 {
         let sr = u64::from(sample_rate);
         let secs = total_samples.saturating_add(sr / 2) / sr;
-        if secs > 0 && secs <= MAX_DURATION_SECONDS as u64 {
-            out.duration = Some(secs as i32);
+        if secs <= MAX_DURATION_SECONDS as u64 {
+            out.duration = Some(secs.max(1) as i32);
         }
     }
 }

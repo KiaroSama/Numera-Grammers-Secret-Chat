@@ -151,6 +151,49 @@ fn sniffs_flac_streaminfo_vorbis_comment_and_picture() {
     assert_eq!(info.title.as_deref(), Some("Track One"));
     assert_eq!(info.performer.as_deref(), Some("Composer"));
     assert_eq!(info.cover_art.as_deref(), Some(img.as_slice()));
+
+    // Keep the FLAC streaminfo's known positive duration useful even when
+    // rounding to whole seconds would yield zero. A zero sample count or
+    // sample rate is still unknown, and the duration cap still applies.
+    for (sample_rate, total_samples, expected) in [
+        (48_000u32, 1u64, Some(1)),
+        (48_000, 2_400, Some(1)),
+        (48_000, 6_000, Some(1)),
+        (48_000, 23_952, Some(1)),
+        (48_000, 24_000, Some(1)),
+        (48_000, 72_000, Some(2)),
+        (48_000, 0, None),
+        (0, 48_000, None),
+        (
+            1_000,
+            u64::from(MAX_DURATION_SECONDS as u32) * 1_000,
+            Some(MAX_DURATION_SECONDS),
+        ),
+        (
+            1_000,
+            u64::from(MAX_DURATION_SECONDS as u32 + 1) * 1_000,
+            None,
+        ),
+    ] {
+        let mut candidate = flac.clone();
+        let streaminfo = &mut candidate[8..42];
+        streaminfo[10] = (sample_rate >> 12) as u8;
+        streaminfo[11] = (sample_rate >> 4) as u8;
+        streaminfo[12] = (sample_rate << 4) as u8;
+        streaminfo[13] = ((total_samples >> 32) & 0x0F) as u8;
+        streaminfo[14] = (total_samples >> 24) as u8;
+        streaminfo[15] = (total_samples >> 16) as u8;
+        streaminfo[16] = (total_samples >> 8) as u8;
+        streaminfo[17] = total_samples as u8;
+        let info = sniff_audio_metadata(&candidate).expect("FLAC tag metadata");
+        assert_eq!(
+            info.duration, expected,
+            "duration at {sample_rate} Hz with {total_samples} samples"
+        );
+        assert_eq!(info.title.as_deref(), Some("Track One"));
+        assert_eq!(info.performer.as_deref(), Some("Composer"));
+        assert_eq!(info.cover_art.as_deref(), Some(img.as_slice()));
+    }
 }
 
 #[test]
