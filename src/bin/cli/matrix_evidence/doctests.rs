@@ -15,11 +15,18 @@ pub(super) fn check_doctests(text: &str) -> Result<(), &'static str> {
     let text = strip_ansi(text);
     let mut passing = [false; REQUIRED.len()];
     let mut saw_summary = false;
+    let mut reported_passed = 0usize;
+    let mut passing_rows = 0usize;
     for line in text.lines().map(str::trim) {
         if line.starts_with("test result: FAILED") || line.contains("error: doctest failed") {
             return Err("A documentation test failed");
         }
         if line.starts_with("test result: ok.") {
+            let passed = super::count(line, "passed;")
+                .map_err(|_| "Malformed documentation test summary")?;
+            reported_passed = reported_passed
+                .checked_add(passed)
+                .ok_or("Malformed documentation test summary")?;
             let failed = super::count(line, "failed;")
                 .map_err(|_| "Malformed documentation test summary")?;
             let ignored = super::count(line, "ignored;")
@@ -40,7 +47,13 @@ pub(super) fn check_doctests(text: &str) -> Result<(), &'static str> {
             if status == "ignored" || status.starts_with("ignored,") {
                 return Err("A documentation test was ignored");
             }
+            if status == "FAILED" {
+                return Err("A documentation test failed");
+            }
             if status == "ok" {
+                passing_rows = passing_rows
+                    .checked_add(1)
+                    .ok_or("Too many documentation test rows")?;
                 let name = without_line(name);
                 let file = name
                     .split_once(" - ")
@@ -51,6 +64,9 @@ pub(super) fn check_doctests(text: &str) -> Result<(), &'static str> {
                 }
             }
         }
+    }
+    if saw_summary && reported_passed != passing_rows {
+        return Err("Documentation test summary does not match passing rows");
     }
     if saw_summary && passing.into_iter().all(|passed| passed) {
         Ok(())
@@ -78,5 +94,26 @@ mod tests {
         assert!(check_doctests(&log.replace("0 measured;", "1 measured;")).is_err());
         assert!(check_doctests(&log.replace("0 filtered out", "1 filtered out")).is_err());
         assert!(check_doctests(&log.replace("... ok\n", "... ignored\n")).is_err());
+        for count in ["0 passed;", "2 passed;", "4 passed;", "x passed;", ""] {
+            assert!(check_doctests(&log.replace("3 passed;", count)).is_err());
+        }
+        let extra = log.replace(
+            "test result: ok. 3 passed;",
+            "test src/extra.rs - (line 1) ... ok\ntest result: ok. 4 passed;",
+        );
+        assert!(check_doctests(&extra).is_ok());
+        let split = log.replace(
+            "test src/export/mod.rs - (line 65) ... ok\ntest result: ok. 3 passed;",
+            "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n\
+             test src/export/mod.rs - (line 65) ... ok\ntest result: ok. 1 passed;",
+        );
+        assert!(check_doctests(&split).is_ok());
+        let truncated = extra.replace("test src/extra.rs - (line 1) ... ok\n", "");
+        assert!(check_doctests(&truncated).is_err());
+        let failed = log.replace(
+            "test result: ok.",
+            "test src/extra.rs - (line 1) ... FAILED\ntest result: ok.",
+        );
+        assert!(check_doctests(&failed).is_err());
     }
 }
