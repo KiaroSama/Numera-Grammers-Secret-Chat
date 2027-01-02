@@ -57,7 +57,7 @@ fn sniff_jpeg(bytes: &[u8]) -> Option<(i32, i32)> {
         if segment_len < 2 || index + segment_len > bytes.len() {
             return None;
         }
-        if matches!(marker, 0xC0..=0xC2) {
+        if matches!(marker, 0xC0..=0xC3) {
             if segment_len < 7 {
                 return None;
             }
@@ -138,6 +138,16 @@ mod tests {
             0x08, 0x00, 0xC8, 0x00, 0x64, 0x01, 0x01, 0x11, 0x00,
         ];
         assert_eq!(sniff_image_dimensions(&jpeg), Some((100, 200)));
+
+        // SOF3 uses the same frame-header dimensions for lossless JPEG.
+        let mut lossless = jpeg;
+        lossless[11] = 0xC3;
+        assert_eq!(sniff_image_dimensions(&lossless), Some((100, 200)));
+        assert_eq!(sniff_image_dimensions(&lossless[..22]), None);
+        lossless[17..19].copy_from_slice(&32_769u16.to_be_bytes());
+        assert_eq!(sniff_image_dimensions(&lossless), None);
+        lossless[17..19].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(sniff_image_dimensions(&lossless), None);
 
         // PNG with width > MAX_DIMENSION (32_769) is rejected.
         let mut png = vec![0u8; 24];
